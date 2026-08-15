@@ -47,3 +47,7 @@ nbproject
 # Sistemas operativos
 ehthumbs.db
 Desktop.ini
+
+# Carpeta puente: acá van los archivos que el asistente no puede borrar
+# directamente (el montaje remoto no permite unlink). Se vacía a mano.
+/_to_delete/

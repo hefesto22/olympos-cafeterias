@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Domain\Exceptions\CaiException;
 use App\Domain\Exceptions\CorrelativoException;
 use App\Enums\TipoCorrelativo;
 use App\Models\Tienda;
+use App\Services\Venta\AsignarNumeroFiscalService;
 use App\Services\Venta\SiguienteCorrelativoService;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -35,4 +37,15 @@ it('se niega a entregar un correlativo fuera de una transacción', function (): 
 
     expect(fn () => app(SiguienteCorrelativoService::class)->tomar($tienda, TipoCorrelativo::Ticket))
         ->toThrow(CorrelativoException::class);
+});
+
+it('se niega a entregar un número fiscal fuera de una transacción', function (): void {
+    expect(DB::transactionLevel())->toBe(0);
+
+    // Mismo contrato que el correlativo interno, y acá pesa más: repetir un
+    // número de factura ante el SAR no se arregla con una nota interna.
+    $tienda = new Tienda(['nombre' => 'Cualquiera']);
+
+    expect(fn () => app(AsignarNumeroFiscalService::class)->tomar($tienda))
+        ->toThrow(CaiException::class);
 });

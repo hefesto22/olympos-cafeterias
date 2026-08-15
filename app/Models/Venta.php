@@ -21,6 +21,12 @@ use Illuminate\Support\Carbon;
  * @property int $caja_sesion_id
  * @property int $cajero_id
  * @property string|null $numero
+ * @property int|null $cai_id
+ * @property string|null $numero_fiscal
+ * @property string|null $cai_codigo
+ * @property string|null $cai_rango_desde
+ * @property string|null $cai_rango_hasta
+ * @property Carbon|null $cai_fecha_limite
  * @property Carbon $fecha_operacion
  * @property string $subtotal
  * @property string $descuento
@@ -43,6 +49,10 @@ class Venta extends Model
         'tienda_id', 'caja_sesion_id', 'cajero_id', 'numero', 'fecha_operacion',
         'subtotal', 'descuento', 'base_imponible', 'isv', 'total', 'estado',
         'idempotency_key', 'cobrada_en', 'anulada_en', 'anulada_por', 'motivo_anulacion',
+        // §8.5: el número fiscal y su respaldo, copiados al cobrar. `cai_id`
+        // solo traza; el papel se arma con el snapshot (ver la migración).
+        'cai_id', 'numero_fiscal', 'cai_codigo', 'cai_rango_desde',
+        'cai_rango_hasta', 'cai_fecha_limite',
     ];
 
     /**
@@ -51,16 +61,38 @@ class Venta extends Model
     protected function casts(): array
     {
         return [
-            'fecha_operacion' => 'date',
-            'cobrada_en'      => 'datetime',
-            'anulada_en'      => 'datetime',
-            'subtotal'        => 'decimal:2',
-            'descuento'       => 'decimal:2',
-            'base_imponible'  => 'decimal:2',
-            'isv'             => 'decimal:2',
-            'total'           => 'decimal:2',
-            'estado'          => EstadoVenta::class,
+            'fecha_operacion'  => 'date',
+            'cai_fecha_limite' => 'date',
+            'cobrada_en'       => 'datetime',
+            'anulada_en'       => 'datetime',
+            'subtotal'         => 'decimal:2',
+            'descuento'        => 'decimal:2',
+            'base_imponible'   => 'decimal:2',
+            'isv'              => 'decimal:2',
+            'total'            => 'decimal:2',
+            'estado'           => EstadoVenta::class,
         ];
+    }
+
+    /**
+     * El CAI con el que se emitió. Sirve para trazar y reportar — NUNCA para
+     * armar el ticket: para eso están las columnas copiadas (§8.4).
+     *
+     * @return BelongsTo<Cai, $this>
+     */
+    public function cai(): BelongsTo
+    {
+        return $this->belongsTo(Cai::class);
+    }
+
+    /**
+     * Un documento es fiscal si llevó número del CAI. No se pregunta por el
+     * toggle de la tienda: ese cambia, y una factura emitida hace tres meses
+     * sigue siendo una factura aunque hoy el CAI esté apagado.
+     */
+    public function esFiscal(): bool
+    {
+        return $this->numero_fiscal !== null;
     }
 
     public function esEditable(): bool
@@ -90,6 +122,18 @@ class Venta extends Model
     public function cajero(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cajero_id');
+    }
+
+    /**
+     * Quién anuló. Nullable porque la mayoría de las ventas no se anulan —
+     * pero cuando pasa, el nombre importa tanto como el motivo: anular sin
+     * usuario es por donde se roba (§8.4).
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function anuladaPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'anulada_por');
     }
 
     /**

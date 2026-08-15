@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Storage;
  * @property string|null $alt
  * @property int $orden
  * @property bool $es_principal
+ * @property-read string $url
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */

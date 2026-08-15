@@ -2,8 +2,19 @@
 
 declare(strict_types=1);
 use App\Domain\ValueObjects\Monto;
+use App\Domain\Venta\LineaDeVenta;
+use App\Models\CajaSesion;
+use App\Models\Categoria;
+use App\Models\Producto;
+use App\Models\Tienda;
+use App\Models\TipoProducto;
+use App\Models\Unidad;
 use App\Models\User;
+use App\Models\Variante;
+use App\Services\Caja\AbrirCajaService;
+use App\Services\Venta\CobrarVentaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Pest\Expectation;
 use Tests\TestCase;
 
@@ -63,4 +74,82 @@ function actingAsAdmin(): User
     test()->actingAs($user);
 
     return $user;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Escenarios de venta
+|--------------------------------------------------------------------------
+| Armar una venta cobrable pide cuatro piezas: tienda, cajero, turno abierto
+| y algo que vender. Cada test que toca dinero las necesita, así que viven
+| acá y no dentro de un archivo de test.
+|
+| POR QUÉ ACÁ: Pest NO comparte las funciones declaradas en un archivo de
+| test con los demás archivos, ni siquiera del mismo directorio. Declararlas
+| en CobrarVentaTest.php hacía que TicketTest.php reventara con
+| "Call to undefined function turnoAbierto()". Pest.php sí se carga una vez
+| para toda la suite: es el único lugar donde un helper compartido funciona
+| sin tocar el autoload de Composer.
+*/
+
+function laTienda(): Tienda
+{
+    return Tienda::query()->firstOrFail();
+}
+
+function elCajero(): User
+{
+    return User::factory()->create();
+}
+
+function turnoAbierto(): CajaSesion
+{
+    // Los correlativos ya los dejó configurados TiendaSeeder: instalar una
+    // tienda tiene que dejarla lista para vender. El test verifica el número
+    // que produce una instalación REAL, no uno inventado acá.
+    return app(AbrirCajaService::class)->abrir(laTienda(), elCajero(), '500.00');
+}
+
+function unaVariante(string $precio = '55.00', string $costo = '15.0000'): Variante
+{
+    $producto = Producto::create([
+        'tipo_producto_id' => TipoProducto::where('slug', 'bebida-caliente')->firstOrFail()->id,
+        'categoria_id'     => Categoria::firstOrFail()->id,
+        'unidad_id'        => Unidad::firstOrFail()->id,
+        'nombre'           => 'Latte '.Str::random(4),
+        'slug'             => Str::slug('latte-'.Str::random(6)),
+        'activo'           => true,
+    ]);
+
+    return Variante::create([
+        'producto_id'         => $producto->id,
+        'sku'                 => Str::upper(Str::random(8)),
+        'clave_atributos'     => '',
+        'precio_venta'        => $precio,
+        'costo'               => $costo,
+        'tasa_isv'            => '0.1500',
+        'controla_existencia' => false,
+        'activo'              => true,
+    ]);
+}
+
+/**
+ * @param array<int, array{nombre: string, precio_extra: string}> $modificadores
+ */
+function lineaDe(Variante $v, string $cantidad = '1', array $modificadores = []): LineaDeVenta
+{
+    return new LineaDeVenta(
+        varianteId: $v->id,
+        descripcion: 'Latte 12 oz',
+        cantidad: $cantidad,
+        precioUnitario: (string) $v->precio_venta,
+        tasaIsv: (string) $v->tasa_isv,
+        costoUnitario: (string) $v->costo,
+        modificadores: $modificadores,
+    );
+}
+
+function cobrador(): CobrarVentaService
+{
+    return app(CobrarVentaService::class);
 }

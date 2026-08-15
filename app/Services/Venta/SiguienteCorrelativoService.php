@@ -73,4 +73,27 @@ final class SiguienteCorrelativoService
             ['prefijo' => $prefijo ?? $tienda->codigo, 'relleno' => $relleno, 'ultimo_numero' => 0],
         );
     }
+
+    /**
+     * Deja una tienda LISTA PARA VENDER: un correlativo por cada tipo.
+     *
+     * Una tienda sin correlativos no puede cobrar. Se descubrió probando la
+     * pantalla de venta: la caja abría, el total se calculaba, y al confirmar
+     * salía "la tienda no tiene configurado el correlativo de Ticket interno".
+     * El mensaje era correcto — el hueco era que crear una tienda no la dejaba
+     * operativa.
+     *
+     * Por eso vive acá y no en el seeder: la tienda se puede crear desde el
+     * panel igual que desde una instalación, y las dos puertas tienen que
+     * dejarla en el mismo estado.
+     *
+     * El prefijo sale del código de la sucursal, así que CENTRO numera
+     * CENTRO-000001 y la del mall arranca su propia serie (§8.3 #10).
+     */
+    public function configurarTodos(Tienda $tienda): void
+    {
+        foreach (TipoCorrelativo::cases() as $tipo) {
+            $this->configurar($tienda, $tipo, prefijo: $tienda->codigo);
+        }
+    }
 }

@@ -52,6 +52,7 @@ final class CobrarVentaService
     public function __construct(
         private readonly CalculadoraDeVenta $calculadora,
         private readonly SiguienteCorrelativoService $correlativos,
+        private readonly AsignarNumeroFiscalService $numerosFiscales,
     ) {}
 
     /**
@@ -95,6 +96,25 @@ final class CobrarVentaService
                 // abandonada no debe llevarse un correlativo.
                 $numero = $this->correlativos->tomar($tienda, TipoCorrelativo::Ticket);
 
+                /*
+                 * §8.5: si la tienda tiene el CAI encendido, además del
+                 * correlativo interno se toma un número FISCAL del rango que
+                 * autorizó el SAR. Son dos series independientes y las dos van
+                 * en el papel.
+                 *
+                 * Si el CAI está vencido o agotado, esto lanza y la
+                 * transacción entera se revierte: no se cobra. Emitir igual
+                 * dejaría en manos de la clienta un documento que el SAR no
+                 * reconoce, y el correlativo interno ya estaría quemado.
+                 */
+                $cai = null;
+                $numeroFiscal = null;
+
+                if ($tienda->cai_activo) {
+                    ['cai' => $cai, 'numero' => $numeroFiscal] = $this->numerosFiscales
+                        ->tomar($tienda, $sesion->fecha_operacion);
+                }
+
                 $venta = Venta::create([
                     'tienda_id'       => $sesion->tienda_id,
                     'caja_sesion_id'  => $sesion->id,
@@ -109,6 +129,17 @@ final class CobrarVentaService
                     'estado'          => EstadoVenta::Cobrada,
                     'idempotency_key' => $idempotencyKey,
                     'cobrada_en'      => Carbon::now(),
+
+                    // Snapshot fiscal: el ticket se arma con estas columnas y
+                    // no con la relación, para que una reimpresión de dentro
+                    // de seis meses salga con el CAI que la autorizó y no con
+                    // el que esté vigente ese día (§8.4).
+                    'cai_id'           => $cai?->id,
+                    'numero_fiscal'    => $numeroFiscal,
+                    'cai_codigo'       => $cai?->codigo,
+                    'cai_rango_desde'  => $cai?->rangoDesdeFormateado(),
+                    'cai_rango_hasta'  => $cai?->rangoHastaFormateado(),
+                    'cai_fecha_limite' => $cai?->fecha_limite_emision,
                 ]);
 
                 foreach ($calculada->lineas as $orden => $calc) {

@@ -3,21 +3,10 @@
 declare(strict_types=1);
 
 use App\Domain\Exceptions\VentaException;
-use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
-use App\Models\CajaSesion;
-use App\Models\Categoria;
-use App\Models\Producto;
-use App\Models\Tienda;
-use App\Models\TipoProducto;
-use App\Models\Unidad;
-use App\Models\User;
-use App\Models\Variante;
 use App\Models\Venta;
-use App\Services\Caja\AbrirCajaService;
-use App\Services\Venta\CobrarVentaService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Illuminate\Support\Str;
@@ -29,69 +18,12 @@ use Illuminate\Support\Str;
 | Acá se junta todo: el correlativo con lock, los snapshots congelados, la
 | idempotencia contra el doble clic y la validación del vuelto. Es el punto
 | donde el sistema toca dinero de verdad.
+|
+| Los escenarios (laTienda, elCajero, turnoAbierto, unaVariante, lineaDe,
+| cobrador) viven en tests/Pest.php. Pest NO comparte funciones entre
+| archivos de test, así que declararlas acá dejaba a los demás archivos sin
+| ellas.
 */
-
-function laTienda(): Tienda
-{
-    return Tienda::query()->firstOrFail();
-}
-
-function elCajero(): User
-{
-    return User::factory()->create();
-}
-
-function turnoAbierto(): CajaSesion
-{
-    // Los correlativos ya los dejó configurados TiendaSeeder: instalar una
-    // tienda tiene que dejarla lista para vender. El test verifica el número
-    // que produce una instalación REAL, no uno inventado acá.
-    return app(AbrirCajaService::class)->abrir(laTienda(), elCajero(), '500.00');
-}
-
-function unaVariante(string $precio = '55.00', string $costo = '15.0000'): Variante
-{
-    $producto = Producto::create([
-        'tipo_producto_id' => TipoProducto::where('slug', 'bebida-caliente')->firstOrFail()->id,
-        'categoria_id'     => Categoria::firstOrFail()->id,
-        'unidad_id'        => Unidad::firstOrFail()->id,
-        'nombre'           => 'Latte '.Str::random(4),
-        'slug'             => Str::slug('latte-'.Str::random(6)),
-        'activo'           => true,
-    ]);
-
-    return Variante::create([
-        'producto_id'         => $producto->id,
-        'sku'                 => Str::upper(Str::random(8)),
-        'clave_atributos'     => '',
-        'precio_venta'        => $precio,
-        'costo'               => $costo,
-        'tasa_isv'            => '0.1500',
-        'controla_existencia' => false,
-        'activo'              => true,
-    ]);
-}
-
-/**
- * @param array<int, array{nombre: string, precio_extra: string}> $modificadores
- */
-function lineaDe(Variante $v, string $cantidad = '1', array $modificadores = []): LineaDeVenta
-{
-    return new LineaDeVenta(
-        varianteId: $v->id,
-        descripcion: 'Latte 12 oz',
-        cantidad: $cantidad,
-        precioUnitario: (string) $v->precio_venta,
-        tasaIsv: (string) $v->tasa_isv,
-        costoUnitario: (string) $v->costo,
-        modificadores: $modificadores,
-    );
-}
-
-function cobrador(): CobrarVentaService
-{
-    return app(CobrarVentaService::class);
-}
 
 beforeEach(function (): void {
     $this->seed(TiendaSeeder::class);

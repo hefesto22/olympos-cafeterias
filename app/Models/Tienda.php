@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property bool $permitir_existencia_negativa
  * @property string $redondeo_efectivo
  * @property bool $cai_activo
+ * @property int $ancho_ticket
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -58,6 +59,7 @@ class Tienda extends Model
         'permitir_existencia_negativa',
         'redondeo_efectivo',
         'cai_activo',
+        'ancho_ticket',
     ];
 
     /**
@@ -72,6 +74,7 @@ class Tienda extends Model
             'indexable'                     => 'boolean',
             'permitir_existencia_negativa'  => 'boolean',
             'cai_activo'                    => 'boolean',
+            'ancho_ticket'                  => 'integer',
             // decimal:2 devuelve string — §8.3 #1 prohíbe float para dinero.
             'redondeo_efectivo' => 'decimal:2',
         ];

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
-use App\Enums\TipoCorrelativo;
 use App\Models\Tienda;
 use App\Services\Venta\SiguienteCorrelativoService;
 use Illuminate\Database\Seeder;
@@ -52,20 +51,12 @@ class TiendaSeeder extends Seeder
     /**
      * Una tienda sin correlativos NO PUEDE VENDER.
      *
-     * Se descubrió probando la pantalla de venta: la caja abría, el total se
-     * calculaba, y al confirmar salía "la tienda no tiene configurado el
-     * correlativo de Ticket interno". El mensaje era correcto — el hueco era
-     * que instalar una tienda no la dejaba operativa.
-     *
-     * El prefijo sale del código de la sucursal, así que CENTRO numera
-     * CENTRO-000001 y la sucursal del mall arranca su propia serie (§8.3 #10).
+     * La lógica vive en SiguienteCorrelativoService::configurarTodos() y no
+     * acá: la tienda también se crea desde el panel, y las dos puertas tienen
+     * que dejarla en el mismo estado (§11).
      */
     private function configurarCorrelativos(Tienda $tienda): void
     {
-        $servicio = app(SiguienteCorrelativoService::class);
-
-        foreach (TipoCorrelativo::cases() as $tipo) {
-            $servicio->configurar($tienda, $tipo, prefijo: $tienda->codigo);
-        }
+        app(SiguienteCorrelativoService::class)->configurarTodos($tienda);
     }
 }
