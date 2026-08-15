@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Resources\Productos\Pages;
+
+use App\Filament\Resources\Productos\ProductoResource;
+use App\Models\Producto;
+use App\Models\Tienda;
+use App\Services\Catalogo\GuardarMatrizVariantesService;
+use Filament\Resources\Pages\CreateRecord;
+
+class CreateProducto extends CreateRecord
+{
+    protected static string $resource = ProductoResource::class;
+
+    /**
+     * D7: el valor inicial de "publicar en el menú" lo decide la tienda, no un
+     * default fijo del código. En una cafetería todo lo que entra al menú es
+     * público; en una perfumería la dueña publica uno por uno.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        if (! array_key_exists('publicar_en_catalogo', $data) || $data['publicar_en_catalogo'] === null) {
+            $data['publicar_en_catalogo'] = (bool) Tienda::query()->value('catalogo_publicar_por_defecto');
+        }
+
+        return $data;
+    }
+
+    protected function afterCreate(): void
+    {
+        /** @var Producto $producto */
+        $producto = $this->record;
+
+        /** @var array<int, mixed> $matriz */
+        $matriz = $this->data['matriz'] ?? [];
+
+        app(GuardarMatrizVariantesService::class)->guardar($producto, $matriz);
+    }
+
+    protected function getRedirectUrl(): string
+    {
+        return $this->getResource()::getUrl('edit', ['record' => $this->record]);
+    }
+}

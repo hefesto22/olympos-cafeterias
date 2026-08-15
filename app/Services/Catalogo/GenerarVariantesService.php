@@ -37,25 +37,87 @@ final class GenerarVariantesService
      * @param array<int, array<int, int>> $gruposDeValores ids de atributo_valores
      *                                                     agrupados POR ATRIBUTO.
      *                                                     Ej: [[1,2,3], [7,8]] = 3 tamaños × 2 tipos
-     * @param array<string, mixed> $datosBase precio_venta, costo, tasa_isv,
-     *                                        controla_existencia comunes a todas
+     * @param array<string, mixed> $datosBase valores comunes a todas las variantes
+     * @param array<string, array<string, mixed>> $datosPorClave overrides por combinación,
+     *                                                           indexados por clave_atributos.
+     *                                                           Ej: ['3' => ['precio_venta' => '45.00']]
      *
      * @return Collection<int, Variante>
      */
-    public function paraProducto(Producto $producto, array $gruposDeValores, array $datosBase = []): Collection
-    {
+    public function paraProducto(
+        Producto $producto,
+        array $gruposDeValores,
+        array $datosBase = [],
+        array $datosPorClave = [],
+    ): Collection {
         $combinaciones = $this->combinar($gruposDeValores);
 
-        return DB::transaction(function () use ($producto, $combinaciones, $datosBase): Collection {
+        return DB::transaction(function () use ($producto, $combinaciones, $datosBase, $datosPorClave): Collection {
             /** @var Collection<int, Variante> $variantes */
             $variantes = new Collection;
 
             foreach ($combinaciones as $combinacion) {
-                $variantes->push($this->crearUna($producto, $combinacion, $datosBase));
+                $clave = Variante::construirClaveAtributos($combinacion);
+
+                /*
+                 * Los overrides por combinación son lo que hace esto usable de
+                 * verdad: un latte de 8 oz no cuesta lo mismo que uno de 16, y
+                 * §10.7 exige que la dueña edite precio y SKU fila por fila
+                 * ANTES de guardar.
+                 */
+                $datos = [...$datosBase, ...($datosPorClave[$clave] ?? [])];
+
+                $variantes->push($this->crearUna($producto, $combinacion, $datos));
             }
 
             return $variantes;
         });
+    }
+
+    /**
+     * Devuelve la matriz de variantes que se generaría, SIN tocar la base.
+     *
+     * Alimenta la previsualización de §10.7: la dueña tiene que ver las 12
+     * variantes antes de crearlas, no descubrirlas después. Se llama en cada
+     * cambio de los checkboxes del formulario, así que no escribe nada.
+     *
+     * @param array<int, array<int, int>> $gruposDeValores
+     *
+     * @return array<int, array{clave: string, nombre: string|null, valores: array<int, int>}>
+     */
+    public function previsualizar(array $gruposDeValores): array
+    {
+        $filas = [];
+
+        foreach ($this->combinar($gruposDeValores) as $combinacion) {
+            $filas[] = [
+                'clave'   => Variante::construirClaveAtributos($combinacion),
+                'nombre'  => $this->nombrar($combinacion),
+                'valores' => $combinacion,
+            ];
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Desactiva las variantes cuya combinación ya no está entre las vigentes.
+     *
+     * NO las borra. §10.7 permite descartar combinaciones que la tienda no
+     * maneja, pero una variante puede tener ventas históricas colgando y
+     * borrarla dejaría líneas apuntando a la nada. Se apaga: desaparece de la
+     * pantalla de venta y el histórico sigue cuadrando (§8.4, snapshots
+     * inmutables).
+     *
+     * @param array<int, string> $clavesVigentes
+     */
+    public function desactivarSobrantes(Producto $producto, array $clavesVigentes): int
+    {
+        return Variante::query()
+            ->where('producto_id', $producto->id)
+            ->whereNotIn('clave_atributos', $clavesVigentes)
+            ->where('activo', true)
+            ->update(['activo' => false]);
     }
 
     /**
@@ -126,7 +188,7 @@ final class GenerarVariantesService
      *
      * @param array<int, int> $atributoValorIds
      */
-    private function nombrar(array $atributoValorIds): ?string
+    public function nombrar(array $atributoValorIds): ?string
     {
         if ($atributoValorIds === []) {
             return null;
