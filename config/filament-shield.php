@@ -1,8 +1,8 @@
 <?php
 
 declare(strict_types=1);
+use App\Filament\Pages\Escritorio;
 use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
-use Filament\Pages\Dashboard;
 use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
 
@@ -68,10 +68,19 @@ return [
     |
     */
 
+    /*
+    | El super admin se define POR GATE y no sincronizando permisos.
+    |
+    | Con `define_via_gate => false`, super_admin es un rol que tiene los 161
+    | permisos copiados. El día que se agrega un Resource y alguien olvida
+    | correr `shield:generate`, el super admin deja de ver esa pantalla y no
+    | hay ningún error que lo explique. Por gate, siempre pasa: es lo que la
+    | palabra "super" promete.
+    */
     'super_admin' => [
         'enabled'         => true,
         'name'            => 'super_admin',
-        'define_via_gate' => false,
+        'define_via_gate' => true,
         'intercept_gate'  => 'before',
     ],
 
@@ -197,7 +206,12 @@ return [
         'subject' => 'class',
         'prefix'  => 'view',
         'exclude' => [
-            Dashboard::class,
+            /*
+             * La portada la ve cualquiera que entre: es donde se le avisa a la
+             * cajera que la caja está cerrada. Cerrarla con permiso sería
+             * dejar a alguien recién logueado mirando una pantalla vacía.
+             */
+            Escritorio::class,
         ],
     ],
 
@@ -232,7 +246,15 @@ return [
     |
     */
 
-    'custom_permissions' => [],
+    'custom_permissions' => [
+        /*
+         * Anular una venta cobrada NO es un permiso de recurso: la venta no se
+         * edita ni se borra (§8.4), se anula con motivo. Es una acción aparte
+         * y por eso necesita su propio permiso — la cajera cobra, pero anular
+         * una venta ya emitida es de la dueña.
+         */
+        'Anular:Venta' => 'Anular una venta cobrada',
+    ],
 
     /*
     |--------------------------------------------------------------------------

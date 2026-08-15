@@ -29,7 +29,15 @@
         * { box-sizing: border-box; }
 
         body {
-            margin: 0;
+            /*
+             * `auto` a los lados, no 0.
+             *
+             * En la térmica el papel mide justo el ancho del ticket, así que
+             * el auto vale cero y no cambia nada. Pero cuando se imprime a una
+             * hoja normal —o al "Guardar como PDF" con el que se prueba— el
+             * ticket queda centrado en vez de pegado al borde izquierdo.
+             */
+            margin: 0 auto;
             padding: 3mm;
             width: {{ $ancho }}mm;
             /* Monoespaciada: es lo único que hace predecible el corte de línea
@@ -51,6 +59,22 @@
         .mod { padding-left: 2mm; }
         .grande { font-size: {{ $ancho === 58 ? '13px' : '15px' }}; }
         .legal { margin-top: 2mm; font-size: {{ $ancho === 58 ? '8.5px' : '10px' }}; }
+
+        /*
+         * En pantalla se ve como lo que es: una tira de papel sobre una mesa.
+         * Nada de esto llega a la impresora.
+         */
+        @media screen {
+            html {
+                background: #e5e7eb;
+                padding: 24px 0;
+                min-height: 100%;
+            }
+            body {
+                background: #fff;
+                box-shadow: 0 1px 12px rgba(0, 0, 0, .18);
+            }
+        }
 
         @media print {
             .no-imprimir { display: none; }
@@ -95,6 +119,23 @@
     <div class="fila"><span>Fecha</span><span>{{ $venta->fecha_operacion->format('d/m/Y') }}</span></div>
     <div class="fila"><span>Hora</span><span>{{ $venta->cobrada_en?->format('H:i') }}</span></div>
     <div class="fila"><span>Cajero</span><span>{{ Ticket::recortar($venta->cajero->name, 16) }}</span></div>
+
+    @if ($venta->esNominativa())
+        {{-- Sale del snapshot congelado al cobrar (§8.4): si la empresa cambia
+             de razón social, la reimpresión sigue diciendo a nombre de quién
+             se emitió ese día. --}}
+        <div class="sep"></div>
+        <div>Cliente: {{ Ticket::recortar($venta->cliente_nombre ?? '', $columnas - 9) }}</div>
+        @if ($venta->cliente_rtn)
+            <div>RTN: {{ $venta->cliente_rtn }}</div>
+        @endif
+    @elseif ($venta->esFiscal())
+        {{-- Una FACTURA siempre sale a nombre de alguien. Sin RTN, ese alguien
+             es Consumidor Final, y así tiene que decirlo el papel. Un ticket
+             interno no lo necesita, por eso va en el @elseif. --}}
+        <div class="sep"></div>
+        <div>Cliente: Consumidor Final</div>
+    @endif
 
     <div class="sep"></div>
 

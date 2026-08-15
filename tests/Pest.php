@@ -13,9 +13,11 @@ use App\Models\User;
 use App\Models\Variante;
 use App\Services\Caja\AbrirCajaService;
 use App\Services\Venta\CobrarVentaService;
+use BezhanSalleh\FilamentShield\Support\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Pest\Expectation;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /*
@@ -97,9 +99,33 @@ function laTienda(): Tienda
     return Tienda::query()->firstOrFail();
 }
 
+/**
+ * El usuario con el que corren casi todos los tests.
+ *
+ * Lleva `super_admin`, que pasa por Gate y no por permisos sincronizados. La
+ * razón es de diseño de la suite: un test de la calculadora de ISV o del
+ * arqueo de caja NO debería fallar porque falta un permiso — ahí se está
+ * probando el dinero, no la autorización.
+ *
+ * Quién ve qué se prueba aparte, en RolesDeCafeteriaTest, con roles reales
+ * de cajera y dueña. Mezclarlo acá haría que un permiso mal asignado rompiera
+ * setenta tests que no hablan de permisos, y que uno de permisos pasara en
+ * verde por accidente.
+ */
 function elCajero(): User
 {
-    return User::factory()->create();
+    $usuario = User::factory()->create();
+    $usuario->assignRole(rolDeSuperAdmin());
+
+    return $usuario;
+}
+
+function rolDeSuperAdmin(): Role
+{
+    return Role::firstOrCreate(
+        ['name' => Utils::getSuperAdminName()],
+        ['guard_name' => 'web'],
+    );
 }
 
 function turnoAbierto(): CajaSesion

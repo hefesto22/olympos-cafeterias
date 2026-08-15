@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Support;
+
+use BezhanSalleh\FilamentShield\Facades\FilamentShield;
+
+/**
+ * Arma los nombres de permiso igual que Shield.
+ *
+ * ── Por qué no se escriben a mano ────────────────────────────────────────
+ * Shield genera `ViewAny:Venta` a partir de dos ajustes de configuración: el
+ * separador y el caso. Escribir esos nombres literales en un seeder o en un
+ * `can()` significa que el día que alguien cambie `':'` por `'_'`, TODO deja
+ * de coincidir en silencio: las pantallas se ven vacías y nadie sabe por qué.
+ *
+ * Acá se arman con la misma función que usa Shield, leyendo la misma config.
+ * Es la única puerta del proyecto para nombrar un permiso.
+ */
+final class Permisos
+{
+    /**
+     * `ViewAny:Venta`, `Delete:Producto`, `Anular:Venta`.
+     *
+     * El sujeto es el nombre del MODELO para los recursos y el de la CLASE
+     * para las páginas — así lo resuelve Shield según su config.
+     */
+    public static function clave(string $accion, string $sujeto): string
+    {
+        return FilamentShield::defaultPermissionKeyBuilder(
+            $accion,
+            (string) config('filament-shield.permissions.separator', ':'),
+            $sujeto,
+            (string) config('filament-shield.permissions.case', 'pascal'),
+        );
+    }
+
+    /**
+     * Los permisos de un recurso completo: ver, crear, editar y borrar.
+     *
+     * @param array<int, string> $acciones
+     *
+     * @return array<int, string>
+     */
+    public static function deRecurso(string $modelo, array $acciones): array
+    {
+        return array_map(
+            static fn (string $accion): string => self::clave($accion, $modelo),
+            $acciones,
+        );
+    }
+
+    /**
+     * Solo mirar: es lo que necesita quien consulta y no toca.
+     *
+     * @return array<int, string>
+     */
+    public static function soloLectura(string $modelo): array
+    {
+        return self::deRecurso($modelo, ['viewAny', 'view']);
+    }
+
+    /**
+     * Ver, crear y editar — pero NO borrar.
+     *
+     * Borrar un producto que ya se vendió deja líneas de venta apuntando a la
+     * nada. Se desactiva, y para eso alcanza con editar.
+     *
+     * @return array<int, string>
+     */
+    public static function gestion(string $modelo): array
+    {
+        return self::deRecurso($modelo, ['viewAny', 'view', 'create', 'update']);
+    }
+
+    /**
+     * Gestión completa, borrado incluido. Solo para lo que todavía no dejó
+     * rastro en una venta: categorías, marcas, unidades.
+     *
+     * @return array<int, string>
+     */
+    public static function gestionTotal(string $modelo): array
+    {
+        return self::deRecurso($modelo, [
+            'viewAny', 'view', 'create', 'update', 'delete', 'restore', 'forceDelete', 'reorder',
+        ]);
+    }
+
+    /**
+     * El permiso de una página del panel.
+     */
+    public static function dePagina(string $clasePagina): string
+    {
+        return self::clave(
+            (string) config('filament-shield.pages.prefix', 'view'),
+            class_basename($clasePagina),
+        );
+    }
+
+    /**
+     * El permiso de un widget del panel.
+     */
+    public static function deWidget(string $claseWidget): string
+    {
+        return self::clave(
+            (string) config('filament-shield.widgets.prefix', 'view'),
+            class_basename($claseWidget),
+        );
+    }
+
+    /** Anular una venta cobrada: acción aparte, permiso aparte (§8.4). */
+    public static function anularVenta(): string
+    {
+        return self::clave('anular', 'Venta');
+    }
+}

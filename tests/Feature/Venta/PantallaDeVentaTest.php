@@ -8,6 +8,7 @@ use App\Filament\Pages\PuntoDeVentaPage;
 use App\Models\CajaSesion;
 use App\Models\Carrito;
 use App\Models\Categoria;
+use App\Models\Cliente;
 use App\Models\CodigoBarra;
 use App\Models\GrupoModificador;
 use App\Models\Modificador;
@@ -763,4 +764,214 @@ it('el carrito es de SU turno: uno nuevo arranca vacío', function (): void {
     turnoAbierto();
 
     expect(laPantalla()->get('lineas'))->toBe([]);
+});
+
+// ── Factura con RTN y clientes (§8.5) ─────────────────────────────────────
+
+it('vende a público general sin pedirle el RTN a nadie', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        // Apagado por defecto: la enorme mayoría de los cafés se venden así.
+        ->assertSet('conRtn', false)
+        ->set('efectivo', '55.00')
+        ->call('cobrar');
+
+    $venta = Venta::query()->firstOrFail();
+
+    expect($venta->cliente_id)->toBeNull()
+        ->and($venta->esNominativa())->toBeFalse();
+});
+
+it('registra al cliente la primera vez y lo congela en la venta', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('115.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirTipoCliente', 'rtn')
+        ->set('clienteNombre', 'Inversiones La Ceiba S. de R.L.')
+        ->set('clienteRtn', '0801-1998-501234')
+        ->set('efectivo', '115.00')
+        ->call('cobrar');
+
+    $cliente = Cliente::query()->firstOrFail();
+    $venta = Venta::query()->firstOrFail();
+
+    // El RTN se guarda en dígitos aunque se teclee con guiones: si no, la
+    // próxima búsqueda no lo encuentra y se duplica el cliente.
+    expect($cliente->rtn)->toBe('08011998501234')
+        ->and($cliente->nombre)->toBe('Inversiones La Ceiba S. de R.L.')
+        ->and($venta->cliente_id)->toBe($cliente->id)
+        ->and($venta->cliente_nombre)->toBe('Inversiones La Ceiba S. de R.L.')
+        ->and($venta->cliente_rtn)->toBe('08011998501234');
+});
+
+it('la segunda visita reutiliza al cliente en vez de duplicarlo', function (): void {
+    $sesion = turnoAbierto();
+    $variante = unaVariante('115.00');
+
+    foreach ([1, 2] as $visita) {
+        laPantalla()
+            ->call('agregar', $variante->id)
+            ->call('abrirCobro')
+            ->call('elegirTipoCliente', 'rtn')
+            ->set('clienteNombre', 'Contador Pérez')
+            ->set('clienteRtn', '08011998501234')
+            ->set('efectivo', '115.00')
+            ->call('cobrar');
+    }
+
+    expect(Cliente::query()->count())->toBe(1)
+        ->and(Venta::query()->count())->toBe(2);
+});
+
+it('encuentra al cliente guardado mientras se teclea el RTN', function (): void {
+    turnoAbierto();
+
+    $cliente = Cliente::create([
+        'nombre' => 'Café del Valle S.A.',
+        'rtn'    => '08019985012345',
+        'activo' => true,
+    ]);
+
+    $pantalla = laPantalla()->call('buscarCliente', '0801-9985-012345');
+
+    // Catorce dígitos ya son inequívocos: se elige solo, sin tocar la lista.
+    expect($pantalla->get('clienteId'))->toBe($cliente->id)
+        ->and($pantalla->get('clienteNombre'))->toBe('Café del Valle S.A.');
+});
+
+it('también busca por nombre, para no dictar catorce dígitos', function (): void {
+    turnoAbierto();
+
+    Cliente::create(['nombre' => 'Ferretería El Martillo', 'rtn' => '08011998501234', 'activo' => true]);
+
+    $pantalla = laPantalla()->call('buscarCliente', 'martillo');
+
+    expect($pantalla->get('clientesSugeridos'))->toHaveCount(1)
+        ->and($pantalla->get('clientesSugeridos')[0]['nombre'])->toBe('Ferretería El Martillo');
+});
+
+it('se niega a cobrar con un RTN incompleto, antes de tocar el dinero', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('115.00');
+
+    $pantalla = laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirTipoCliente', 'rtn')
+        ->set('clienteNombre', 'Alguien')
+        ->set('clienteRtn', '0801199')
+        ->set('efectivo', '115.00')
+        ->call('cobrar');
+
+    /*
+     * Corregirlo después de cobrar significa anular y volver a emitir, y
+     * quemar un número de factura por un dedazo.
+     */
+    expect(Venta::query()->count())->toBe(0)
+        ->and($pantalla->get('errorCliente'))->toContain('14 dígitos')
+        ->and($pantalla->get('lineas'))->toHaveCount(1);
+});
+
+it('exige el nombre: es lo que va impreso en la factura', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('115.00');
+
+    $pantalla = laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirTipoCliente', 'rtn')
+        ->set('clienteRtn', '08011998501234')
+        ->set('efectivo', '115.00')
+        ->call('cobrar');
+
+    expect(Venta::query()->count())->toBe(0)
+        ->and($pantalla->get('errorCliente'))->toContain('nombre');
+});
+
+it('un nombre suelto se imprime pero NO ensucia la tabla de clientes', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirTipoCliente', 'rtn')
+        ->set('clienteNombre', 'Juan')
+        ->set('efectivo', '55.00')
+        ->call('cobrar');
+
+    // Llenar la tabla de "Juan" sueltos la vuelve inútil para buscar.
+    expect(Cliente::query()->count())->toBe(0)
+        ->and(Venta::query()->firstOrFail()->cliente_id)->toBeNull();
+});
+
+it('el cobro arranca en consumidor final: nadie tiene que pedir nada', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        // Es la respuesta del 95 % de la gente: no debería costar ni un toque.
+        ->assertSet('tipoCliente', 'final')
+        ->assertSet('conRtn', false);
+});
+
+it('elegir con RTN y volver a consumidor final borra lo tecleado', function (): void {
+    turnoAbierto();
+
+    laPantalla()
+        ->call('elegirTipoCliente', 'rtn')
+        ->set('clienteNombre', 'Alguien S.A.')
+        ->set('clienteRtn', '08011998501234')
+        ->call('elegirTipoCliente', 'final')
+        ->assertSet('conRtn', false)
+        ->assertSet('clienteNombre', '')
+        ->assertSet('clienteRtn', '');
+});
+
+it('ignora un tipo de cliente inventado', function (): void {
+    turnoAbierto();
+
+    laPantalla()
+        ->call('elegirTipoCliente', 'a-nombre-del-vecino')
+        ->assertSet('tipoCliente', 'final');
+});
+
+it('abrir el cobro cierra lo que hubiera quedado abierto detrás', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    /*
+     * El modal tapa la pantalla entera. Dejar el selector de extras abierto
+     * detrás significa volver a encontrarlo al cancelar el cobro, sin saber
+     * por qué apareció.
+     */
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirModificadores', 0)
+        ->call('abrirCobro')
+        ->assertSet('modificando', null)
+        ->assertSet('cobrando', true);
+});
+
+it('Escape cierra los extras antes que el cobro', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('abrirModificadores', 0)
+        ->call('escapar')
+        ->assertSet('modificando', null)
+        // Escape cierra de adentro hacia afuera: el cobro sigue abierto.
+        ->assertSet('cobrando', true);
 });

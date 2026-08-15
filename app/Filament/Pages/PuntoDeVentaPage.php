@@ -11,6 +11,7 @@ use App\Enums\FormaPago;
 use App\Filament\Schemas\Components\MontoField;
 use App\Models\CajaSesion;
 use App\Models\Categoria;
+use App\Models\Cliente;
 use App\Models\CodigoBarra;
 use App\Models\GrupoModificador;
 use App\Models\Producto;
@@ -25,6 +26,7 @@ use App\Services\Venta\CarritoService;
 use App\Services\Venta\CobrarVentaService;
 use App\Support\Dinero;
 use BackedEnum;
+use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
@@ -63,6 +65,13 @@ use Illuminate\Support\Str;
  */
 class PuntoDeVentaPage extends Page
 {
+    /*
+     * Cierra la página con su permiso de Shield: sin él, ni aparece en la
+     * barra lateral ni responde por URL. Sin este trait, Filament deja entrar
+     * a cualquiera que esté autenticado.
+     */
+    use HasPageShield;
+
     protected string $view = 'filament.pages.punto-de-venta';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCalculator;
@@ -132,6 +141,41 @@ class PuntoDeVentaPage extends Page
 
     public string $referenciaTransferencia = '';
 
+    /**
+     * Facturar a nombre de alguien (§8.5).
+     *
+     * Apagado por defecto: la enorme mayoría de los cafés se venden a público
+     * general, y pedirle el RTN a cada clienta sería absurdo. Se enciende
+     * cuando alguien lo pide.
+     */
+    public bool $conRtn = false;
+
+    /**
+     * A quién se le emite: `final` o `rtn`.
+     *
+     * Son las dos únicas respuestas posibles a la pregunta que la cajera hace
+     * en voz alta —"¿a consumidor final o con RTN?"— y por eso están las dos
+     * a la vista en el modal. La factura SIEMPRE sale a nombre de alguien: sin
+     * RTN, ese alguien es «Consumidor Final», y así se imprime.
+     */
+    public string $tipoCliente = 'final';
+
+    public ?int $clienteId = null;
+
+    public string $clienteNombre = '';
+
+    public string $clienteRtn = '';
+
+    /**
+     * Coincidencias mientras teclea. La cajera elige de la lista en vez de
+     * volver a dictar catorce dígitos.
+     *
+     * @var array<int, array{id: int, nombre: string, rtn: string|null}>
+     */
+    public array $clientesSugeridos = [];
+
+    public string $errorCliente = '';
+
     public ?int $sesionId = null;
 
     public string $montoApertura = '500.00';
@@ -168,6 +212,30 @@ class PuntoDeVentaPage extends Page
     public static function getNavigationSort(): ?int
     {
         return 0;
+    }
+
+    /**
+     * Los datos del turno, bajo el título.
+     *
+     * Ocupaban una tarjeta entera en la columna derecha y empujaban el cobro
+     * fuera de la pantalla. Son información de referencia —quién abrió, con
+     * cuánto, qué día de caja— y no algo que se mire mientras se cobra: acá
+     * están a la vista sin robarle espacio a lo que sí se toca.
+     */
+    public function getSubheading(): ?string
+    {
+        $sesion = $this->sesion();
+
+        if (! $sesion instanceof CajaSesion) {
+            return null;
+        }
+
+        return sprintf(
+            'Turno abierto por %s · fondo %s · día de caja %s',
+            $sesion->usuario->name,
+            Dinero::formatear($sesion->monto_apertura),
+            $sesion->fecha_operacion->format('d/m/Y'),
+        );
     }
 
     public function mount(): void
@@ -988,6 +1056,200 @@ class PuntoDeVentaPage extends Page
         $this->errorMods = '';
     }
 
+    // ── Cliente y factura con RTN (§8.5) ──────────────────────────────────
+
+    /**
+     * Consumidor final o con RTN. Vive DENTRO del modal de cobro: es parte de
+     * la misma pregunta que la cajera hace una sola vez —"¿cómo pagás y a
+     * nombre de quién?"— y separarla en dos pasos la hacía tocar dos veces.
+     */
+    public function elegirTipoCliente(string $tipo): void
+    {
+        if (! in_array($tipo, ['final', 'rtn'], true)) {
+            return;
+        }
+
+        $this->tipoCliente = $tipo;
+        $this->conRtn = $tipo === 'rtn';
+        $this->errorCliente = '';
+
+        if ($tipo === 'final') {
+            // Consumidor final no guarda nada: la leyenda la pone el papel.
+            $this->quitarCliente();
+        }
+    }
+
+    /**
+     * Busca mientras teclea, por RTN o por nombre.
+     *
+     * El RTN se normaliza a dígitos antes de comparar: la cajera lo escribe
+     * como se lo dictan —con guiones, con espacios— y buscar el texto crudo
+     * no encontraría al cliente que ya está guardado con otro formato.
+     */
+    public function buscarCliente(?string $texto = null): void
+    {
+        $texto = trim($texto ?? '');
+        $this->errorCliente = '';
+        $this->clienteId = null;
+
+        if (mb_strlen($texto) < 3) {
+            $this->clientesSugeridos = [];
+
+            return;
+        }
+
+        $digitos = Cliente::normalizarRtn($texto);
+
+        $encontrados = Cliente::query()
+            ->activos()
+            ->where(function ($consulta) use ($texto, $digitos): void {
+                $consulta->where('nombre', 'ilike', "%{$texto}%");
+
+                if ($digitos !== null) {
+                    $consulta->orWhere('rtn', 'like', "{$digitos}%");
+                }
+            })
+            ->orderBy('nombre')
+            ->limit(6)
+            ->get(['id', 'nombre', 'rtn']);
+
+        $this->clientesSugeridos = [];
+
+        foreach ($encontrados as $cliente) {
+            $this->clientesSugeridos[] = [
+                'id'     => (int) $cliente->id,
+                'nombre' => $cliente->nombre,
+                'rtn'    => $cliente->rtn,
+            ];
+        }
+
+        /*
+         * Con el RTN completo y una sola coincidencia, se elige solo. Catorce
+         * dígitos ya son inequívocos: hacerla tocar la lista después de
+         * teclearlos entero es un paso de más con la clienta enfrente.
+         */
+        if (Cliente::rtnEsValido($texto) && count($this->clientesSugeridos) === 1) {
+            $this->elegirCliente($this->clientesSugeridos[0]['id']);
+        }
+    }
+
+    public function elegirCliente(int $clienteId): void
+    {
+        $cliente = Cliente::query()->activos()->find($clienteId);
+
+        if (! $cliente instanceof Cliente) {
+            return;
+        }
+
+        $this->clienteId = $cliente->id;
+        $this->clienteNombre = $cliente->nombre;
+        $this->clienteRtn = (string) $cliente->rtn;
+        $this->clientesSugeridos = [];
+        $this->errorCliente = '';
+    }
+
+    public function quitarCliente(): void
+    {
+        $this->clienteId = null;
+        $this->clienteNombre = '';
+        $this->clienteRtn = '';
+        $this->clientesSugeridos = [];
+        $this->errorCliente = '';
+    }
+
+    /**
+     * El cliente que va a llevar la venta, creándolo si hace falta.
+     *
+     * Tres desenlaces:
+     *   · Sin nombre ni RTN → null. Es una venta a público general.
+     *   · Con RTN válido → se busca por RTN y, si no existe, se crea. Buscar
+     *     primero es lo que evita un cliente duplicado por cada visita.
+     *   · Solo nombre, sin RTN → NO se crea nada. El nombre se imprime igual
+     *     (queda en el snapshot de la venta), pero llenar la tabla de clientes
+     *     con "Juan" sueltos la vuelve inútil para buscar.
+     *
+     * Devuelve false si algo está mal y ya avisó por qué.
+     */
+    /**
+     * ¿Los datos alcanzan para emitir? Deja el motivo en `errorCliente`.
+     *
+     * Se valida DOS veces: al confirmar el modal y otra vez antes de cobrar.
+     * No es redundancia por las dudas — entre una y otra la cajera puede
+     * borrar el nombre desde el resumen, y un RTN mal tecleado que llega al
+     * cobro significa anular la factura y quemar un número por un dedazo.
+     */
+    private function validarCliente(): bool
+    {
+        $this->errorCliente = '';
+
+        if ($this->clienteId !== null) {
+            return true;
+        }
+
+        $nombre = trim($this->clienteNombre);
+        $rtn = Cliente::normalizarRtn($this->clienteRtn);
+
+        if ($nombre === '' && $rtn === null) {
+            $this->errorCliente = 'Escribí el RTN o el nombre de quien compra.';
+
+            return false;
+        }
+
+        if ($rtn !== null && ! Cliente::rtnEsValido($rtn)) {
+            $this->errorCliente = 'El RTN son 14 dígitos. Revisá el número o dejalo vacío.';
+
+            return false;
+        }
+
+        if ($nombre === '') {
+            $this->errorCliente = 'Falta el nombre o la razón social: es lo que va impreso en la factura.';
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * El cliente que va a llevar la venta, creándolo si hace falta.
+     *
+     * Tres desenlaces:
+     *   · Esta venta no va a nombre de nadie → null.
+     *   · Con RTN válido → se busca por RTN y, si no existe, se crea. Buscar
+     *     primero es lo que evita un cliente duplicado por cada visita.
+     *   · Solo nombre, sin RTN → NO se crea nada. El nombre se imprime igual
+     *     (queda en el snapshot de la venta), pero llenar la tabla de clientes
+     *     con "Juan" sueltos la vuelve inútil para buscar.
+     *
+     * Devuelve false si algo está mal y ya avisó por qué.
+     */
+    private function resolverCliente(): Cliente|false|null
+    {
+        if (! $this->conRtn) {
+            return null;
+        }
+
+        if (! $this->validarCliente()) {
+            return false;
+        }
+
+        if ($this->clienteId !== null) {
+            return Cliente::query()->find($this->clienteId);
+        }
+
+        $rtn = Cliente::normalizarRtn($this->clienteRtn);
+
+        if ($rtn === null) {
+            // Solo nombre: se imprime, no se registra.
+            return null;
+        }
+
+        return Cliente::firstOrCreate(
+            ['rtn' => $rtn],
+            ['nombre' => trim($this->clienteNombre), 'activo' => true],
+        );
+    }
+
     // ── Totales ───────────────────────────────────────────────────────────
 
     /**
@@ -1040,6 +1302,9 @@ class PuntoDeVentaPage extends Page
 
         $this->formaPago = 'efectivo';
         $this->prellenarPago();
+        // El modal tapa la pantalla: nada más puede quedar abierto detrás.
+        $this->eligiendo = null;
+        $this->cerrarModificadores();
         $this->cobrando = true;
     }
 
@@ -1113,6 +1378,17 @@ class PuntoDeVentaPage extends Page
         }
 
         /*
+         * El cliente se resuelve ANTES de tocar el dinero. Si el RTN está mal,
+         * la venta no arranca: corregirlo después de cobrar significa anular y
+         * volver a emitir, y quemar un número de factura por un dedazo.
+         */
+        $cliente = $this->resolverCliente();
+
+        if ($cliente === false) {
+            return;
+        }
+
+        /*
          * Un pago por cada forma que tenga monto. El efectivo va ÚLTIMO a
          * propósito: es el orden en que se lee el ticket, y el vuelto —que
          * solo sale de él— queda pegado abajo.
@@ -1146,6 +1422,7 @@ class PuntoDeVentaPage extends Page
                 lineas: $this->lineasDeDominio(),
                 pagos: $pagos,
                 idempotencyKey: $this->claveIdempotencia,
+                cliente: $cliente,
             );
 
             $this->despuesDeCobrar($venta);
@@ -1170,6 +1447,9 @@ class PuntoDeVentaPage extends Page
         $this->transferencia = '';
         $this->referenciaTarjeta = '';
         $this->referenciaTransferencia = '';
+        $this->conRtn = false;
+        $this->tipoCliente = 'final';
+        $this->quitarCliente();
         $this->cerrarModificadores();
         // El carrito guardado muere con la venta: ya se cobró.
         $this->persistirCarrito();
@@ -1183,16 +1463,18 @@ class PuntoDeVentaPage extends Page
             ->success()
             ->actions([
                 /*
-                 * El ticket se abre en pestaña nueva y se manda a imprimir
-                 * solo. NO se imprime automático al cobrar: hay ventas donde
-                 * la clienta no quiere papel, y §14 dice que la impresión se
+                 * El ticket se imprime SIN salir de la pantalla: se carga en un
+                 * marco oculto (ver el render hook del panel) y sale el diálogo
+                 * de impresión. La cajera no pierde el punto de venta.
+                 *
+                 * NO se imprime automático al cobrar: hay ventas donde la
+                 * clienta no quiere papel, y §14 dice que la impresión se
                  * prueba con la impresora real, no que se dispare a ciegas.
                  */
                 Action::make('imprimir')
                     ->label('Imprimir ticket')
                     ->icon('heroicon-o-printer')
-                    ->url(route('venta.ticket', $venta))
-                    ->openUrlInNewTab(),
+                    ->dispatch('imprimir-documento', ['url' => route('venta.ticket', $venta)]),
             ])
             ->persistent()
             ->send();

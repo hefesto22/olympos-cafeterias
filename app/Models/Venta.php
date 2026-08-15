@@ -20,6 +20,9 @@ use Illuminate\Support\Carbon;
  * @property int $tienda_id
  * @property int $caja_sesion_id
  * @property int $cajero_id
+ * @property int|null $cliente_id
+ * @property string|null $cliente_nombre
+ * @property string|null $cliente_rtn
  * @property string|null $numero
  * @property int|null $cai_id
  * @property string|null $numero_fiscal
@@ -47,6 +50,8 @@ class Venta extends Model
     /** @var list<string> */
     protected $fillable = [
         'tienda_id', 'caja_sesion_id', 'cajero_id', 'numero', 'fecha_operacion',
+        // §8.5: a nombre de quién se emitió, congelado igual que el CAI.
+        'cliente_id', 'cliente_nombre', 'cliente_rtn',
         'subtotal', 'descuento', 'base_imponible', 'isv', 'total', 'estado',
         'idempotency_key', 'cobrada_en', 'anulada_en', 'anulada_por', 'motivo_anulacion',
         // §8.5: el número fiscal y su respaldo, copiados al cobrar. `cai_id`
@@ -122,6 +127,25 @@ class Venta extends Model
     public function cajero(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cajero_id');
+    }
+
+    /**
+     * A quién se le facturó. Sirve para buscar el histórico de un cliente —
+     * NUNCA para armar el papel: para eso están las columnas copiadas (§8.4).
+     *
+     * @return BelongsTo<Cliente, $this>
+     */
+    public function cliente(): BelongsTo
+    {
+        return $this->belongsTo(Cliente::class);
+    }
+
+    /**
+     * ¿Salió a nombre de alguien? Una venta a público general no lleva nada.
+     */
+    public function esNominativa(): bool
+    {
+        return $this->cliente_nombre !== null;
     }
 
     /**

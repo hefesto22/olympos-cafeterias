@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\Venta;
 use App\Services\Venta\CobrarVentaService;
 use App\Support\Dinero;
+use App\Support\Permisos;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
@@ -171,14 +172,23 @@ class VentasTable
                     ->color('gray')
                     // Solo lo cobrado tiene papel: un borrador no tiene número.
                     ->visible(fn (Venta $record): bool => $record->estado !== EstadoVenta::Borrador)
-                    ->url(fn (Venta $record): string => route('venta.ticket', $record))
-                    ->openUrlInNewTab(),
+                    // Marco oculto en vez de pestaña nueva: reimprimir no debe
+                    // sacar a nadie del listado.
+                    ->dispatch('imprimir-documento', fn (Venta $record): array => [
+                        'url' => route('venta.ticket', $record),
+                    ]),
 
                 Action::make('anular')
                     ->label('Anular')
                     ->icon('heroicon-o-x-circle')
                     ->color('danger')
-                    ->visible(fn (Venta $record): bool => $record->estado === EstadoVenta::Cobrada)
+                    /*
+                     * Anular es por donde se roba. Queda con nombre, hora y
+                     * motivo —eso ya lo exige el servicio— pero además hace
+                     * falta el permiso: la cajera cobra, la dueña anula.
+                     */
+                    ->visible(fn (Venta $record): bool => $record->estado === EstadoVenta::Cobrada
+                        && Auth::user()?->can(Permisos::anularVenta()) === true)
                     ->modalHeading('Anular la venta')
                     ->modalDescription('La venta queda en el histórico con su número quemado: un hueco en la numeración se justifica, un número repetido no. Esta acción no se puede deshacer.')
                     ->modalSubmitActionLabel('Anular')

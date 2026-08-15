@@ -6,6 +6,7 @@ use App\Domain\Exceptions\CaiException;
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\FormaPago;
 use App\Models\Cai;
+use App\Models\Cliente;
 use App\Models\Venta;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
@@ -304,4 +305,46 @@ it('rechaza un CAI con formato inválido', function (): void {
 it('rechaza un rango al revés', function (): void {
     expect(fn () => unCai(['rango_desde' => 500, 'rango_hasta' => 100]))
         ->toThrow(QueryException::class);
+});
+
+it('la factura imprime a nombre de quién salió, congelado', function (): void {
+    conCaiEncendido();
+    unCai();
+
+    $this->actingAs(elCajero());
+    $this->withoutVite();
+
+    $cliente = Cliente::create([
+        'nombre' => 'Inversiones La Ceiba S.A.',
+        'rtn'    => '08011998501234',
+        'activo' => true,
+    ]);
+
+    $sesion = turnoAbierto();
+    $variante = unaVariante('115.00');
+
+    $venta = cobrador()->cobrar(
+        sesion: $sesion,
+        cajero: elCajero(),
+        lineas: [lineaDe($variante)],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '115.00')],
+        idempotencyKey: Str::uuid()->toString(),
+        cliente: $cliente,
+    );
+
+    $primera = (string) $this->get(route('venta.ticket', $venta))->getContent();
+
+    // La empresa cambia de razón social DESPUÉS de la factura.
+    $cliente->update(['nombre' => 'Grupo Ceiba Holdings S.A.']);
+
+    $segunda = (string) $this->get(route('venta.ticket', $venta))->getContent();
+
+    /*
+     * Mismo papel. Una reimpresión con el nombre nuevo sobre un número viejo
+     * es un documento que nunca existió (§8.4).
+     */
+    expect($segunda)->toBe($primera)
+        ->and($segunda)->toContain('Inversiones La Ceiba S.A.')
+        ->and($segunda)->toContain('08011998501234')
+        ->and($segunda)->not->toContain('Grupo Ceiba Holdings');
 });

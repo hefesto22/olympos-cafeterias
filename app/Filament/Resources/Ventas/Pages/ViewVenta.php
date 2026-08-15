@@ -27,8 +27,9 @@ class ViewVenta extends ViewRecord
 
                     return $venta->estado !== EstadoVenta::Borrador;
                 })
-                ->url(fn (): string => route('venta.ticket', $this->getRecord()))
-                ->openUrlInNewTab(),
+                ->dispatch('imprimir-documento', fn (): array => [
+                    'url' => route('venta.ticket', $this->getRecord()),
+                ]),
         ];
     }
 }

@@ -67,6 +67,26 @@ return [
             'search_path'      => env('DB_SCHEMA', 'public'),
             'sslmode'          => env('DB_SSLMODE', 'prefer'),
             'application_name' => env('APP_NAME', 'Laravel'),
+
+            /*
+            |------------------------------------------------------------------
+            | ZONA HORARIA DE LA SESIÓN — no es opcional acá (15-ago-2026)
+            |------------------------------------------------------------------
+            |
+            | Eloquent manda las fechas como texto PLANO ("2026-08-15 03:26:12")
+            | en la zona de la app. Postgres interpreta ese texto según la zona
+            | de LA SESIÓN, no según la de PHP. Sin esta línea la sesión es UTC
+            | y cada timestamptz se guarda con el instante corrido seis horas.
+            |
+            | El ida y vuelta PHP↔PHP no lo notaba —los dos lados asumían la
+            | misma zona— y por eso pasó desapercibido hasta que una consulta le
+            | pidió a Postgres interpretar el instante: `AT TIME ZONE` en el
+            | reporte por hora devolvía las 21:00 para una venta de las 03:00.
+            |
+            | Con la sesión en la misma zona que la app, el texto se interpreta
+            | bien al escribir y vuelve en la misma zona al leer.
+            */
+            'timezone' => env('DB_TIMEZONE', env('APP_TIMEZONE', 'UTC')),
         ],
 
     ],

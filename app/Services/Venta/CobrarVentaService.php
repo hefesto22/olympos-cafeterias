@@ -12,6 +12,7 @@ use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Enums\TipoCorrelativo;
 use App\Models\CajaSesion;
+use App\Models\Cliente;
 use App\Models\PagoVenta;
 use App\Models\Tienda;
 use App\Models\User;
@@ -66,6 +67,7 @@ final class CobrarVentaService
         array $pagos,
         string $idempotencyKey,
         string $descuentoGlobal = '0',
+        ?Cliente $cliente = null,
     ): Venta {
         if ($lineas === []) {
             throw VentaException::sinLineas();
@@ -82,7 +84,7 @@ final class CobrarVentaService
         $this->validarPagos($calculada->total, $pagos);
 
         try {
-            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey): Venta {
+            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente): Venta {
                 $sesion->refresh();
 
                 if (! $sesion->estaAbierta()) {
@@ -129,6 +131,17 @@ final class CobrarVentaService
                     'estado'          => EstadoVenta::Cobrada,
                     'idempotency_key' => $idempotencyKey,
                     'cobrada_en'      => Carbon::now(),
+
+                    /*
+                     * §8.5: el nombre y el RTN se COPIAN. Una empresa cambia de
+                     * razón social; si el ticket los leyera por la relación, la
+                     * reimpresión de una factura de marzo saldría con el nombre
+                     * nuevo sobre un número viejo — un documento que nunca
+                     * existió. `cliente_id` queda solo para buscar el histórico.
+                     */
+                    'cliente_id'     => $cliente?->id,
+                    'cliente_nombre' => $cliente?->nombre,
+                    'cliente_rtn'    => $cliente?->rtn,
 
                     // Snapshot fiscal: el ticket se arma con estas columnas y
                     // no con la relación, para que una reimpresión de dentro

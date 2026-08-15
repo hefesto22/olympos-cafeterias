@@ -89,8 +89,9 @@ class CajaSesionesTable
                     // Un turno abierto no tiene arqueo, y adelantar el esperado
                     // es justo lo que el cierre a ciegas evita (§8.4).
                     ->visible(fn (CajaSesion $record): bool => ! $record->estaAbierta())
-                    ->url(fn (CajaSesion $record): string => route('caja.corte', $record))
-                    ->openUrlInNewTab(),
+                    ->dispatch('imprimir-documento', fn (CajaSesion $record): array => [
+                        'url' => route('caja.corte', $record),
+                    ]),
             ])
             ->paginationPageOptions([25, 50, 100]);
     }

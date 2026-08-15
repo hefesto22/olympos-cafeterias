@@ -25,7 +25,15 @@
         * { box-sizing: border-box; }
 
         body {
-            margin: 0;
+            /*
+             * `auto` a los lados, no 0.
+             *
+             * En la térmica el papel mide justo el ancho del ticket, así que
+             * el auto vale cero y no cambia nada. Pero cuando se imprime a una
+             * hoja normal —o al "Guardar como PDF" con el que se prueba— el
+             * ticket queda centrado en vez de pegado al borde izquierdo.
+             */
+            margin: 0 auto;
             padding: 3mm;
             width: {{ $ancho }}mm;
             font-family: "SFMono-Regular", "Menlo", "Consolas", monospace;
@@ -44,6 +52,22 @@
         .grande { font-size: {{ $ancho === 58 ? '13px' : '15px' }}; }
         .legal { margin-top: 2mm; font-size: {{ $ancho === 58 ? '8.5px' : '10px' }}; }
         .firma { margin-top: 10mm; border-top: 1px solid #000; padding-top: 1mm; }
+
+        /*
+         * En pantalla se ve como lo que es: una tira de papel sobre una mesa.
+         * Nada de esto llega a la impresora.
+         */
+        @media screen {
+            html {
+                background: #e5e7eb;
+                padding: 24px 0;
+                min-height: 100%;
+            }
+            body {
+                background: #fff;
+                box-shadow: 0 1px 12px rgba(0, 0, 0, .18);
+            }
+        }
 
         @media print {
             .no-imprimir { display: none; }

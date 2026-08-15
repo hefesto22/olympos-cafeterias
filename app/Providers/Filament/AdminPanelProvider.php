@@ -4,16 +4,17 @@ declare(strict_types=1);
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\Escritorio;
 use App\Models\BrandingSetting;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
-use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
+use Filament\View\PanelsRenderHook;
 use Filament\Widgets\AccountWidget;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -21,6 +22,7 @@ use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
+use Illuminate\View\View;
 use Throwable;
 
 class AdminPanelProvider extends PanelProvider
@@ -50,7 +52,13 @@ class AdminPanelProvider extends PanelProvider
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
             ->pages([
-                Dashboard::class,
+                /*
+                 * Reemplaza a la portada genérica de Filament: el Escritorio
+                 * fija QUÉ widgets van y en qué orden. Con el descubrimiento
+                 * automático, uno nuevo aparece donde caiga y el orden —que
+                 * acá es el mensaje— deja de significar algo.
+                 */
+                Escritorio::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
             ->widgets([
@@ -73,6 +81,16 @@ class AdminPanelProvider extends PanelProvider
             ->plugins([
                 FilamentShieldPlugin::make(),
             ])
+            /*
+             * Impresión sin salir de la pantalla: cualquier pantalla dispara
+             * `imprimir-documento` con una URL y este bloque la carga en un
+             * marco oculto que se manda a imprimir solo. Va acá, en el panel,
+             * para no repetirlo en cada vista.
+             */
+            ->renderHook(
+                PanelsRenderHook::BODY_END,
+                fn (): View => view('filament.imprimir-documento'),
+            )
             ->databaseNotifications()
             ->databaseNotificationsPolling('30s')
             ->globalSearchKeyBindings(['command+k', 'ctrl+k'])

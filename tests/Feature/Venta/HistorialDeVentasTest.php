@@ -180,7 +180,14 @@ it('el resumen suma lo cobrado y separa efectivo de tarjeta', function (): void 
         // 300.00 en total: 150.00 en efectivo y 150.00 en tarjeta.
         ->assertSee('L 300.00')
         ->assertSee('L 150.00')
-        ->assertSee('2 ventas cobradas');
+        /*
+         * Solo "2 ventas", sin el resto de la frase: la descripcion sigue con
+         * la comparacion contra ayer, que cambia de texto segun si ayer hubo
+         * ventas o no. Clavar la oracion entera hace que el test se caiga
+         * cada vez que se reescribe una copy que no es lo que se esta
+         * probando aca.
+         */
+        ->assertSee('2 ventas');
 });
 
 it('el resumen NO cuenta las anuladas', function (): void {

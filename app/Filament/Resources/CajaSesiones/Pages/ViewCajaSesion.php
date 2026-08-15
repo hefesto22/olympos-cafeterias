@@ -26,8 +26,9 @@ class ViewCajaSesion extends ViewRecord
 
                     return ! $sesion->estaAbierta();
                 })
-                ->url(fn (): string => route('caja.corte', $this->getRecord()))
-                ->openUrlInNewTab(),
+                ->dispatch('imprimir-documento', fn (): array => [
+                    'url' => route('caja.corte', $this->getRecord()),
+                ]),
         ];
     }
 }

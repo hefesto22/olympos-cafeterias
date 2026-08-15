@@ -552,6 +552,13 @@ Heredado de MAYAP y Praderas del Sol, más las reglas nuevas de POS. Cito la reg
 13. *(15-ago-2026)* **PHPStan nivel 7 exige genéricos en `Builder` incluso dentro de un cierre.** `modifyQueryUsing: fn (Builder $query) => …` dispara `missingType.generics`, y en un argumento con nombre no hay dónde colgar el docblock. Se resuelve evitando el cierre: resolver los ids con una query aparte y pasarlos por `whereIn`, o usar `options()` con un cierre completo. **Ojo con el `OR` al hacerlo**: `activo = true AND nombre ILIKE … OR categoria …` deja pasar registros apagados — el `OR` va agrupado o no va.
 14. *(15-ago-2026)* **NO mezclar la forma corta de `@php` con el bloque `@php … @endphp` en el mismo Blade.** Blade extrae los bloques de PHP con un regex perezoso —`@php` hasta `@endphp`— **antes** de compilar cualquier otra cosa. Con una forma corta de una línea arriba del archivo y un bloque cerrado cien líneas más abajo, el regex arranca en la primera y termina en el cierre del segundo: se traga todo lo del medio y lo convierte en PHP crudo. Se cayeron 29 tests con `syntax error, unexpected token "@"` apuntando a una línea perfectamente sana. **En un Blade se usa una forma o la otra, nunca las dos** — y en las vistas largas, siempre el bloque cerrado. ⚠️ *Corolario que también quema: ese regex corre ANTES de limpiar los comentarios, así que escribirlo literal dentro de un `{{-- --}}` explicando la regla vuelve a romper el archivo.*
 15. *(15-ago-2026)* **`Testable::instance()` de Livewire devuelve un componente sin tipo**, así que todo lo que se le pida en un test sale como `mixed` y `expect()`/`collect()` de Pest tiran `argument.templateType` (13 errores de un saque). Se resuelve con un helper tipado —`function laPagina(Testable $p): MiPagina`— que además hace que las firmas del componente se verifiquen de verdad dentro de los tests en vez de pasar sin mirar.
+16. *(15-ago-2026)* **Una expresión con placeholder no se puede repetir en el `GROUP BY`: va en una subconsulta y se agrupa por el alias.** `->groupByRaw('EXTRACT(HOUR FROM cobrada_en AT TIME ZONE ?)', [$zona])` con el mismo `?` en el `selectRaw` produce `$1` en un lado y `$2` en el otro; los parámetros son opacos, Postgres no puede probar que valen lo mismo y tira **42803** «column must appear in the GROUP BY clause». ⚠️ *El arreglo obvio —interpolar el literal en los dos lados— cambia un problema por otro: la cadena deja de ser `literal-string`, PHPStan la rechaza en `selectRaw()`/`groupByRaw()` (Laravel las tipa así justamente para empujar contra la inyección) y hay que sumarle una lista blanca.* **La salida limpia es `fromSub()`**: la expresión aparece UNA vez adentro con su parámetro, y afuera se agrupa por un nombre de columna.
+17. *(15-ago-2026)* **Los métodos de aserción de Livewire (`assertOk`, `assertSee`…) NO son de `Testable`: vienen de su `@mixin \Illuminate\Testing\TestResponse`.** PHPStan los tipa devolviendo `TestResponse` aunque en runtime devuelvan el mismo `Testable`, así que encadenarlos pierde el tipo del componente: `laPagina($pantalla->assertOk())` falla y `laPagina($pantalla->call('x'))` pasa —`call()` sí es real y declara `@return $this`—. La aserción va en su propia línea.
+18. *(15-ago-2026)* **Una cadena con `&&` esconde los errores de la etapa siguiente.** El comando de verificación corre `pint && phpstan && test`: mientras PHPStan falle, los tests NO se ejecutan. Un error de SQL en un servicio nuevo puede quedar dos rondas sin aparecer mientras se arreglan tipos. **Cuando PHPStan pase por primera vez, no dar por buena la ronda anterior: es la primera vez que los tests corren de verdad.**
+19. *(15-ago-2026)* **La conexión pgsql DEBE declarar `timezone`, o todos los `timestamptz` se guardan con el instante corrido.** Eloquent manda las fechas como texto plano (`"2026-08-15 03:26:12"`) en la zona de la app; Postgres interpreta ese texto según la zona de **la sesión**. Sin `'timezone'` en `config/database.php` la sesión es UTC y una hora local de Honduras se guarda como si fuera UTC: seis horas de error en el instante real. ⚠️ *El ida y vuelta PHP↔PHP no lo nota* —los dos lados asumen la misma zona— así que el bug es invisible hasta que una consulta le pide a Postgres **interpretar** el instante: el primer `AT TIME ZONE` del proyecto devolvió las 21:00 para una venta de las 03:00. **Un test que compara contra el reloj del sistema tampoco lo caza**: hay que fijar el instante (`travelTo`) en una hora donde UTC y local no puedan coincidir por casualidad.
+20. *(15-ago-2026)* **En Maatwebsite Excel 4, `WithMultipleSheets` NO extiende la interfaz marcadora `Export`** —las de una sola hoja, como `FromArray`, sí—. Un export de varias hojas que solo implemente `WithMultipleSheets` **se arma bien y revienta recién al descargar**, con un `TypeError` que menciona `Concerns\Export` sin explicar por qué falta. Va explícito: `class X implements Export, WithMultipleSheets`.
+21. *(15-ago-2026)* **Un test que no reproduce la precondición pasa en verde sin probar nada.** El test del orden de Escape llamaba a `abrirCobro()` con el carrito vacío; ese método sale sin hacer nada cuando no hay líneas, así que la aserción comparaba contra un estado que nunca ocurrió. **Cuando un test falla por un valor que "debería" estar puesto, sospechar primero del arreglo del test y no del código.**
+22. *(15-ago-2026)* **Al sobrescribir un método de Filament, la firma se COPIA del padre, no se "mejora".** `Escritorio` declaró el retorno de `getColumns()` con tres tipos donde `Filament\Pages\Dashboard` declara dos: PHP permite **estrechar** un tipo de retorno (covarianza) pero **nunca ampliarlo**, así que el panel entero murió con un `FatalError` de incompatibilidad **al cargar la clase** — antes de correr una sola línea, y arrastrando consigo a `shield:generate` y al seeder de roles, que quedaron a medias. Duele porque el tipo extra parecía inofensivo y hasta más flexible. ⚠️ *La regla es distinta para las PROPIEDADES tipadas* (`$columnSpan`, `$navigationIcon`): ahí el tipo es **invariante** y tiene que ser idéntico al del padre, ni más ancho ni más estrecho. **Antes de sobrescribir cualquier miembro de una clase de Filament, grepear su firma en `vendor/` y pegarla tal cual.**
 
 ---
 
@@ -788,19 +795,24 @@ php artisan migrate:status
 # Verificar que .env apunta a pos_dev, NUNCA a producción.
 php artisan migrate:fresh --seed
 
-php artisan db:seed --class=RoleSeeder
-php artisan db:seed --class=PerfilPerfumeriaSeeder     # perfiles de rubro (§1.1)
-php artisan db:seed --class=PerfilLenceriaSeeder
+php artisan db:seed --class=PerfilCafeteriaSeeder   # catalogo base del rubro
+php artisan db:seed --class=DemoCafeteriaSeeder     # menu de prueba
+php artisan db:seed --class=CaiDemoSeeder           # CAI generico para probar facturas
 ```
 
 ### A.5 Después de tocar permisos o roles
 
+Los permisos NO se escriben a mano: los genera Shield leyendo los Resources,
+Pages y Widgets que existen. Por eso `shield:generate` va SIEMPRE antes del
+seeder de roles — si corre al reves, el seeder busca permisos que todavia no
+estan en la base y los saltea con un aviso.
+
 ```bash
-php artisan db:seed --class=RoleSeeder
-php artisan permission:cache-reset
-php artisan optimize:clear
-# + hard refresh en el navegador (Cmd+Shift+R)
+php artisan config:clear && php artisan shield:generate --all --panel=admin && php artisan db:seed --class=RolesDeCafeteriaSeeder && php artisan permission:cache-reset && php artisan optimize:clear
 ```
+
+Después: recarga dura en el navegador (Cmd+Shift+R). Sin eso el panel sigue
+mostrando el menú con los permisos viejos en caché.
 
 ### A.6 Cuando "algo raro" pasa en el panel
 

@@ -7,6 +7,7 @@ namespace App\Filament\Pages;
 use App\Models\Tienda;
 use App\Services\Catalogo\GenerarQrService;
 use BackedEnum;
+use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 
@@ -23,6 +24,13 @@ use Filament\Support\Icons\Heroicon;
  */
 class MenuDigitalPage extends Page
 {
+    /*
+     * Cierra la página con su permiso de Shield: sin él, ni aparece en la
+     * barra lateral ni responde por URL. Sin este trait, Filament deja entrar
+     * a cualquiera que esté autenticado.
+     */
+    use HasPageShield;
+
     protected string $view = 'filament.pages.menu-digital';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQrCode;
