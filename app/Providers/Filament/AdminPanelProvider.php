@@ -33,6 +33,7 @@ class AdminPanelProvider extends PanelProvider
             // Path '/' = panel en la raíz. URLs limpias: /, /login, /dashboard, /users.
             // El sistema es 100% panel admin, sin frontend público (decisión de la plantilla).
             ->path('/')
+            ->viteTheme('resources/css/filament/admin/theme.css')
             ->login()
             ->profile()
             // ── Branding dinámico desde BrandingSetting ─────────────────────

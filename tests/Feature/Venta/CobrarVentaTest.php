@@ -7,7 +7,6 @@ use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
-use App\Enums\TipoCorrelativo;
 use App\Models\CajaSesion;
 use App\Models\Categoria;
 use App\Models\Producto;
@@ -19,7 +18,6 @@ use App\Models\Variante;
 use App\Models\Venta;
 use App\Services\Caja\AbrirCajaService;
 use App\Services\Venta\CobrarVentaService;
-use App\Services\Venta\SiguienteCorrelativoService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Illuminate\Support\Str;
@@ -45,9 +43,9 @@ function elCajero(): User
 
 function turnoAbierto(): CajaSesion
 {
-    app(SiguienteCorrelativoService::class)
-        ->configurar(laTienda(), TipoCorrelativo::Ticket, prefijo: 'T');
-
+    // Los correlativos ya los dejó configurados TiendaSeeder: instalar una
+    // tienda tiene que dejarla lista para vender. El test verifica el número
+    // que produce una instalación REAL, no uno inventado acá.
     return app(AbrirCajaService::class)->abrir(laTienda(), elCajero(), '500.00');
 }
 
@@ -112,7 +110,7 @@ it('cobra una venta y le asigna su correlativo', function (): void {
         idempotencyKey: Str::uuid()->toString(),
     );
 
-    expect($venta->numero)->toBe('T-000001')
+    expect($venta->numero)->toBe('PRINCIPAL-000001')
         ->and($venta->estado)->toBe(EstadoVenta::Cobrada)
         ->and((string) $venta->total)->toBe('115.00')
         ->and((string) $venta->base_imponible)->toBe('100.00')
@@ -140,7 +138,7 @@ it('el doble clic de la cajera NO crea dos ventas (§8.3 #4)', function (): void
     expect($segunda->id)->toBe($primera->id)
         ->and(Venta::query()->count())->toBe(1)
         // Y lo más importante: el reintento NO quemó un segundo correlativo.
-        ->and($segunda->numero)->toBe('T-000001');
+        ->and($segunda->numero)->toBe('PRINCIPAL-000001');
 });
 
 it('congela los snapshots aunque el catálogo cambie después', function (): void {
@@ -278,7 +276,7 @@ it('entrega correlativos consecutivos a ventas sucesivas', function (): void {
         )->numero;
     }
 
-    expect($numeros)->toBe(['T-000001', 'T-000002', 'T-000003']);
+    expect($numeros)->toBe(['PRINCIPAL-000001', 'PRINCIPAL-000002', 'PRINCIPAL-000003']);
 });
 
 it('anula con motivo y usuario, sin liberar el correlativo', function (): void {
@@ -300,7 +298,7 @@ it('anula con motivo y usuario, sin liberar el correlativo', function (): void {
         ->and($anulada->motivo_anulacion)->toBe('La clienta se arrepintió')
         ->and($anulada->anulada_por)->toBe($cajero->id)
         // El número queda quemado: un hueco se justifica, un número repetido no.
-        ->and($anulada->numero)->toBe('T-000001');
+        ->and($anulada->numero)->toBe('PRINCIPAL-000001');
 
     $siguiente = cobrador()->cobrar(
         sesion: $sesion,
@@ -310,7 +308,7 @@ it('anula con motivo y usuario, sin liberar el correlativo', function (): void {
         idempotencyKey: Str::uuid()->toString(),
     );
 
-    expect($siguiente->numero)->toBe('T-000002');
+    expect($siguiente->numero)->toBe('PRINCIPAL-000002');
 });
 
 it('exige motivo para anular', function (): void {

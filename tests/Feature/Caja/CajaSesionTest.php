@@ -8,6 +8,7 @@ use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Enums\TipoCorrelativo;
 use App\Models\CajaSesion;
+use App\Models\Correlativo;
 use App\Models\PagoVenta;
 use App\Models\Tienda;
 use App\Models\User;
@@ -135,8 +136,8 @@ it('no deja cerrar dos veces el mismo turno', function (): void {
 // ── Correlativos ──────────────────────────────────────────────────────────
 
 it('entrega números consecutivos con prefijo y relleno', function (): void {
+    // El prefijo sale del código de la tienda, que TiendaSeeder ya configuró.
     $servicio = app(SiguienteCorrelativoService::class);
-    $servicio->configurar(tienda(), TipoCorrelativo::Ticket, prefijo: 'CENTRO');
 
     $numeros = DB::transaction(fn (): array => [
         $servicio->tomar(tienda(), TipoCorrelativo::Ticket),
@@ -144,7 +145,7 @@ it('entrega números consecutivos con prefijo y relleno', function (): void {
         $servicio->tomar(tienda(), TipoCorrelativo::Ticket),
     ]);
 
-    expect($numeros)->toBe(['CENTRO-000001', 'CENTRO-000002', 'CENTRO-000003']);
+    expect($numeros)->toBe(['PRINCIPAL-000001', 'PRINCIPAL-000002', 'PRINCIPAL-000003']);
 });
 
 /*
@@ -155,7 +156,15 @@ it('entrega números consecutivos con prefijo y relleno', function (): void {
  * donde no hay transacción envolvente. No moverlo de vuelta.
  */
 
-it('falla si el correlativo no fue configurado al instalar', function (): void {
+it('falla ruidosamente si alguien borró el correlativo de la tienda', function (): void {
+    // TiendaSeeder lo deja configurado, así que para reproducir la condición
+    // hay que borrarlo. El caso importa: sin correlativo NO se puede numerar
+    // un documento, y eso tiene que gritar, no cobrar con el número en blanco.
+    Correlativo::query()
+        ->where('tienda_id', tienda()->id)
+        ->where('tipo', TipoCorrelativo::Ticket)
+        ->delete();
+
     expect(fn () => DB::transaction(
         fn () => app(SiguienteCorrelativoService::class)->tomar(tienda(), TipoCorrelativo::Ticket)
     ))->toThrow(CorrelativoException::class);
@@ -163,16 +172,21 @@ it('falla si el correlativo no fue configurado al instalar', function (): void {
 
 it('cada tipo de documento lleva su propia secuencia', function (): void {
     $servicio = app(SiguienteCorrelativoService::class);
-    $servicio->configurar(tienda(), TipoCorrelativo::Ticket, prefijo: 'T');
-    $servicio->configurar(tienda(), TipoCorrelativo::Compra, prefijo: 'C');
+
+    DB::transaction(function () use ($servicio): void {
+        $servicio->tomar(tienda(), TipoCorrelativo::Ticket);
+        $servicio->tomar(tienda(), TipoCorrelativo::Ticket);
+    });
 
     [$ticket, $compra] = DB::transaction(fn (): array => [
         $servicio->tomar(tienda(), TipoCorrelativo::Ticket),
         $servicio->tomar(tienda(), TipoCorrelativo::Compra),
     ]);
 
-    expect($ticket)->toBe('T-000001')
-        ->and($compra)->toBe('C-000001');
+    // Mismo prefijo de tienda, contadores INDEPENDIENTES: el ticket va por el
+    // tercero y la compra recién arranca.
+    expect($ticket)->toBe('PRINCIPAL-000003')
+        ->and($compra)->toBe('PRINCIPAL-000001');
 });
 
 /**
@@ -205,3 +219,16 @@ function ventaCobradaCon(
 
     return $venta;
 }
+
+it('deja la tienda LISTA PARA VENDER al instalarla', function (): void {
+    // Regresión: TiendaSeeder creaba la tienda sin correlativos, así que la
+    // caja abría, el total se calculaba, y al confirmar la venta reventaba.
+    // Instalar una tienda que no puede vender no es instalar nada.
+    $servicio = app(SiguienteCorrelativoService::class);
+
+    $numero = DB::transaction(
+        fn (): string => $servicio->tomar(tienda(), TipoCorrelativo::Ticket)
+    );
+
+    expect($numero)->toBe('PRINCIPAL-000001');
+});
