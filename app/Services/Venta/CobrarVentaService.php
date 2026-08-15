@@ -1,0 +1,238 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Venta;
+
+use App\Domain\Exceptions\CajaException;
+use App\Domain\Exceptions\VentaException;
+use App\Domain\Venta\LineaDeVenta;
+use App\Domain\Venta\PagoDeVenta;
+use App\Enums\EstadoVenta;
+use App\Enums\FormaPago;
+use App\Enums\TipoCorrelativo;
+use App\Models\CajaSesion;
+use App\Models\PagoVenta;
+use App\Models\Tienda;
+use App\Models\User;
+use App\Models\Venta;
+use App\Models\VentaLinea;
+use App\Models\VentaLineaModificador;
+use App\Support\Dinero;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Cobra una venta (§8.3 · §8.4). ÚNICA PUERTA que escribe ventas (§11).
+ *
+ * ── Todo pasa dentro de una transacción ──────────────────────────────────
+ * El correlativo, la venta, sus líneas, sus modificadores y sus pagos se
+ * escriben juntos o no se escribe nada. Una venta sin sus pagos es dinero que
+ * el arqueo no encuentra.
+ *
+ * ── Idempotencia contra el doble clic (§8.3 #4) ──────────────────────────
+ * La cajera hace doble clic en "Cobrar" todo el tiempo. La `idempotency_key`
+ * se verifica ANTES de tomar el correlativo: si se verificara después, cada
+ * reintento quemaría un número de ticket y dejaría huecos que hay que
+ * justificar.
+ *
+ * Y si dos requests llegan al mismo milisegundo, los dos pasan la
+ * verificación: ahí entra el único de la base, se captura la violación y se
+ * devuelve la venta que ganó la carrera. Nunca dos ventas, nunca un error en
+ * la cara de la clienta.
+ *
+ * ── fecha_operacion sale de la caja, no del reloj (§7.5) ─────────────────
+ * Si la cafetería cierra a la 1 am, esa venta pertenece al día que abrió el
+ * turno. Filtrar reportes por `created_at` correría el corte seis horas en un
+ * servidor en UTC.
+ */
+final class CobrarVentaService
+{
+    public function __construct(
+        private readonly CalculadoraDeVenta $calculadora,
+        private readonly SiguienteCorrelativoService $correlativos,
+    ) {}
+
+    /**
+     * @param array<int, LineaDeVenta> $lineas
+     * @param array<int, PagoDeVenta> $pagos
+     */
+    public function cobrar(
+        CajaSesion $sesion,
+        User $cajero,
+        array $lineas,
+        array $pagos,
+        string $idempotencyKey,
+        string $descuentoGlobal = '0',
+    ): Venta {
+        if ($lineas === []) {
+            throw VentaException::sinLineas();
+        }
+
+        $existente = Venta::query()->where('idempotency_key', $idempotencyKey)->first();
+
+        if ($existente instanceof Venta) {
+            return $existente;
+        }
+
+        $calculada = $this->calculadora->calcular($lineas, $descuentoGlobal);
+
+        $this->validarPagos($calculada->total, $pagos);
+
+        try {
+            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey): Venta {
+                $sesion->refresh();
+
+                if (! $sesion->estaAbierta()) {
+                    throw CajaException::noHayCajaAbierta($sesion->tienda->nombre);
+                }
+
+                /** @var Tienda $tienda */
+                $tienda = $sesion->tienda;
+
+                // El número se consume ACÁ, no al abrir el borrador: una venta
+                // abandonada no debe llevarse un correlativo.
+                $numero = $this->correlativos->tomar($tienda, TipoCorrelativo::Ticket);
+
+                $venta = Venta::create([
+                    'tienda_id'       => $sesion->tienda_id,
+                    'caja_sesion_id'  => $sesion->id,
+                    'cajero_id'       => $cajero->id,
+                    'numero'          => $numero,
+                    'fecha_operacion' => $sesion->fecha_operacion,
+                    'subtotal'        => $calculada->subtotal,
+                    'descuento'       => $calculada->descuento,
+                    'base_imponible'  => $calculada->baseImponible,
+                    'isv'             => $calculada->isv,
+                    'total'           => $calculada->total,
+                    'estado'          => EstadoVenta::Cobrada,
+                    'idempotency_key' => $idempotencyKey,
+                    'cobrada_en'      => Carbon::now(),
+                ]);
+
+                foreach ($calculada->lineas as $orden => $calc) {
+                    /*
+                     * SNAPSHOTS CONGELADOS (§8.4): la descripción, el precio, la
+                     * tasa y el costo se guardan como estaban AL VENDER. Si
+                     * mañana sube el precio del latte, el reporte de márgenes de
+                     * la semana pasada no cambia.
+                     */
+                    $linea = VentaLinea::create([
+                        'venta_id'           => $venta->id,
+                        'variante_id'        => $calc->origen->varianteId,
+                        'descripcion'        => $calc->origen->descripcion,
+                        'codigo_barra_usado' => $calc->origen->codigoBarraUsado,
+                        'cantidad'           => $calc->origen->cantidad,
+                        'precio_unitario'    => $calc->precioUnitario,
+                        'descuento'          => $calc->descuento,
+                        'tasa_isv'           => $calc->origen->tasaIsv,
+                        'base'               => $calc->base,
+                        'isv'                => $calc->isv,
+                        'total_linea'        => $calc->total,
+                        'costo_unitario'     => $calc->origen->costoUnitario,
+                        'orden'              => $orden,
+                    ]);
+
+                    foreach ($calc->modificadores as $modificador) {
+                        VentaLineaModificador::create([
+                            'venta_linea_id' => $linea->id,
+                            'modificador_id' => $modificador['modificador_id'] ?? null,
+                            'nombre'         => $modificador['nombre'],
+                            'precio_extra'   => $modificador['precio_extra'],
+                        ]);
+                    }
+                }
+
+                foreach ($pagos as $pago) {
+                    PagoVenta::create([
+                        'venta_id'   => $venta->id,
+                        'forma_pago' => $pago->formaPago,
+                        'monto'      => Dinero::redondear($pago->monto),
+                        'referencia' => $pago->referencia,
+                    ]);
+                }
+
+                return $venta->refresh();
+            });
+        } catch (QueryException $e) {
+            /*
+             * 23505 = unique_violation sobre idempotency_key: otro request
+             * ganó la carrera. Se devuelve SU venta en vez de reventar: para
+             * la cajera, el doble clic simplemente no hizo nada raro.
+             */
+            if ($e->getCode() === '23505') {
+                $ganadora = Venta::query()->where('idempotency_key', $idempotencyKey)->first();
+
+                if ($ganadora instanceof Venta) {
+                    return $ganadora;
+                }
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Anula una venta cobrada (§8.4).
+     *
+     * NO la borra ni la edita: `cobrada` es append-only. La anulación deja
+     * motivo y usuario, y el correlativo queda quemado — un número reutilizado
+     * en un documento fiscal no se justifica; un hueco, sí.
+     */
+    public function anular(Venta $venta, User $usuario, string $motivo): Venta
+    {
+        if ($venta->estado === EstadoVenta::Borrador) {
+            throw VentaException::noSePuedeAnularUnBorrador();
+        }
+
+        if (trim($motivo) === '') {
+            throw VentaException::anulacionSinMotivo();
+        }
+
+        return DB::transaction(function () use ($venta, $usuario, $motivo): Venta {
+            $venta->update([
+                'estado'           => EstadoVenta::Anulada,
+                'anulada_en'       => Carbon::now(),
+                'anulada_por'      => $usuario->id,
+                'motivo_anulacion' => trim($motivo),
+            ]);
+
+            return $venta->refresh();
+        });
+    }
+
+    /**
+     * Los pagos tienen que cubrir el total, y el exceso tiene que poder
+     * devolverse EN EFECTIVO (§8.4). No se le da vuelto a quien pagó de más
+     * con tarjeta: eso sería sacar plata de la caja sin respaldo.
+     *
+     * @param array<int, PagoDeVenta> $pagos
+     */
+    private function validarPagos(string $total, array $pagos): void
+    {
+        $pagado = Dinero::sumar(...array_map(
+            static fn (PagoDeVenta $p): string => $p->monto,
+            $pagos,
+        ));
+
+        if (Dinero::comparar($pagado, $total) < 0) {
+            throw VentaException::pagoInsuficiente($total, $pagado);
+        }
+
+        $exceso = Dinero::restar($pagado, $total);
+
+        if (Dinero::esCero($exceso)) {
+            return;
+        }
+
+        $efectivo = Dinero::sumar(...array_map(
+            static fn (PagoDeVenta $p): string => $p->formaPago === FormaPago::Efectivo ? $p->monto : '0',
+            $pagos,
+        ));
+
+        if (Dinero::comparar($efectivo, $exceso) < 0) {
+            throw VentaException::vueltoSinEfectivo($exceso);
+        }
+    }
+}

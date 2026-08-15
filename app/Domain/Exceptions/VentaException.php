@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Exceptions;
+
+use App\Support\Dinero;
+
+/**
+ * Errores de negocio al cobrar (§8.4).
+ *
+ * Los mensajes están escritos para la cajera con la fila enfrente: dicen qué
+ * pasó y qué hacer, no qué clase falló.
+ */
+final class VentaException extends GrupoOlympoException
+{
+    public static function sinLineas(): self
+    {
+        return new self('No se puede cobrar una venta sin productos.');
+    }
+
+    public static function pagoInsuficiente(string $total, string $pagado): self
+    {
+        $falta = Dinero::formatear(Dinero::restar($total, $pagado));
+
+        return new self("El pago no alcanza: faltan {$falta}.");
+    }
+
+    /**
+     * El vuelto solo sale del efectivo: no se le puede devolver cambio a
+     * alguien que pagó de más con tarjeta.
+     */
+    public static function vueltoSinEfectivo(string $exceso): self
+    {
+        return new self(
+            'El pago excede el total en '.Dinero::formatear($exceso).
+            ', pero no hay suficiente efectivo para dar vuelto. Revisá los montos.'
+        );
+    }
+
+    public static function yaNoEsEditable(): self
+    {
+        return new self('Esta venta ya fue cobrada. Para corregirla hay que anularla.');
+    }
+
+    public static function anulacionSinMotivo(): self
+    {
+        return new self('Para anular una venta hay que escribir el motivo.');
+    }
+
+    public static function noSePuedeAnularUnBorrador(): self
+    {
+        return new self('Un borrador no se anula: se descarta.');
+    }
+}

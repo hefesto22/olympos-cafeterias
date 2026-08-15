@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\Dinero;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -59,11 +60,7 @@ class Modificador extends Model
      */
     public function esSinCargo(): bool
     {
-        $precio = (string) $this->precio_extra;
-
-        // is_numeric() no es defensa paranoica: es lo que le prueba a PHPStan
-        // que la cadena que sale del cast decimal:2 sirve para bcmath.
-        return is_numeric($precio) && bccomp($precio, '0', 2) === 0;
+        return Dinero::esCero($this->precio_extra);
     }
 
     /**

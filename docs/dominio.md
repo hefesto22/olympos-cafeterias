@@ -9,9 +9,9 @@
 
 | Estado | Preguntas |
 |---|---|
-| ✅ Respondidas | #2 (precios) · #5 (costeo) · #7 (conteo) · #9 (impresora) · **C1, C2 y C5 (15-ago-2026)** |
+| ✅ Respondidas | #2 · #3 · #5 · #7 · #8 · #9 · **C1, C2, C4 y C5** (todas el 15-ago-2026) |
 | 🔴 Bloqueantes sin responder | ninguno |
-| 🟡 Pendientes no bloqueantes aún | #1, #3, #4, #6, #8, #10, C3, C4 |
+| 🟡 Pendientes no bloqueantes aún | #1 (CAI vigente), #4 (devoluciones → bloque 7), #6 (compras), #10 (lector), C3 (comanda) |
 
 **Los bloques 1 (catálogo) y 6 (venta y caja) están DESBLOQUEADOS.**
 
@@ -81,7 +81,13 @@ Reglas duras, todas heredadas de §8.3 y §8.4:
 
 El sistema se opera desde los tres. Consecuencias, no negociables:
 
-- **La pantalla de venta se diseña primero para tablet en vertical**, después escala a PC. No al revés. Es el dispositivo real del mostrador.
+- ⚠️ **CORREGIDO el 15-ago-2026 por la respuesta a §8.7 #8.** Decía *"la pantalla
+  de venta se diseña primero para tablet en vertical"*. **Es falso para este
+  cliente: se cobra únicamente desde la computadora.** La pantalla de venta se
+  diseña para PC, donde el teclado sí existe y los atajos pueden ser la vía
+  principal, no un acelerador opcional.
+- El teléfono y la tablet siguen importando, pero para **consultar y cargar**:
+  revisar el menú, subir fotos, editar precios. No para cobrar.
 - Objetivo de toque: **mínimo 44×44 px** en todo control de la pantalla de venta. Una cajera con fila enfrente no acierta un botón de 24 px.
 - **Nada de la pantalla de venta puede depender de teclado físico ni de hover.** El atajo de teclado se agrega como acelerador para PC, jamás como única vía.
 - El escaneo por cámara del teléfono/tablet (`BarcodeInput`, §6.2) **exige HTTPS**: en local se usa `herd secure`. Ya está previsto en el `.env` (`APP_URL=https://punto-de-venta-olympos.test`).
@@ -135,7 +141,8 @@ No vende alcohol todavía, pero lo va a hacer. Por lo tanto:
 Si la respuesta es sí, la venta gana estados `en_preparacion → listo → entregado` y el módulo se activa por tienda, igual que el CAI. Si es no, cero código nuevo. **Se asume NO para v1 hasta que se responda.**
 
 ### C4. Propina
-🟡 **PENDIENTE.** ¿Se cobra propina en el ticket? Si sí, es **línea propia** de la venta (nunca escondida en el total, misma regla que el redondeo de §8.3 #9), **no lleva ISV** y hay que decidir si es monto libre o porcentaje sugerido.
+✅ **RESPONDIDA (15-ago-2026): NO se cobra propina.** La venta cierra con
+producto, ISV y total. Cero código nuevo.
 
 ---
 
@@ -150,7 +157,15 @@ Un precio de lista por variante, igual en toda la instalación, con ISV incluido
 *Bloqueaba el bloque 3. Desbloqueado.*
 
 ### 3. ¿Qué tope de descuento puede aplicar una cajera sin autorización?
-🟡 **PENDIENTE.** Necesario antes de cerrar la pantalla de venta (bloque 6).
+✅ **RESPONDIDA (15-ago-2026): NINGUNO. Tope 0%.**
+
+Cualquier descuento, del monto que sea, exige que alguien con el permiso
+`Autorizar:Descuento` lo apruebe en pantalla.
+
+- Elimina la fuga más común de un POS: la cajera regalando producto a conocidos.
+- El tope sigue siendo **configurable por rol** (`tope_descuento` en el rol, no
+  una constante): subirlo al 10% mañana es cambiar un dato, no tocar código.
+- La autorización queda registrada: quién autorizó, cuánto y cuándo (§13).
 
 ### 4. Devoluciones: ¿cambio por otro producto, nota de crédito o efectivo? ¿Cuántos días de plazo?
 🟡 **PENDIENTE.** Bloquea el bloque 7. En cafetería el caso real es distinto al de retail: la devolución es una **anulación inmediata** ("me equivoqué de bebida"), no un cambio a los tres días.
@@ -166,7 +181,16 @@ Un precio de lista por variante, igual en toda la instalación, con ISV incluido
 ✅ **RESPONDIDA de hecho (15-ago-2026):** con C1(a), el conteo solo aplica a lo que controla existencia — el retail empacado. Es un universo chico: **sucursal completa**.
 
 ### 8. ¿Cuántas cajas simultáneas por sucursal?
-🟡 **PENDIENTE.** Con D6 (teléfono + tablet + PC a la vez) esta pregunta **subió de prioridad**: si dos dispositivos cobran al mismo tiempo, la sesión de caja se ata al **puesto**, no a la tienda.
+✅ **RESPONDIDA (15-ago-2026): UNA sola caja, y es la de la computadora.**
+
+Mauricio: *"una caja que es la de la computadora"*.
+
+- **La sesión de caja se ata a la TIENDA, no a un puesto.** No hay tabla de
+  puestos, no se elige puesto al abrir turno, y el corte es por sucursal.
+- **Una sola sesión abierta a la vez por tienda.** Restricción en la base:
+  índice único parcial sobre `(tienda_id) WHERE estado = 'abierta'`. Si alguien
+  intenta abrir una segunda, la base lo impide — no una validación en PHP.
+- **Cobrar es exclusivo de la PC.** Ver la corrección de D6 abajo.
 
 ### 9. Modelo, ancho (58 u 80 mm) y conexión de la impresora térmica real.
 ✅ **RESPONDIDA (15-ago-2026): AMBAS. El ancho es configuración de la tienda, no del código.**
