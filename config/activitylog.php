@@ -2,55 +2,71 @@
 
 declare(strict_types=1);
 
+use Spatie\Activitylog\Actions\CleanActivityLogAction;
+use Spatie\Activitylog\Actions\LogActivityAction;
 use Spatie\Activitylog\Models\Activity;
 
 return [
 
     /*
-     * If set to false, no activities will be saved to the database.
+     * Si es false, no se guarda ninguna actividad en la base de datos.
      */
-    'enabled' => env('ACTIVITY_LOGGER_ENABLED', true),
+    'enabled' => env('ACTIVITYLOG_ENABLED', true),
 
     /*
-     * When the clean-command is executed, all recording activities older than
-     * the number of days specified here will be deleted.
+     * Al ejecutar el comando de limpieza, se borran las actividades
+     * más viejas que esta cantidad de días.
      */
-    'delete_records_older_than_days' => 365,
+    'clean_after_days' => 365,
 
     /*
-     * If no log name is passed to the activity() helper
-     * we use this default log name.
+     * Nombre de log por defecto cuando no se pasa uno al helper activity().
      */
     'default_log_name' => 'default',
 
     /*
-     * You can specify an auth driver here that gets user models.
-     * If this is null we'll use the current Laravel auth driver.
+     * Driver de auth para resolver el usuario que causa la actividad.
+     * Con null se usa el driver actual de Laravel.
      */
     'default_auth_driver' => null,
 
     /*
-     * If set to true, the subject returns soft deleted models.
+     * Si es true, la relación subject incluye modelos borrados en suave.
      */
-    'subject_returns_soft_deleted_models' => false,
+    'include_soft_deleted_subjects' => false,
 
     /*
-     * This model will be used to log activity.
-     * It should implement the Spatie\Activitylog\Contracts\Activity interface
-     * and extend Illuminate\Database\Eloquent\Model.
+     * Modelo usado para registrar actividad. Debe implementar
+     * Spatie\Activitylog\Contracts\Activity y extender Model.
      */
     'activity_model' => Activity::class,
 
     /*
-     * This is the name of the table that will be created by the migration and
-     * used by the Activity model shipped with this package.
+     * Atributos excluidos del log en TODOS los modelos.
+     * Se combinan con los logExcept() de cada modelo.
+     *
+     * ⚠️ §13: nunca dejar que una credencial o un token llegue al log.
      */
-    'table_name' => env('ACTIVITY_LOGGER_TABLE_NAME', 'activity_log'),
+    'default_except_attributes' => [
+        'password',
+        'remember_token',
+    ],
 
     /*
-     * This is the database connection that will be used by the migration and
-     * the Activity model shipped with this package. In case it's not set
-     * Laravel's database.default will be used instead.
+     * Con buffer activo las actividades se acumulan en memoria y se
+     * insertan en un solo INSERT después de enviar la respuesta.
+     * Solo vale la pena con alto volumen por request.
      */
-    'database_connection' => env('ACTIVITY_LOGGER_DB_CONNECTION'),
+    'buffer' => [
+        'enabled' => env('ACTIVITYLOG_BUFFER_ENABLED', false),
+    ],
+
+    /*
+     * Clases de acción intercambiables para registrar y limpiar.
+     * Una clase propia debe extender la original.
+     */
+    'actions' => [
+        'log_activity' => LogActivityAction::class,
+        'clean_log'    => CleanActivityLogAction::class,
+    ],
 ];

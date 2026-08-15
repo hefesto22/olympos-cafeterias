@@ -34,15 +34,15 @@ Es lo más común si ya trabajas con otros proyectos Olympo (Hozana, etc.). Los 
 3. Crea una base dedicada para este proyecto (NO uses la de otro):
    ```sql
    -- Conéctate como superusuario al contenedor compartido
-   CREATE DATABASE plantilla_olympo;
-   CREATE DATABASE plantilla_olympo_test;
+   CREATE DATABASE pos_dev;
+   CREATE DATABASE pos_test;
    ```
 4. Asigna un `REDIS_DB` único en `.env` (db0 está ocupado por otros, usa db5 por ejemplo):
    ```env
    REDIS_DB=5
    REDIS_CACHE_DB=6
    REDIS_QUEUE_DB=7
-   REDIS_PREFIX=plantilla_olympo_
+   REDIS_PREFIX=pos_
    ```
 
 ### Escenario B — Esta es tu primera plantilla, no hay nada compartido
@@ -117,7 +117,7 @@ Abre en el navegador:
 
 ```bash
 # Opción A: contenedores compartidos
-createdb -h 127.0.0.1 -U postgres plantilla_olympo_test  # solo la primera vez
+createdb -h 127.0.0.1 -U postgres pos_test  # solo la primera vez
 composer test
 
 # Opción B: docker-compose local (la DB de tests se crea con `migrate:fresh`)
@@ -151,6 +151,6 @@ composer dev
 ## Próximos pasos
 
 1. Lee `docs/adr/0001-arquitectura.md` para entender la decisión arquitectónica de la plantilla.
-2. Si tu proyecto necesita multi-tenant, activa el trait `BelongsToEmpresa` en cada modelo.
+2. Este producto es **single-tenant multi-sucursal** (ADR-0002): la jerarquía es `tienda_id`, no `empresa_id`. No hay trait de multi-tenant que activar.
 3. Si aplicas Clean Architecture, lee §6 del documento de instrucciones de Grupo Olympo y crea tu propio ADR.
 4. Antes de deployar a producción, ejecuta la auditoría de §19 (estado del VPS).

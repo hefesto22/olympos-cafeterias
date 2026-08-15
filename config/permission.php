@@ -32,6 +32,21 @@ return [
 
         'role' => Role::class,
 
+        /*
+         * Modelo de equipo para la función "Teams" del paquete.
+         * Este proyecto NO usa teams (§8.1: single-tenant), queda en null.
+         */
+
+        'team' => null,
+
+        /*
+         * Clave nueva en permission v8: con el trait "HasModels", al pasar IDs
+         * crudos a syncModels/attachModels/detachModels se usa esta clase para
+         * resolverlos. Con null se usa el modelo del guard.
+         */
+
+        'default_model' => null,
+
     ],
 
     'table_names' => [

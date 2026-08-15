@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Str;
-use Pdo\Mysql;
 
 return [
 
@@ -34,64 +33,32 @@ return [
 
     'connections' => [
 
-        'sqlite' => [
-            'driver'                  => 'sqlite',
-            'url'                     => env('DB_URL'),
-            'database'                => env('DB_DATABASE', database_path('database.sqlite')),
-            'prefix'                  => '',
-            'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
-            'busy_timeout'            => null,
-            'journal_mode'            => null,
-            'synchronous'             => null,
-            'transaction_mode'        => 'DEFERRED',
-        ],
-
-        'mysql' => [
-            'driver'         => 'mysql',
-            'url'            => env('DB_URL'),
-            'host'           => env('DB_HOST', '127.0.0.1'),
-            'port'           => env('DB_PORT', '3306'),
-            'database'       => env('DB_DATABASE', 'laravel'),
-            'username'       => env('DB_USERNAME', 'root'),
-            'password'       => env('DB_PASSWORD', ''),
-            'unix_socket'    => env('DB_SOCKET', ''),
-            'charset'        => env('DB_CHARSET', 'utf8mb4'),
-            'collation'      => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
-            'prefix'         => '',
-            'prefix_indexes' => true,
-            'strict'         => true,
-            'engine'         => null,
-            'options'        => extension_loaded('pdo_mysql') ? array_filter([
-                (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
-        ],
-
-        'mariadb' => [
-            'driver'         => 'mariadb',
-            'url'            => env('DB_URL'),
-            'host'           => env('DB_HOST', '127.0.0.1'),
-            'port'           => env('DB_PORT', '3306'),
-            'database'       => env('DB_DATABASE', 'laravel'),
-            'username'       => env('DB_USERNAME', 'root'),
-            'password'       => env('DB_PASSWORD', ''),
-            'unix_socket'    => env('DB_SOCKET', ''),
-            'charset'        => env('DB_CHARSET', 'utf8mb4'),
-            'collation'      => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
-            'prefix'         => '',
-            'prefix_indexes' => true,
-            'strict'         => true,
-            'engine'         => null,
-            'options'        => extension_loaded('pdo_mysql') ? array_filter([
-                (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
-        ],
+        /*
+        |----------------------------------------------------------------------
+        | REGLA DE PARIDAD (§7.1) — PostgreSQL y nada más
+        |----------------------------------------------------------------------
+        |
+        | Este producto corre sobre PostgreSQL 18 en desarrollo, pruebas, CI y
+        | producción. Las conexiones sqlite, mysql, mariadb y sqlsrv que trae
+        | Laravel por defecto se eliminaron a propósito el 15-ago-2026:
+        |
+        |  - Nunca se usan: el dominio depende de CHECK constraints, índices
+        |    parciales, COALESCE en únicos, JSONB, CTEs recursivos, FOR UPDATE
+        |    y NUMERIC exacto. Un test que pasa en SQLite y falla en Postgres
+        |    da confianza falsa sobre dinero e inventario.
+        |  - Dejarlas definidas invita a que alguien cambie DB_CONNECTION "solo
+        |    para probar". Al no existir, la regla la hace cumplir la config.
+        |
+        | Si algún día hace falta otro motor, se agrega con su propio ADR.
+        |
+        */
 
         'pgsql' => [
             'driver'           => 'pgsql',
             'url'              => env('DB_URL'),
             'host'             => env('DB_HOST', '127.0.0.1'),
             'port'             => env('DB_PORT', '5432'),
-            'database'         => env('DB_DATABASE', 'plantilla_olympo'),
+            'database'         => env('DB_DATABASE', 'pos_dev'),
             'username'         => env('DB_USERNAME', 'postgres'),
             'password'         => env('DB_PASSWORD', ''),
             'charset'          => env('DB_CHARSET', 'utf8'),
@@ -100,21 +67,6 @@ return [
             'search_path'      => env('DB_SCHEMA', 'public'),
             'sslmode'          => env('DB_SSLMODE', 'prefer'),
             'application_name' => env('APP_NAME', 'Laravel'),
-        ],
-
-        'sqlsrv' => [
-            'driver'         => 'sqlsrv',
-            'url'            => env('DB_URL'),
-            'host'           => env('DB_HOST', 'localhost'),
-            'port'           => env('DB_PORT', '1433'),
-            'database'       => env('DB_DATABASE', 'laravel'),
-            'username'       => env('DB_USERNAME', 'root'),
-            'password'       => env('DB_PASSWORD', ''),
-            'charset'        => env('DB_CHARSET', 'utf8'),
-            'prefix'         => '',
-            'prefix_indexes' => true,
-            // 'encrypt' => env('DB_ENCRYPT', 'yes'),
-            // 'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
     ],

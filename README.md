@@ -32,9 +32,9 @@ Plantilla base para los proyectos de Grupo Olympo / Inversiones Olympo. Diseñad
 - `BaseFormRequest` con reglas reutilizables: `rtnRule()`, `montoRule()`, `telefonoHondurasRule()`, `fechaHistoricaRule()`
 - Componentes Filament reutilizables: `MontoField`, `RTNField`, `TelefonoHondurasField`
 
-**Multi-tenant opcional:**
-- Trait `BelongsToEmpresa` listo para activar en proyectos multi-empresa
-- No activo por defecto (la plantilla es single-tenant)
+**Alcance de instalación:**
+- **Single-tenant, multi-sucursal.** Una instalación por cliente, con `tienda_id` como jerarquía de negocio (ADR-0002)
+- El trait `BelongsToEmpresa` de la plantilla se eliminó en el bloque 0: este producto no es multi-tenant y no usa Filament Tenancy
 
 **Seguridad:**
 - Rate limiters preconfigurados: `api`, `login`, `exports`, `pdfs`
@@ -94,7 +94,6 @@ app/
 ├── Logging/
 │   └── FilterSensitiveData.php
 ├── Models/
-│   ├── Concerns/            # Traits para modelos (BelongsToEmpresa)
 │   └── User.php
 ├── Providers/
 │   ├── DomainServiceProvider.php

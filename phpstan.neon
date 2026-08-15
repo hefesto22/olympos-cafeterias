@@ -16,14 +16,13 @@ parameters:
         - app/Filament/Resources/*/Pages/*
         - bootstrap/cache/*
         # Migraciones publicadas por paquetes (Spatie Permission, Activitylog).
-        # Son archivos vendor que el paquete mantiene — no las modificamos.
+        # Son archivos que el paquete mantiene — no los modificamos.
+        # activitylog v5 consolidó sus tres migraciones en una sola (15-ago-2026).
         - database/migrations/2026_02_20_053238_create_permission_tables.php
         - database/migrations/2026_02_20_054229_create_activity_log_table.php
-        - database/migrations/2026_02_20_054230_add_event_column_to_activity_log_table.php
-        - database/migrations/2026_02_20_054231_add_batch_uuid_column_to_activity_log_table.php
 
     ignoreErrors:
-        # ── Filament v4 — magic methods en Schema/Form/Table builders ───────
+        # ── Filament v5 — magic methods en Schema/Form/Table builders ───────
         - identifier: missingType.iterableValue
           path: app/Filament/*
 
@@ -44,16 +43,8 @@ parameters:
         # ── Eloquent magic ──────────────────────────────────────────────────
         - '#Access to an undefined property App\\Models\\.*::\$.*#'
 
-        # ── Multi-tenant opcional ───────────────────────────────────────────
-        # BelongsToEmpresa hace referencia a App\Models\Empresa que solo
-        # existe en proyectos multi-tenant. La plantilla NO incluye Empresa.
-        - '#Class App\\Models\\Empresa not found#'
-        - identifier: trait.unused
-          path: app/Models/Concerns/BelongsToEmpresa.php
-
-        # ── Pest 3 magic ────────────────────────────────────────────────────
+        # ── Pest magic ──────────────────────────────────────────────────────
         # $this, test(), pest()->extend(), expect() son magic globals.
-        # PHPStan no los entiende sin pest plugin (no estable en Pest 3.x).
         - identifier: variable.undefined
           path: tests/*
         - identifier: method.notFound

@@ -16,16 +16,16 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        php: ['8.4']
+        php: ['8.5']
         dependency-version: [prefer-stable]
 
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: plantilla_olympo_test
+          POSTGRES_DB: pos_test
         ports:
           - 5432:5432
         options: >-
@@ -35,7 +35,7 @@ jobs:
           --health-retries 5
 
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
@@ -88,6 +88,10 @@ jobs:
           # Symlink al disco public — necesario si algún test toca BrandingSetting
           php artisan storage:link
 
+      - name: Security audit (composer)
+        # §6.4: un aviso de seguridad en una dependencia rompe el build.
+        run: composer audit --no-interaction
+
       - name: Lint (Pint)
         # --test: no escribe, solo verifica
         # -v: muestra qué archivos cambiarían y por qué (útil para diagnosticar
@@ -102,7 +106,7 @@ jobs:
           DB_CONNECTION: pgsql
           DB_HOST: 127.0.0.1
           DB_PORT: 5432
-          DB_DATABASE: plantilla_olympo_test
+          DB_DATABASE: pos_test
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
         run: php artisan migrate --force
@@ -112,7 +116,7 @@ jobs:
           DB_CONNECTION: pgsql
           DB_HOST: 127.0.0.1
           DB_PORT: 5432
-          DB_DATABASE: plantilla_olympo_test
+          DB_DATABASE: pos_test
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           REDIS_HOST: 127.0.0.1

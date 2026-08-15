@@ -1,5 +1,9 @@
 # ─────────────────────────────────────────────────────────────────
-# docker-compose.yml — Plantilla Grupo Olympo
+# docker-compose.yml — Olympo POS
+#
+# PostgreSQL 18 en 127.0.0.1:5443 (pos_postgres) y Redis 8 en
+# 127.0.0.1:6390 (pos_redis). Puertos dedicados a este proyecto (§7.2).
+# El runtime PHP corre nativo en Herd; Docker es SOLO para los datos (§7.3).
 #
 # Este archivo es OPCIONAL. Cuándo usarlo:
 #
@@ -19,29 +23,50 @@
 services:
 
   postgres:
-    image: postgres:16-alpine
-    container_name: ${COMPOSE_PROJECT_NAME:-plantilla_olympo}_postgres
+    image: postgres:18-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-pos}_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_DATABASE:-plantilla_olympo}
+      POSTGRES_DB: ${DB_DATABASE:-pos_dev}
       POSTGRES_USER: ${DB_USERNAME:-postgres}
       POSTGRES_PASSWORD: ${COMPOSE_POSTGRES_PASSWORD:-}
-      POSTGRES_HOST_AUTH_METHOD: ${COMPOSE_POSTGRES_PASSWORD:+md5}
-      # Si COMPOSE_POSTGRES_PASSWORD está vacío, Postgres acepta
-      # conexiones sin password (solo desarrollo local).
+      # ⚠️ NO usar `${COMPOSE_POSTGRES_PASSWORD:+md5}` aquí: con el password
+      # vacío ese `:+` deja el valor EN BLANCO, y Postgres se niega a
+      # inicializar con "Database is uninitialized and superuser password is
+      # not specified", quedando en ciclo de reinicio. (Bug heredado de la
+      # plantilla, detectado el 15-ago-2026.)
+      #
+      # `trust` es aceptable SOLO en local: el puerto está publicado en
+      # 127.0.0.1 y la base no tiene datos reales. En el VPS se pone un
+      # password real y COMPOSE_POSTGRES_AUTH_METHOD=scram-sha-256.
+      POSTGRES_HOST_AUTH_METHOD: ${COMPOSE_POSTGRES_AUTH_METHOD:-trust}
+      # Base de pruebas que crea el script de init (§7.1: nunca SQLite).
+      POSTGRES_TEST_DB: ${DB_TEST_DATABASE:-pos_test}
     ports:
       - "${COMPOSE_POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # ⚠️ PostgreSQL 18 CAMBIÓ la ruta del volumen. Hasta la 17 el montaje iba
+      # en /var/lib/postgresql/data; desde la 18 la imagen oficial guarda los
+      # datos en un subdirectorio con el número de versión mayor (compatible
+      # con pg_ctlcluster y con `pg_upgrade --link`), y el volumen se monta un
+      # nivel ARRIBA, en /var/lib/postgresql.
+      #
+      # Con la ruta vieja el contenedor inicializa en un directorio efímero,
+      # reporta "there appears to be PostgreSQL data in /var/lib/postgresql/data
+      # (unused mount/volume)" y queda en ciclo de reinicio.
+      # Ver https://github.com/docker-library/postgres/pull/1259
+      # (Detectado el 15-ago-2026; aplica igual en el VPS.)
+      - postgres_data:/var/lib/postgresql
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d ${DB_DATABASE:-plantilla_olympo}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres} -d ${DB_DATABASE:-pos_dev}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   redis:
-    image: redis:7-alpine
-    container_name: ${COMPOSE_PROJECT_NAME:-plantilla_olympo}_redis
+    image: redis:8-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-pos}_redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
@@ -56,6 +81,6 @@ services:
 
 volumes:
   postgres_data:
-    name: ${COMPOSE_PROJECT_NAME:-plantilla_olympo}_postgres_data
+    name: ${COMPOSE_PROJECT_NAME:-pos}_postgres_data
   redis_data:
-    name: ${COMPOSE_PROJECT_NAME:-plantilla_olympo}_redis_data
+    name: ${COMPOSE_PROJECT_NAME:-pos}_redis_data
