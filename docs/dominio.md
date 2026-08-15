@@ -9,11 +9,11 @@
 
 | Estado | Preguntas |
 |---|---|
-| ✅ Respondidas | #2 (precios) · #5 (costeo) · #7 (conteo) · **C1, C2 y C5 (15-ago-2026)** |
-| 🔴 Bloqueantes sin responder | #9 (impresora térmica real) → bloque 6 |
+| ✅ Respondidas | #2 (precios) · #5 (costeo) · #7 (conteo) · #9 (impresora) · **C1, C2 y C5 (15-ago-2026)** |
+| 🔴 Bloqueantes sin responder | ninguno |
 | 🟡 Pendientes no bloqueantes aún | #1, #3, #4, #6, #8, #10, C3, C4 |
 
-**El bloque 1 (catálogo) está DESBLOQUEADO.**
+**Los bloques 1 (catálogo) y 6 (venta y caja) están DESBLOQUEADOS.**
 
 ---
 
@@ -169,7 +169,32 @@ Un precio de lista por variante, igual en toda la instalación, con ISV incluido
 🟡 **PENDIENTE.** Con D6 (teléfono + tablet + PC a la vez) esta pregunta **subió de prioridad**: si dos dispositivos cobran al mismo tiempo, la sesión de caja se ata al **puesto**, no a la tienda.
 
 ### 9. Modelo, ancho (58 u 80 mm) y conexión de la impresora térmica real.
-🔴 **PENDIENTE — BLOQUEA EL BLOQUE 6.** Hay que conseguir el equipo físico de la cafetería.
+✅ **RESPONDIDA (15-ago-2026): AMBAS. El ancho es configuración de la tienda, no del código.**
+
+Mauricio: *"opción para ambas"*.
+
+Es la respuesta correcta para un producto que se instala muchas veces (§1.1): la
+primera cafetería tendrá una de 80 mm y la perfumería de la esquina una de 58, y
+ninguna de las dos debería obligar a tocar código.
+
+Consecuencias técnicas:
+
+- **`tiendas.ancho_ticket`** (`58` | `80`, default `80`), con CHECK en la base.
+  **La columna se crea en el bloque 6, junto al ticket que la lee** — agregarla
+  hoy sería una columna que nadie consulta, que es justo la deuda que §L4 manda
+  reportar.
+- La plantilla del ticket se diseña **a 58 mm y escala a 80**, no al revés: lo que
+  entra en el angosto entra en el ancho, nunca al contrario. En 58 mm caben unos
+  32 caracteres por línea en fuente monoespaciada; en 80 mm, unos 48.
+- **Un test por cada ancho** verificando que ninguna línea del ticket se corta:
+  el nombre largo de un producto es donde esto se rompe.
+- **La conexión sigue sin definirse** (USB, red o Bluetooth) y eso todavía importa,
+  pero **ya no bloquea**: el bloque 6 se construye generando el ticket como PDF vía
+  Browsershot (§15), y el transporte hacia el equipo físico se resuelve cuando
+  haya equipo. Se puede probar el corte de líneas sin tener la impresora enfrente.
+
+*Bloqueaba el bloque 6. Desbloqueado parcialmente: se puede construir la venta,
+la caja y el ticket. Falta el equipo real solo para la prueba de impresión.*
 
 ### 10. Marca y modelo del lector — sufijo, prefijo y velocidad de disparo (§9.F5).
 🟡 **BAJÓ A NO BLOQUEANTE.** En cafetería el menú se toca en pantalla; el lector solo sirve para el retail empacado. El bloque 6 puede cerrarse sin lector físico y el escaneo se valida después.

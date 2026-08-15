@@ -7,7 +7,9 @@ use App\Models\Producto;
 use App\Models\Tienda;
 use App\Models\TipoProducto;
 use App\Models\Unidad;
+use App\Models\User;
 use App\Models\Variante;
+use App\Services\Catalogo\GenerarQrService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Illuminate\Support\Str;
@@ -171,4 +173,41 @@ it('refresca el menú cuando cambia un precio (§9.G.6)', function (): void {
     $this->get(route('catalogo.menu', tiendaPublica()))
         ->assertSee('L 58.00')
         ->assertDontSee('L 50.00');
+});
+
+/*
+|--------------------------------------------------------------------------
+| QR IMPRIMIBLE (§9.G.9)
+|--------------------------------------------------------------------------
+*/
+
+it('genera el QR del menú como SVG vectorial', function (): void {
+    $svg = app(GenerarQrService::class)
+        ->svg('https://ejemplo.test/catalogo/prueba');
+
+    // SVG y no PNG: este QR termina impreso y pegado en una puerta. Un PNG se
+    // pixela al ampliarlo, y un QR pixelado no se lee a la primera.
+    expect($svg)->toContain('<svg');
+    expect($svg)->toContain('viewBox');
+    // Sin la declaración XML, que rompe la validación al incrustarlo en HTML.
+    expect($svg)->not->toStartWith('<?xml');
+});
+
+it('la hoja imprimible del QR exige estar autenticado', function (): void {
+    // No es parte de la vitrina: la genera la dueña desde el panel.
+    $this->get(route('catalogo.qr', tiendaPublica()))->assertRedirect();
+});
+
+it('muestra la hoja imprimible con el enlace en texto como respaldo', function (): void {
+    $this->actingAs(User::factory()->create());
+
+    $tienda = tiendaPublica();
+
+    $this->get(route('catalogo.qr', $tienda))
+        ->assertOk()
+        ->assertSee($tienda->nombre)
+        ->assertSee('Escaneá para ver el menú')
+        // Si la cámara falla, el enlace tiene que poder teclearse.
+        ->assertSee(route('catalogo.menu', $tienda))
+        ->assertSee('<svg', false);
 });

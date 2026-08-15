@@ -42,3 +42,11 @@ Route::middleware(['throttle:catalogo'])->group(function (): void {
 
 Route::get('/robots.txt', [CatalogoPublicoController::class, 'robots'])
     ->name('catalogo.robots');
+
+/*
+ * El QR imprimible NO es público: lo genera la dueña desde el panel para
+ * pegarlo en la puerta. Va detrás de auth, fuera del grupo con throttle.
+ */
+Route::middleware('auth')
+    ->get('/menu-qr/{tienda:slug}', [CatalogoPublicoController::class, 'qr'])
+    ->name('catalogo.qr');

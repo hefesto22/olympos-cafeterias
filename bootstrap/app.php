@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Filament\Facades\Filament;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -25,6 +26,21 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Confiar en proxies (necesario detrás de Cloudflare, Nginx, etc.).
         $middleware->trustProxies(at: '*');
+
+        /*
+         * A dónde mandar a quien no tiene sesión.
+         *
+         * El middleware `auth` de Laravel redirige por defecto a una ruta
+         * llamada `login`, que en este proyecto NO EXISTE: Filament nombra la
+         * suya según el panel. Sin esto, cualquier ruta propia detrás de
+         * `auth` —como la hoja imprimible del QR— responde un 500 con
+         * "Route [login] not defined" en vez de mandar al login.
+         *
+         * Lo cazó un test antes de que lo viera un usuario.
+         */
+        $middleware->redirectGuestsTo(
+            fn (): string => Filament::getPanel('admin')->getLoginUrl() ?? '/'
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Sentry captura excepciones automáticamente vía su Service Provider.
