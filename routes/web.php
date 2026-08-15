@@ -18,3 +18,27 @@ declare(strict_types=1);
 | Las rutas internas del panel (/login, /dashboard, /users, /shield/roles,
 | /horizon, etc.) las gestiona Filament automáticamente.
 */
+
+use App\Http\Controllers\CatalogoPublicoController;
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| Catálogo público — el menú digital (§8.6 · §9.G)
+|--------------------------------------------------------------------------
+|
+| Es el ÚNICO punto del sistema expuesto a internet abierto y se trata como
+| zona hostil (§9.G.1): rutas propias, rate limiting propio y cero sesión.
+|
+| Convive con el panel de Filament montado en "/" porque estos prefijos
+| (/catalogo, /robots.txt) no chocan con ninguna ruta que Filament registre.
+|
+*/
+
+Route::middleware(['throttle:catalogo'])->group(function (): void {
+    Route::get('/catalogo/{tienda:slug}', [CatalogoPublicoController::class, 'menu'])
+        ->name('catalogo.menu');
+});
+
+Route::get('/robots.txt', [CatalogoPublicoController::class, 'robots'])
+    ->name('catalogo.robots');

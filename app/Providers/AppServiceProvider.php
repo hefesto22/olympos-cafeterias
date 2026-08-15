@@ -5,6 +5,14 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Listeners\RecordUserLogin;
+use App\Models\Categoria;
+use App\Models\GrupoModificador;
+use App\Models\Imagen;
+use App\Models\Modificador;
+use App\Models\Producto;
+use App\Models\Tienda;
+use App\Models\Variante;
+use App\Observers\CatalogoObserver;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
@@ -50,5 +58,13 @@ class AppServiceProvider extends ServiceProvider
 
         // ─── Eventos ────────────────────────────────────────────────────
         Event::listen(Login::class, RecordUserLogin::class);
+
+        // ─── Cache del menú público ─────────────────────────────────────
+        // §9.G.6: invalidación por evento, no por TTL ciego. Un menú con
+        // precios viejos genera un reclamo en el mostrador.
+        foreach ([Producto::class, Variante::class, Imagen::class, Categoria::class,
+            Modificador::class, GrupoModificador::class, Tienda::class] as $modelo) {
+            $modelo::observe(CatalogoObserver::class);
+        }
     }
 }

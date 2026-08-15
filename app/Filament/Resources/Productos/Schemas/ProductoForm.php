@@ -9,6 +9,8 @@ use App\Models\Producto;
 use App\Models\TipoProducto;
 use App\Models\Variante;
 use App\Services\Catalogo\GenerarVariantesService;
+use App\Services\Catalogo\GuardarImagenesService;
+use App\Support\ImageOptimizer;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\FileUpload;
@@ -26,6 +28,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Str;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 /**
  * Formulario de producto — el más complejo del panel (§10.7).
@@ -258,8 +261,31 @@ class ProductoForm
                             ->directory('productos')
                             ->maxSize(4096)
                             ->maxFiles(6)
+                            // dehydrated(false): `fotos` no es columna de
+                            // productos. Las persiste GuardarImagenesService
+                            // desde la Page, en la tabla `imagenes`.
                             ->dehydrated(false)
-                            ->helperText('Hasta 6 imágenes, 4 MB cada una. La primera es la que sale en la tarjeta del menú.'),
+                            /*
+                             * §9.G.7: la clienta abre el menú con datos
+                             * móviles, no con fibra. Se reduce a 1200 px de
+                             * ancho ANTES de subir y se guarda en WebP, que
+                             * pesa 25-35% menos sin pérdida visible.
+                             */
+                            ->imageResizeMode('contain')
+                            ->imageResizeTargetWidth('1200')
+                            ->imageResizeUpscale(false)
+                            ->saveUploadedFileUsing(
+                                // maxWidth en el servidor: el resize del
+                                // navegador de arriba es una optimización, no
+                                // una garantía. Esta línea sí lo es.
+                                fn (TemporaryUploadedFile $file): string => ImageOptimizer::toWebp(
+                                    file: $file,
+                                    directory: 'productos',
+                                    quality: 82,
+                                    maxWidth: 1200,
+                                )
+                            )
+                            ->helperText('Hasta 6 imágenes, 4 MB cada una. Se convierten a WebP automáticamente. La primera es la que sale en la tarjeta del menú.'),
                     ]),
             ]);
     }
@@ -423,6 +449,8 @@ class ProductoForm
             static fn (array $ids): array => array_values(array_unique($ids)),
             $seleccion
         );
+
+        $data['fotos'] = app(GuardarImagenesService::class)->rutasDe($producto);
 
         return $data;
     }

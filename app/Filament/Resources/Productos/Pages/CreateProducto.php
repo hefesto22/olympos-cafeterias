@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Productos\Pages;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Models\Producto;
 use App\Models\Tienda;
+use App\Services\Catalogo\GuardarImagenesService;
 use App\Services\Catalogo\GuardarMatrizVariantesService;
 use Filament\Resources\Pages\CreateRecord;
 
@@ -41,6 +42,11 @@ class CreateProducto extends CreateRecord
         $matriz = $this->data['matriz'] ?? [];
 
         app(GuardarMatrizVariantesService::class)->guardar($producto, $matriz);
+
+        /** @var array<int, string> $fotos */
+        $fotos = $this->data['fotos'] ?? [];
+
+        app(GuardarImagenesService::class)->sincronizar($producto, $fotos, $producto->nombre);
     }
 
     protected function getRedirectUrl(): string

@@ -61,5 +61,20 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request): Limit => Limit::perMinute(20)
                 ->by($request->user()?->id ?: $request->ip())
         );
+
+        /*
+         * §9.G.1 — El catálogo público es el ÚNICO punto expuesto a internet
+         * abierto y se trata como zona hostil. Va por IP porque no hay sesión
+         * ni usuario: lo abren desconocidos desde un enlace de WhatsApp.
+         *
+         * 60/min es generoso para una clienta navegando el menú y ajustado
+         * para un scraper que quiera bajar la lista de precios completa. El
+         * objetivo no es bloquear a nadie legítimo: es que el catálogo no
+         * pueda tumbar el panel donde está trabajando la cajera (§9.G.5).
+         */
+        RateLimiter::for(
+            'catalogo',
+            fn (Request $request): Limit => Limit::perMinute(60)->by($request->ip())
+        );
     })
     ->create();

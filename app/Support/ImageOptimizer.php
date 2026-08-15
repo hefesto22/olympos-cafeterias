@@ -35,12 +35,17 @@ final class ImageOptimizer
      * Convierte la imagen a WebP optimizado.
      * SVG y WebP se guardan sin tocar.
      *
+     * @param int|null $maxWidth Si se pasa, la imagen se reduce a ese ancho
+     *                           máximo conservando la proporción. Nunca se
+     *                           agranda: subir una foto de 300 px no la estira.
+     *
      * @return string Ruta relativa al disco public (ej: branding/abc123.webp)
      */
     public static function toWebp(
         TemporaryUploadedFile $file,
         string $directory,
         int $quality = 85,
+        ?int $maxWidth = null,
     ): string {
         $extension = strtolower((string) $file->getClientOriginalExtension());
 
@@ -55,6 +60,22 @@ final class ImageOptimizer
 
         $imagen = self::cargarImagen($file->getRealPath());
         self::preservarTransparencia($imagen);
+
+        /*
+         * El redimensionado va en el SERVIDOR, no solo en el navegador.
+         * Filament puede reducir con FilePond antes de subir, pero eso solo
+         * cubre el camino del formulario: un import masivo, un seeder o una
+         * API meterían un WebP de 4000 px sin pasar por ahí.
+         *
+         * Convertir a WebP ahorra ~30% del peso; bajar la resolución ahorra
+         * ~90%. Para un menú que se abre con datos móviles, la diferencia la
+         * hace esta línea, no el códec.
+         */
+        if ($maxWidth !== null && $maxWidth > 0 && imagesx($imagen) > $maxWidth) {
+            $reducida = self::redimensionarAAncho($imagen, $maxWidth);
+            imagedestroy($imagen);
+            $imagen = $reducida;
+        }
 
         if (! imagewebp($imagen, $rutaCompleta, $quality)) {
             imagedestroy($imagen);
@@ -192,6 +213,41 @@ final class ImageOptimizer
         );
 
         return $cuadrado;
+    }
+
+    /**
+     * Reduce la imagen a un ancho máximo conservando la proporción.
+     *
+     * @param positive-int $maxWidth
+     */
+    private static function redimensionarAAncho(GdImage $original, int $maxWidth): GdImage
+    {
+        $ancho = imagesx($original);
+        $alto = imagesy($original);
+
+        // max() por fuera del cast, no por dentro: así el tipo que sale es
+        // int<1, max> y no un int a secas. imagecreatetruecolor() exige un
+        // alto positivo, y con el cast al final PHPStan pierde esa garantía.
+        $nuevoAlto = max(1, (int) round($alto * ($maxWidth / $ancho)));
+
+        $destino = imagecreatetruecolor($maxWidth, $nuevoAlto);
+
+        if ($destino === false) {
+            throw new RuntimeException('No se pudo crear el lienzo redimensionado.');
+        }
+
+        // Sin esto, un PNG con fondo transparente sale con fondo negro.
+        imagealphablending($destino, false);
+        imagesavealpha($destino, true);
+        $transparente = imagecolorallocatealpha($destino, 0, 0, 0, 127);
+
+        if ($transparente !== false) {
+            imagefill($destino, 0, 0, $transparente);
+        }
+
+        imagecopyresampled($destino, $original, 0, 0, 0, 0, $maxWidth, $nuevoAlto, $ancho, $alto);
+
+        return $destino;
     }
 
     /**

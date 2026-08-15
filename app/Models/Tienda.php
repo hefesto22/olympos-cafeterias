@@ -28,6 +28,7 @@ use Illuminate\Support\Carbon;
  * @property bool $activa
  * @property bool $catalogo_activo
  * @property bool $catalogo_publicar_por_defecto
+ * @property bool $indexable
  * @property bool $permitir_existencia_negativa
  * @property string $redondeo_efectivo
  * @property bool $cai_activo
@@ -53,6 +54,7 @@ class Tienda extends Model
         'activa',
         'catalogo_activo',
         'catalogo_publicar_por_defecto',
+        'indexable',
         'permitir_existencia_negativa',
         'redondeo_efectivo',
         'cai_activo',
@@ -67,6 +69,7 @@ class Tienda extends Model
             'activa'                        => 'boolean',
             'catalogo_activo'               => 'boolean',
             'catalogo_publicar_por_defecto' => 'boolean',
+            'indexable'                     => 'boolean',
             'permitir_existencia_negativa'  => 'boolean',
             'cai_activo'                    => 'boolean',
             // decimal:2 devuelve string — §8.3 #1 prohíbe float para dinero.

@@ -27,7 +27,10 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: pos_test
         ports:
-          - 5432:5432
+          # Mismo puerto dedicado que .env.example y docker-compose (§7.2).
+          # Publicar 5432 obligaba a sobreescribir DB_PORT en cada paso, y el
+          # que se olvidara rompía el build sin decir por qué.
+          - 5443:5432
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -37,7 +40,9 @@ jobs:
       redis:
         image: redis:8-alpine
         ports:
-          - 6379:6379
+          # Idem Redis: .env.example usa 6390. Con 6379 el migrate fallaba en
+          # create_permission_tables al llamar a Cache::forget().
+          - 6390:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -92,6 +97,12 @@ jobs:
         # §6.4: un aviso de seguridad en una dependencia rompe el build.
         run: composer audit --no-interaction
 
+      - name: Build assets
+        # La vitrina publica usa @vite. Sin el manifest compilado, un test que
+        # renderice la vista pasaria solo porque lo esquivamos con
+        # withoutVite() — y el navegador veria una pagina sin estilos.
+        run: npm ci && npm run build
+
       - name: Lint (Pint)
         # --test: no escribe, solo verifica
         # -v: muestra qué archivos cambiarían y por qué (útil para diagnosticar
@@ -105,20 +116,24 @@ jobs:
         env:
           DB_CONNECTION: pgsql
           DB_HOST: 127.0.0.1
-          DB_PORT: 5432
+          DB_PORT: 5443
           DB_DATABASE: pos_test
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
+          # Sin esto, spatie/laravel-permission llama a Cache::forget() dentro
+          # de su migracion y Predis busca Redis en el puerto del .env.example.
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6390
         run: php artisan migrate --force
 
       - name: Run Pest test suite
         env:
           DB_CONNECTION: pgsql
           DB_HOST: 127.0.0.1
-          DB_PORT: 5432
+          DB_PORT: 5443
           DB_DATABASE: pos_test
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           REDIS_HOST: 127.0.0.1
-          REDIS_PORT: 6379
+          REDIS_PORT: 6390
         run: vendor/bin/pest --parallel --ci

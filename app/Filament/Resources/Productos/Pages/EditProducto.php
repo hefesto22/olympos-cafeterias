@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Productos\Pages;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Filament\Resources\Productos\Schemas\ProductoForm;
 use App\Models\Producto;
+use App\Services\Catalogo\GuardarImagenesService;
 use App\Services\Catalogo\GuardarMatrizVariantesService;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
@@ -44,5 +45,10 @@ class EditProducto extends EditRecord
         $matriz = $this->data['matriz'] ?? [];
 
         app(GuardarMatrizVariantesService::class)->guardar($producto, $matriz);
+
+        /** @var array<int, string> $fotos */
+        $fotos = $this->data['fotos'] ?? [];
+
+        app(GuardarImagenesService::class)->sincronizar($producto, $fotos, $producto->nombre);
     }
 }
