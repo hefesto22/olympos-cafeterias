@@ -9,9 +9,11 @@
 
 | Estado | Preguntas |
 |---|---|
-| ✅ Respondidas | #2 (precios) · #5 (costeo, resuelto por D4) · #7 (conteo) |
-| 🔴 Bloqueantes sin responder | C1 (control de existencia en preparados) → bloque 5 · #9 (impresora) → bloque 6 |
-| 🟡 Pendientes no bloqueantes aún | #1, #3, #4, #6, #8, #10, C2, C3, C4 |
+| ✅ Respondidas | #2 (precios) · #5 (costeo) · #7 (conteo) · **C1, C2 y C5 (15-ago-2026)** |
+| 🔴 Bloqueantes sin responder | #9 (impresora térmica real) → bloque 6 |
+| 🟡 Pendientes no bloqueantes aún | #1, #3, #4, #6, #8, #10, C3, C4 |
+
+**El bloque 1 (catálogo) está DESBLOQUEADO.**
 
 ---
 
@@ -99,22 +101,34 @@ El catálogo web público (§8.6) **es el menú de la cafetería**. Diferencia c
 ## Preguntas nuevas del rubro cafetería
 
 ### C1. Los preparados, ¿controlan existencia o no?
-🔴 **PENDIENTE — BLOQUEA EL BLOQUE 5.**
-D3.1 dice "existencia simple para todo el menú". El problema concreto: nadie va a registrar una entrada de inventario de 40 lattes cada mañana. Con existencia en 0 y el CHECK de §8.3 #6, **la cajera no puede vender un latte**.
+✅ **RESPONDIDA (15-ago-2026): NO se controla existencia en v1.**
 
-Salidas posibles, hay que elegir una:
+Palabras de Mauricio: *"no tendrá entradas, solo es para saber qué es lo que se vende; no tendrá cantidades en existencia."*
 
-- **(a) Bandera `controla_existencia` por variante.** El latte no la controla (se vende siempre, no genera movimiento de kardex); el agua embotellada y la bolsa de café sí. Es la más limpia y sigue siendo universal.
-- **(b) `permitir_existencia_negativa` por tienda** (el toggle que ya contempla §8.3 #6). Funciona, pero deja el kardex del menú en números negativos crecientes y sin significado.
-- **(c) Producción diaria:** cada mañana se registra una entrada por ítem. Fiel al kardex, pero es trabajo manual diario que la cafetería no va a hacer.
+Traducción técnica, no negociable:
 
-**Recomendación: (a).** Nace universal y no ensucia el kardex.
+- **El menú es un catálogo de qué se vende, no un libro de existencias.** Registrar un producto sirve para poder cobrarlo, reportarlo y publicarlo en el menú web — no para llevar su stock.
+- **`variantes.controla_existencia BOOLEAN NOT NULL DEFAULT false`.** En la cafetería queda en `false` para todo. La columna existe desde la primera migración porque el motor es universal: la perfumería la va a encender, y agregarla después obliga a tocar ventas históricas.
+- **Con `controla_existencia = false` el Service NO genera movimiento de kardex, NO valida el CHECK de §8.3 #6 y NO deja existencia negativa** — simplemente no toca inventario.
+- **Consecuencia de alcance:** `existencias`, `movimientos_inventario`, compras, ajustes, conteos y traslados **no se construyen en el bloque 1**. Se difieren al bloque 5, y para entonces la bandera ya decide quién entra al kardex. No se escribe una sola tabla de inventario que este cliente no vaya a usar.
 
 ### C2. ¿De dónde sale el costo de un preparado?
-🔴 **PENDIENTE — BLOQUEA EL REPORTE DE MÁRGENES.**
-Sin recetas (D3.1) y sin compras de lattes, el promedio ponderado de un preparado es **cero**, y `venta_lineas.costo_unitario` se congela en cero. Resultado: margen del 100% en todo el menú. El reporte queda decorativo.
+✅ **RESPONDIDA (15-ago-2026): el costo se digita en la variante.**
 
-Salida propuesta: campo `costo_estandar NUMERIC(14,4)` en la variante, cargado a mano por la dueña ("un latte me cuesta L 12"), que el Service usa como `costo_unitario` cuando la variante no controla existencia. Es una estimación honesta y explícita, no un cero silencioso. **Confirmar.**
+Palabras de Mauricio: *"no lo compliques tanto, será un latte y si tiene variantes se crearán con sus respectivos costos."*
+
+- **`variantes.costo NUMERIC(14,4)`** — se captura a mano junto al precio, en la misma pantalla. Un latte de 12 oz tiene su precio y su costo; el de 16 oz tiene los suyos.
+- El Service **congela ese costo** en `venta_lineas.costo_unitario` al cobrar (§8.4). El reporte de márgenes funciona desde la primera venta.
+- **Reconciliación con §8.3 #7 (promedio ponderado):** es **la misma columna**, llenada de dos maneras según la bandera de C1. Con `controla_existencia = false` la digita el usuario y nadie la recalcula; cuando se encienda la bandera y entren compras, el motor de costeo recalcula esa misma columna como `valor_inventario / existencia`. Una sola columna, sin migración de datos el día que un cliente sí controle inventario.
+
+### C5. ISV del menú
+✅ **RESPONDIDA (15-ago-2026): hoy todo al 15%, pero el sistema nace listo para dos tasas.**
+
+No vende alcohol todavía, pero lo va a hacer. Por lo tanto:
+
+- **`variantes.tasa_isv NUMERIC(5,4) NOT NULL`**, con default tomado de `config/honduras.php` (15%). No es un enum ni una columna de rubro.
+- El `PerfilCafeteriaSeeder` siembra todo al 15%, **pero deja creada la categoría de bebidas alcohólicas desactivada y con tasa 18%**, para que agregar la cerveza sea cargar un producto y no tocar código.
+- **Test obligatorio desde el bloque 1:** una venta con dos tasas distintas en la misma factura, verificando que el desglose hacia atrás de §8.3 #2 cuadre al centavo contra el total. Es el caso que se rompe en silencio.
 
 ### C3. ¿Hay comanda de preparación?
 🟡 **PENDIENTE.** ¿El barista necesita ver o imprimir qué preparar después de cobrar, o se cobra y se entrega en el mostrador ahí mismo?
@@ -122,9 +136,6 @@ Si la respuesta es sí, la venta gana estados `en_preparacion → listo → entr
 
 ### C4. Propina
 🟡 **PENDIENTE.** ¿Se cobra propina en el ticket? Si sí, es **línea propia** de la venta (nunca escondida en el total, misma regla que el redondeo de §8.3 #9), **no lleva ISV** y hay que decidir si es monto libre o porcentaje sugerido.
-
-### C5. ISV del menú
-🟡 **PENDIENTE.** El 15% general aplica al menú. **Si la cafetería vende bebidas alcohólicas, esos ítems van al 18%.** El campo `tasa_isv` por variante ya lo resuelve; solo hay que saber si aplica para sembrar el perfil correcto. ¿Vende alcohol?
 
 ---
 

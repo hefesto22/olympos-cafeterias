@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use App\Traits\HasAuditFields;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
+
+/**
+ * Sucursal de la instalación (ADR-0002).
+ *
+ * NO es un tenant: es jerarquía de negocio. El catálogo y los precios son
+ * globales; lo que es por tienda son las ventas, las cajas, los correlativos
+ * y —cuando llegue el bloque 5— las existencias.
+ *
+ * @property int $id
+ * @property string $codigo
+ * @property string $nombre
+ * @property string $slug
+ * @property string|null $rtn
+ * @property string|null $telefono
+ * @property string|null $whatsapp
+ * @property string|null $direccion
+ * @property bool $activa
+ * @property bool $catalogo_activo
+ * @property bool $catalogo_publicar_por_defecto
+ * @property bool $permitir_existencia_negativa
+ * @property string $redondeo_efectivo
+ * @property bool $cai_activo
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ */
+class Tienda extends Model
+{
+    use HasAuditFields;
+    use SoftDeletes;
+
+    protected $table = 'tiendas';
+
+    /** @var list<string> */
+    protected $fillable = [
+        'codigo',
+        'nombre',
+        'slug',
+        'rtn',
+        'telefono',
+        'whatsapp',
+        'direccion',
+        'activa',
+        'catalogo_activo',
+        'catalogo_publicar_por_defecto',
+        'permitir_existencia_negativa',
+        'redondeo_efectivo',
+        'cai_activo',
+    ];
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'activa'                        => 'boolean',
+            'catalogo_activo'               => 'boolean',
+            'catalogo_publicar_por_defecto' => 'boolean',
+            'permitir_existencia_negativa'  => 'boolean',
+            'cai_activo'                    => 'boolean',
+            // decimal:2 devuelve string — §8.3 #1 prohíbe float para dinero.
+            'redondeo_efectivo' => 'decimal:2',
+        ];
+    }
+
+    /**
+     * @param Builder<Tienda> $query
+     *
+     * @return Builder<Tienda>
+     */
+    public function scopeActivas(Builder $query): Builder
+    {
+        return $query->where('activa', true);
+    }
+
+    /**
+     * Tiendas con la vitrina pública encendida (§8.6).
+     *
+     * @param Builder<Tienda> $query
+     *
+     * @return Builder<Tienda>
+     */
+    public function scopeConCatalogo(Builder $query): Builder
+    {
+        return $query->where('activa', true)->where('catalogo_activo', true);
+    }
+}

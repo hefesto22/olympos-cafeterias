@@ -538,8 +538,13 @@ Heredado de MAYAP y Praderas del Sol, más las reglas nuevas de POS. Cito la reg
 ### H. 🆕 Reglas nuevas del proyecto (se agregan conforme aparezcan)
 
 1. *(4-ago-2026)* El plugin de escáner se llama **`marcelorodrigo/filament-barcode-scanner-field`** en Packagist aunque filamentphp.com lo liste bajo "Marcelo Wiebbelling". El `composer require` con el nombre del listado falla.
-2. *(4-ago-2026)* Shield 4.2 no admite `spatie/laravel-permission` v8 → constraint fijado en `^7.4` (§6.3).
+2. *(4-ago-2026, **CORREGIDA el 15-ago**)* ~~Shield 4.2 no admite `spatie/laravel-permission` v8 → constraint `^7.4`~~. Shield **4.3.1** ya acepta `permission ^8.0`, y la línea 7.x **no soporta Laravel 13**: el constraint quedó en `^8.3`. Ver §6.3.
 3. *(4-ago-2026)* Livewire 4 SFC no se usan: Pint no formatea el PHP embebido.
+4. *(15-ago-2026)* **`->comment()` va ANTES de `->constrained()` en una clave foránea.** `foreignId()` devuelve un `ForeignIdColumnDefinition` (que sí tiene `comment()`), pero `constrained()` pasa a `ForeignKeyDefinition`, que **no lo tiene**. Como esa clase extiende `Fluent`, su `__call()` mágico **se traga la llamada en silencio**: la migración corre `DONE` y el comentario nunca llega a la base. Solo PHPStan lo caza. Es el patrón general de esta trampa: **cualquier método inventado sobre un `Fluent` de Schema pasa desapercibido en runtime.**
+5. *(15-ago-2026)* **`bccomp()` exige `numeric-string`, y un cast `decimal:N` de Eloquent devuelve `string` a secas.** PHPStan nivel 7 lo rechaza. Se resuelve con un `is_numeric()` previo, que además es defensa real: `bccomp` con una cadena no numérica es un error fatal en PHP 8.
+6. *(15-ago-2026)* **PostgreSQL 18 cambió la ruta del volumen en la imagen oficial de Docker**: se monta en `/var/lib/postgresql`, ya no en `/var/lib/postgresql/data`. Con la ruta vieja el contenedor queda en ciclo de reinicio reportando *"unused mount/volume"*. Aplica igual en el VPS. Ver `docker-library/postgres#1259`.
+7. *(15-ago-2026)* **En `docker-compose`, `${VAR:+valor}` con la variable vacía deja el valor EN BLANCO, no el default.** La plantilla usaba `POSTGRES_HOST_AUTH_METHOD: ${COMPOSE_POSTGRES_PASSWORD:+md5}` y Postgres se negaba a inicializar. Para un default hay que usar `${OTRA_VAR:-valor}`.
+8. *(15-ago-2026)* **Al borrar un archivo hay que limpiar `phpstan.neon` en DOS lugares:** `ignoreErrors` y `excludePaths`. Un path inexistente en `excludePaths` impide que PHPStan siquiera arranque.
 
 ---
 
