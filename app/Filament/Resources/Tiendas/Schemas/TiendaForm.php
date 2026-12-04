@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Tiendas\Schemas;
 
+use App\Enums\ModoVenta;
 use App\Filament\Schemas\Components\MontoField;
 use App\Filament\Schemas\Components\RTNField;
 use App\Filament\Schemas\Components\TelefonoHondurasField;
+use App\Support\Negocio;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -14,6 +17,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Str;
@@ -38,6 +42,7 @@ class TiendaForm
                 ->tabs([
                     self::tabIdentificacion(),
                     self::tabFacturacion(),
+                    self::tabCaja(),
                     self::tabMenu(),
                     self::tabEstado(),
                 ]),
@@ -76,11 +81,11 @@ class TiendaForm
                             ->required()
                             ->maxLength(255)
                             ->unique(ignoreRecord: true)
-                            ->helperText('Va en la URL del menú público. Cambiarlo mata los QR ya impresos.'),
+                            ->helperText('Va en la URL del '.Negocio::actual()->texto('catalogo').' público. Cambiarlo mata los QR ya impresos.'),
                     ]),
 
                 Section::make('Contacto')
-                    ->description('Aparece en el ticket y en el menú digital.')
+                    ->description('Aparece en el ticket y en el '.Negocio::actual()->texto('catalogo').' digital.')
                     ->icon('heroicon-o-phone')
                     ->aside()
                     ->schema([
@@ -111,7 +116,14 @@ class TiendaForm
                             ->label('CAI activo')
                             ->onColor('success')
                             ->offColor('warning')
+                            ->live()
                             ->helperText('Apagado, el documento sale como TICKET INTERNO con la leyenda "NO VÁLIDO PARA CRÉDITO FISCAL". Encenderlo sin tener el CAI emitido por el SAR es un problema fiscal, no un detalle de la pantalla (§8.5).'),
+
+                        Toggle::make('factura_a_pedido')
+                            ->label('La cajera elige factura o recibo en cada venta')
+                            ->default(fn (): bool => (bool) Negocio::actual()->presetDe('factura_a_pedido', false))
+                            ->visible(fn (Get $get): bool => (bool) $get('cai_activo'))
+                            ->helperText('Apagado, toda venta sale como factura con CAI. Encendido, la cajera marca en el cobro si la clienta pidió factura; si no, sale recibo interno. Emitir recibo teniendo CAI depende del régimen fiscal del negocio: confirmalo con el contador antes de encenderlo.'),
                     ]),
 
                 Section::make('Impresión')
@@ -137,9 +149,37 @@ class TiendaForm
             ]);
     }
 
+    /**
+     * Cómo trabaja el mostrador. El default sale del tipo de negocio de la
+     * instalación (config/pos.php): la cafetería toca tarjetas, la abarrotería
+     * escanea.
+     */
+    private static function tabCaja(): Tab
+    {
+        return Tab::make('Caja')
+            ->icon('heroicon-o-calculator')
+            ->schema([
+                Section::make('Pantalla de venta')
+                    ->description('Cómo arma el carrito la cajera.')
+                    ->icon('heroicon-o-shopping-cart')
+                    ->aside()
+                    ->schema([
+                        Radio::make('modo_venta')
+                            ->label('Modo de venta')
+                            ->options(ModoVenta::opciones())
+                            ->descriptions(array_combine(
+                                ModoVenta::valores(),
+                                array_map(static fn (ModoVenta $m): string => $m->descripcion(), ModoVenta::cases()),
+                            ))
+                            ->default(fn (): string => Negocio::actual()->modoVentaPorDefecto()->value)
+                            ->required(),
+                    ]),
+            ]);
+    }
+
     private static function tabMenu(): Tab
     {
-        return Tab::make('Menú digital')
+        return Tab::make(Negocio::actual()->texto('catalogo_digital'))
             ->icon('heroicon-o-qr-code')
             ->schema([
                 Section::make('Vitrina pública')
@@ -148,17 +188,19 @@ class TiendaForm
                     ->aside()
                     ->schema([
                         Toggle::make('catalogo_activo')
-                            ->label('Menú público encendido')
+                            ->label(Negocio::actual()->textoTitulo('catalogo').' público encendido')
+                            ->default(fn (): bool => (bool) Negocio::actual()->presetDe('catalogo_activo', false))
                             ->onColor('success')
                             ->helperText('Apagado, el enlace deja de responder. El QR impreso sigue siendo válido: se vuelve a encender cuando la dueña quiera.'),
 
                         Toggle::make('catalogo_publicar_por_defecto')
                             ->label('Publicar los productos nuevos automáticamente')
+                            ->default(fn (): bool => (bool) Negocio::actual()->presetDe('catalogo_publicar_por_defecto', false))
                             ->helperText('En una cafetería, todo lo que entra al menú es público. En una perfumería, la dueña publica uno por uno (D7).'),
 
                         Toggle::make('indexable')
                             ->label('Dejar que Google lo indexe')
-                            ->helperText('Apagado, el menú sigue siendo público pero pide a los buscadores no listarlo.'),
+                            ->helperText('Apagado, el '.Negocio::actual()->texto('catalogo').' sigue siendo público pero pide a los buscadores no listarlo.'),
                     ]),
             ]);
     }
@@ -181,14 +223,15 @@ class TiendaForm
                     ]),
 
                 Section::make('Inventario')
-                    ->description('Solo aplica a los productos que controlan existencia. En una cafetería no controla ninguno (C1).')
+                    ->description('Solo aplica a los productos que llevan inventario. En una cafetería no lo lleva ninguno (C1).')
                     ->icon('heroicon-o-archive-box')
                     ->aside()
                     ->schema([
                         Toggle::make('permitir_existencia_negativa')
                             ->label('Permitir vender sin existencia')
+                            ->default(fn (): bool => (bool) Negocio::actual()->presetDe('permitir_existencia_negativa', false))
                             ->onColor('warning')
-                            ->helperText('Encendido, la venta pasa igual y el movimiento queda marcado para conteo. Nunca es un descuido silencioso: es una decisión de la dueña (§8.x #6).'),
+                            ->helperText('Encendido, la venta pasa igual y el movimiento queda marcado para conteo. Nunca es un descuido silencioso: es una decisión de la dueña (§8.3 #6).'),
                     ]),
             ]);
     }

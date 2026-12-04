@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property string $slug
  * @property int $orden
  * @property bool $activa
+ * @property string|null $ganancia % sobre el costo para sugerir el precio (3-dic-2026)
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -37,6 +38,7 @@ class Categoria extends Model
         'slug',
         'orden',
         'activa',
+        'ganancia',
     ];
 
     /**
@@ -45,8 +47,9 @@ class Categoria extends Model
     protected function casts(): array
     {
         return [
-            'activa' => 'boolean',
-            'orden'  => 'integer',
+            'activa'   => 'boolean',
+            'orden'    => 'integer',
+            'ganancia' => 'decimal:2',
         ];
     }
 

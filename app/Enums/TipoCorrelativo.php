@@ -18,15 +18,17 @@ enum TipoCorrelativo: string
     case Compra = 'compra';
     case Ajuste = 'ajuste';
     case Traslado = 'traslado';
+    case Devolucion = 'devolucion';
 
     public function etiqueta(): string
     {
         return match ($this) {
-            self::Ticket   => 'Ticket interno',
-            self::Cai      => 'Factura con CAI',
-            self::Compra   => 'Compra',
-            self::Ajuste   => 'Ajuste de inventario',
-            self::Traslado => 'Traslado',
+            self::Ticket     => 'Ticket interno',
+            self::Cai        => 'Factura con CAI',
+            self::Compra     => 'Compra',
+            self::Ajuste     => 'Ajuste de inventario',
+            self::Traslado   => 'Traslado',
+            self::Devolucion => 'Devolución',
         };
     }
 

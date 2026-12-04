@@ -54,7 +54,8 @@ class HealthServiceProvider extends ServiceProvider
                 ->warnWhenMoreConnectionsThan(60),
 
             // ── Redis ───────────────────────────────────────────────
-            RedisCheck::new(),
+            // No en el servidor local de la tienda: ahí no hay Redis (3-dic-2026).
+            ...(config('pos.servidor_local') ? [] : [RedisCheck::new()]),
 
             // ── Cache (verifica que el store funciona escribiendo y leyendo) ──
             CacheCheck::new()
@@ -65,9 +66,12 @@ class HealthServiceProvider extends ServiceProvider
                 ->onQueue('default'),
 
             // ── Disco ───────────────────────────────────────────────
-            UsedDiskSpaceCheck::new()
-                ->warnWhenUsedSpaceIsAbovePercentage(70)
-                ->failWhenUsedSpaceIsAbovePercentage(85),
+            // Usa `df`, que Windows no tiene: en la tienda lo mide salud.ps1.
+            ...(config('pos.servidor_local') ? [] : [
+                UsedDiskSpaceCheck::new()
+                    ->warnWhenUsedSpaceIsAbovePercentage(70)
+                    ->failWhenUsedSpaceIsAbovePercentage(85),
+            ]),
         ]);
     }
 }

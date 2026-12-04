@@ -69,12 +69,12 @@
 
         <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <div>
-                <p class="text-xs uppercase tracking-wider text-gray-400">Documentos</p>
+                <p class="text-xs font-medium text-gray-400">Documentos</p>
                 <p class="mt-1 text-3xl font-bold tabular-nums">{{ $d['ventas'] }}</p>
             </div>
 
             <div>
-                <p class="text-xs uppercase tracking-wider text-gray-400">Total vendido</p>
+                <p class="text-xs font-medium text-gray-400">Total vendido</p>
                 <p class="mt-1 text-3xl font-bold tabular-nums">
                     {{ \App\Support\Dinero::formatear($d['total']) }}
                 </p>
@@ -87,14 +87,14 @@
             </div>
 
             <div>
-                <p class="text-xs uppercase tracking-wider text-gray-400">Exento</p>
+                <p class="text-xs font-medium text-gray-400">Exento</p>
                 <p class="mt-1 text-3xl font-bold tabular-nums">
                     {{ \App\Support\Dinero::formatear($d['exento']) }}
                 </p>
             </div>
 
             <div>
-                <p class="text-xs uppercase tracking-wider text-gray-400">Gravado</p>
+                <p class="text-xs font-medium text-gray-400">Gravado</p>
                 <p class="mt-1 text-3xl font-bold tabular-nums">
                     {{ \App\Support\Dinero::formatear($d['gravado']) }}
                 </p>
@@ -128,6 +128,15 @@
             <div class="flex justify-between text-sm">
                 <span class="text-gray-500">ISV débito (ventas)</span>
                 <span class="font-medium tabular-nums">{{ \App\Support\Dinero::formatear($d['isvDebito']) }}</span>
+            </div>
+
+            {{-- Devoluciones del mes (4-dic-2026): ese ISV ya no se le debe al SAR. --}}
+            <div class="flex justify-between text-sm">
+                <span class="text-gray-500">
+                    − ISV de devoluciones
+                    <span class="ml-1 text-xs text-gray-400">{{ $d['devoluciones'] }} · {{ \App\Support\Dinero::formatear($d['totalDevuelto']) }} devuelto</span>
+                </span>
+                <span class="font-medium tabular-nums">{{ \App\Support\Dinero::formatear($d['isvDevuelto']) }}</span>
             </div>
 
             {{-- Explícito en cero y con su nota: todavía no hay módulo de

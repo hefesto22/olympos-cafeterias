@@ -13,19 +13,23 @@ use App\Models\Producto;
 use App\Models\Tienda;
 use App\Models\Variante;
 use App\Observers\CatalogoObserver;
+use App\Support\EspejoDeConsulta;
+use App\Support\NegocioGuardado;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Filament\Support\Facades\FilamentView;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // El tipo de negocio guardado se lee una vez por request (NegocioGuardado).
+        $this->app->scoped(NegocioGuardado::class);
     }
 
     public function boot(): void
@@ -57,7 +61,20 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // ─── Eventos ────────────────────────────────────────────────────
+        // En la copia de consulta el listener no escribe (lo decide él mismo).
         Event::listen(Login::class, RecordUserLogin::class);
+
+        // ─── Copia de consulta en la nube (4-dic-2026) ──────────────────
+        // Todo lo que no sea VER se niega. La base lo garantiza igual (el
+        // usuario de la app solo tiene SELECT); esto es para que los botones
+        // no aparezcan en vez de reventar al tocarlos.
+        Gate::before(static function (mixed $usuario, string $habilidad): ?bool {
+            if (! config('pos.espejo')) {
+                return null;
+            }
+
+            return EspejoDeConsulta::permite($habilidad) ? null : false;
+        });
 
         // ─── Cache del menú público ─────────────────────────────────────
         // §9.G.6: invalidación por evento, no por TTL ciego. Un menú con

@@ -21,6 +21,7 @@ use App\Services\Caja\CerrarCajaService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Filament\Facades\Filament;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -106,6 +107,24 @@ beforeEach(function (): void {
 });
 
 // ── Caja ──────────────────────────────────────────────────────────────────
+
+it('avisa en la caja cuando el turno viene de un día anterior, sin trabar la venta', function (): void {
+    $sesion = turnoAbierto();
+    $sesion->update(['fecha_operacion' => Carbon::today()->subDay()->toDateString()]);
+
+    laPantalla()
+        ->assertOk()
+        ->assertSee('abierto desde el')
+        ->assertSee('cerralo al terminar el día');
+});
+
+it('con el turno de hoy no avisa nada', function (): void {
+    turnoAbierto();
+
+    laPantalla()
+        ->assertOk()
+        ->assertDontSee('cerralo al terminar el día');
+});
 
 it('sin turno abierto no hay carrito que cobrar', function (): void {
     $variante = unaVariante();

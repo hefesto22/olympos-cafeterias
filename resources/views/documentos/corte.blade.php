@@ -127,6 +127,9 @@
 
     <div class="fila"><span>Fondo inicial</span><span>{{ number_format((float) $sesion->monto_apertura, 2) }}</span></div>
     <div class="fila"><span>Ventas en efectivo</span><span>{{ number_format((float) $formas['efectivo'], 2) }}</span></div>
+    @if (($devoluciones ?? 0) > 0)
+        <div class="fila"><span>Devoluciones ({{ $devoluciones }})</span><span>-{{ number_format((float) $totalDevuelto, 2) }}</span></div>
+    @endif
     <div class="fila b"><span>Esperado</span><span>{{ number_format((float) $esperado, 2) }}</span></div>
     <div class="fila b"><span>Contado</span><span>{{ number_format((float) $contado, 2) }}</span></div>
 

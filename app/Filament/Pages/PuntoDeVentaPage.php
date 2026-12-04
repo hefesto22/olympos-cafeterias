@@ -5,17 +5,21 @@ declare(strict_types=1);
 namespace App\Filament\Pages;
 
 use App\Domain\Exceptions\GrupoOlympoException;
+use App\Domain\ValueObjects\CodigoBarras;
 use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\FormaPago;
+use App\Enums\ModoVenta;
 use App\Filament\Schemas\Components\MontoField;
 use App\Models\CajaSesion;
 use App\Models\Categoria;
 use App\Models\Cliente;
 use App\Models\CodigoBarra;
+use App\Models\Existencia;
 use App\Models\GrupoModificador;
 use App\Models\Producto;
 use App\Models\Tienda;
+use App\Models\Unidad;
 use App\Models\User;
 use App\Models\Variante;
 use App\Models\Venta;
@@ -24,15 +28,22 @@ use App\Services\Caja\CerrarCajaService;
 use App\Services\Venta\CalculadoraDeVenta;
 use App\Services\Venta\CarritoService;
 use App\Services\Venta\CobrarVentaService;
+use App\Support\BuscarPorPalabras;
+use App\Support\Cantidad;
+use App\Support\DiaDeCaja;
 use App\Support\Dinero;
+use App\Support\Negocio;
 use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 
 /**
@@ -74,12 +85,44 @@ class PuntoDeVentaPage extends Page
 
     protected string $view = 'filament.pages.punto-de-venta';
 
+    /**
+     * A todo lo ancho (14-oct-2026): con el ancho máximo del panel, en una
+     * laptop de 1366 px el carrito quedaba en una columna angosta y los
+     * nombres se cortaban.
+     */
+    protected Width|string|null $maxContentWidth = Width::Full;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCalculator;
 
     public string $busqueda = '';
 
     /** @var array<int, array<string, mixed>> */
     public array $lineas = [];
+
+    /**
+     * La línea que tocó el último escaneo (14-oct-2026): se resalta y se
+     * trae a la vista. Si la cajera escanea la tercera Coca, tiene que ver
+     * que subió la línea de la Coca, no adivinarlo en una lista de veinte.
+     */
+    public ?int $resaltada = null;
+
+    /** Cuenta los escaneos: cambia la clave de la fila para volver a enfocarla. */
+    public int $toques = 0;
+
+    /**
+     * Cantidad escrita ANTES del producto: `3*` y después el escaneo, o
+     * `1.5*` y después el frijol (13-oct-2026). Es la forma de cobrar tres
+     * Cocas sin escanear tres veces, y una libra y media sin balanza.
+     *
+     * Se consume con el siguiente producto que se agregue; Esc la cancela.
+     */
+    public ?string $cantidadPendiente = null;
+
+    /**
+     * `factura` o `recibo`. Solo se pregunta en una tienda con factura a
+     * pedido (13-oct-2026); en las demás manda la configuración del CAI.
+     */
+    public string $documento = 'factura';
 
     /**
      * Producto cuyas presentaciones se están eligiendo. Null = ninguno.
@@ -222,7 +265,7 @@ class PuntoDeVentaPage extends Page
      * cuánto, qué día de caja— y no algo que se mire mientras se cobra: acá
      * están a la vista sin robarle espacio a lo que sí se toca.
      */
-    public function getSubheading(): ?string
+    public function getSubheading(): string|Htmlable|null
     {
         $sesion = $this->sesion();
 
@@ -230,11 +273,22 @@ class PuntoDeVentaPage extends Page
             return null;
         }
 
-        return sprintf(
-            'Turno abierto por %s · fondo %s · día de caja %s',
-            $sesion->usuario->name,
-            Dinero::formatear($sesion->monto_apertura),
-            $sesion->fecha_operacion->format('d/m/Y'),
+        /*
+         * Un turno que viene de un día anterior no bloquea: las ventas ya
+         * salen con la fecha de hoy (14-oct-2026). Pero el arqueo junta todo
+         * lo del turno, así que se avisa en ámbar para que lo cierren.
+         */
+        $aviso = DiaDeCaja::turnoViejo($sesion)
+            ? ' <span class="text-gray-400">·</span> <span class="font-medium text-warning-700 dark:text-warning-400">'
+                .'abierto desde el '.e($sesion->abierta_en->format('d/m/Y H:i')).': cerralo al terminar el día</span>'
+            : ' <span class="text-gray-400">·</span> desde las '.e($sesion->abierta_en->format('H:i'));
+
+        return new HtmlString(
+            '<span class="inline-flex items-center gap-1.5 font-medium text-success-700 dark:text-success-400">'
+            .'<span class="size-2 rounded-full bg-success-500"></span>Caja abierta</span>'
+            .' <span class="text-gray-400">·</span> '.e($sesion->usuario->name)
+            .' <span class="text-gray-400">·</span> fondo '.e(Dinero::formatear($sesion->monto_apertura))
+            .$aviso
         );
     }
 
@@ -422,10 +476,42 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
+        /*
+         * `3*` o `1.5*` adelante: es la cantidad del producto que viene. Puede
+         * llegar sola (la cajera escribe 3* y Enter, después escanea) o pegada
+         * al código (escribe 3* y el lector completa el resto en el mismo
+         * input). Las dos formas terminan igual.
+         */
+        if (preg_match('/^\s*([0-9]+(?:[.,][0-9]+)?)\s*\*\s*(.*)$/u', $texto, $partes) === 1) {
+            $cantidad = Cantidad::leer($partes[1]);
+
+            if ($cantidad === null) {
+                $this->avisar("La cantidad «{$partes[1]}» no sirve: tiene que ser mayor que cero. Ejemplo: 3* o 1.5*");
+                $this->limpiarBusqueda();
+
+                return;
+            }
+
+            $this->cantidadPendiente = $cantidad;
+            $texto = trim($partes[2]);
+
+            if ($texto === '') {
+                $this->limpiarBusqueda();
+
+                return;
+            }
+        }
+
         $variante = $this->porCodigoExacto($texto);
 
         if ($variante instanceof Variante) {
-            $this->agregar($variante->id);
+            $this->agregar($variante->id, CodigoBarras::pareceCodigo($texto) ? CodigoBarra::normalizar($texto) : null);
+
+            return;
+        }
+
+        if ($this->modoEscaner()) {
+            $this->buscarEnModoEscaner($texto);
 
             return;
         }
@@ -461,6 +547,98 @@ class PuntoDeVentaPage extends Page
     {
         $this->busqueda = trim($texto ?? '');
         $this->eligiendo = null;
+    }
+
+    /**
+     * ¿La caja de esta tienda cobra escaneando? (`tiendas.modo_venta`)
+     *
+     * No pregunta por el rubro (§1.1): una perfumería también escanea.
+     */
+    public function modoEscaner(): bool
+    {
+        return $this->tienda()->modo_venta === ModoVenta::Escaner;
+    }
+
+    /**
+     * Lo que se busca por NOMBRE en modo escáner, como lista corta.
+     *
+     * En una abarrotería con 3,000 productos no se dibuja ninguna cuadrícula
+     * (§1.5): la cajera escribe dos letras y ve a lo sumo doce coincidencias.
+     * Cada palabra tiene que aparecer en el nombre del producto o de la
+     * presentación —«frijol rojo» encuentra «Frijol Rojo de Seda»—, sin
+     * tildes ni plural, y el SKU se busca por prefijo.
+     *
+     * Una sola query con join: el camino caliente no lleva N+1 (§12).
+     *
+     * @return array<int, array{id: int, nombre: string, codigo: string|null, precio: string, unidad: string, fraccion: bool}>
+     */
+    public function resultados(): array
+    {
+        $filtro = trim($this->busqueda);
+
+        if (mb_strlen($filtro) < 2) {
+            return [];
+        }
+
+        $variantes = Variante::query()
+            ->select('variantes.*')
+            ->join('productos', 'productos.id', '=', 'variantes.producto_id')
+            ->where('variantes.activo', true)
+            ->where('productos.activo', true)
+            ->whereNull('productos.deleted_at')
+            ->where(function ($consulta) use ($filtro): void {
+                // Sin tildes y sin plural: «frijoles» encuentra el frijol
+                // (14-oct-2026). Ver BuscarPorPalabras.
+                $consulta->where(function ($porNombre) use ($filtro): void {
+                    BuscarPorPalabras::aplicar($porNombre, ['productos.nombre', 'variantes.nombre_variante'], $filtro);
+                })->orWhere('variantes.sku', 'ilike', "{$filtro}%");
+            })
+            ->with(['producto:id,nombre,unidad_id', 'producto.unidad:id,abreviatura,permite_fraccion', 'codigoPrincipal:id,variante_id,codigo'])
+            ->orderBy('productos.nombre')
+            ->orderBy('variantes.precio_venta')
+            ->limit(12)
+            ->get();
+
+        $salida = [];
+
+        foreach ($variantes as $variante) {
+            $salida[] = [
+                'id'       => (int) $variante->id,
+                'nombre'   => trim($variante->producto->nombre.' '.($variante->nombre_variante ?? '')),
+                'codigo'   => $variante->codigoPrincipal?->codigo,
+                'precio'   => (string) $variante->precio_venta,
+                'unidad'   => (string) ($variante->producto->unidad->abreviatura ?? ''),
+                'fraccion' => (bool) ($variante->producto->unidad->permite_fraccion ?? false),
+            ];
+        }
+
+        return $salida;
+    }
+
+    /**
+     * Enter sin coincidencia exacta, en modo escáner.
+     *
+     *   · Parece un código de barras (solo dígitos, largo de EAN) → no está
+     *     registrado: se avisa y se limpia el input para el siguiente escaneo
+     *     (§9.F5). Dejarlo escrito haría que el próximo disparo del lector se
+     *     pegue detrás y no se encuentre tampoco.
+     *   · Es texto → queda como búsqueda; con una sola coincidencia se agrega.
+     */
+    private function buscarEnModoEscaner(string $texto): void
+    {
+        if (CodigoBarras::pareceCodigo($texto)) {
+            $this->avisar("El código {$texto} no está registrado. Buscá el producto por nombre o cargale el código en Catálogo → Productos.");
+            $this->limpiarBusqueda();
+
+            return;
+        }
+
+        $this->busqueda = $texto;
+        $resultados = $this->resultados();
+
+        if (count($resultados) === 1) {
+            $this->agregar($resultados[0]['id']);
+        }
     }
 
     /**
@@ -639,19 +817,49 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
+        if ($this->cantidadPendiente !== null && ! $this->cobrando) {
+            $this->cantidadPendiente = null;
+
+            return;
+        }
+
+        // Modo escáner: la lista de resultados flota sobre el carrito. Esc la
+        // cierra antes que nada más, como cualquier desplegable.
+        if ($this->busqueda !== '' && ! $this->cobrando && $this->modoEscaner()) {
+            $this->limpiarBusqueda();
+
+            return;
+        }
+
         $this->cobrando = false;
     }
 
-    public function agregar(int $varianteId): void
+    public function agregar(int $varianteId, ?string $codigoUsado = null): void
     {
-        $variante = Variante::with('producto:id,nombre')->find($varianteId);
+        $variante = Variante::with(['producto:id,nombre,unidad_id', 'producto.unidad:id,abreviatura,permite_fraccion'])
+            ->find($varianteId);
 
         if (! $variante instanceof Variante) {
             return;
         }
 
+        $cantidad = $this->cantidadPendiente ?? '1';
+        $this->cantidadPendiente = null;
+
         $this->limpiarBusqueda();
         $this->eligiendo = null;
+
+        $fraccion = (bool) ($variante->producto->unidad->permite_fraccion ?? false);
+
+        /*
+         * 1.5 de una Coca no existe. Solo la unidad de medida decide si un
+         * producto se parte (13-oct-2026): la libra sí, la unidad no.
+         */
+        if (! $fraccion && Cantidad::tieneDecimales($cantidad)) {
+            $this->avisar("«{$variante->producto->nombre}» se vende por unidad entera: no acepta ".Cantidad::formatear($cantidad).'.');
+
+            return;
+        }
 
         /*
          * Si ya está en el carrito SIN extras, sube la cantidad en vez de
@@ -664,10 +872,11 @@ class PuntoDeVentaPage extends Page
         foreach ($this->lineas as $i => $linea) {
             if ($linea['variante_id'] === $varianteId && $linea['modificadores'] === []) {
                 $this->lineas[$i]['cantidad'] = Dinero::redondear(
-                    Dinero::sumar($linea['cantidad'], '1'),
+                    Dinero::sumar($linea['cantidad'], $cantidad),
                     3
                 );
 
+                $this->resaltar($i);
                 $this->persistirCarrito();
 
                 return;
@@ -677,13 +886,19 @@ class PuntoDeVentaPage extends Page
         $this->lineas[] = [
             'variante_id'   => $variante->id,
             'descripcion'   => trim($variante->producto->nombre.' '.($variante->nombre_variante ?? '')),
-            'cantidad'      => '1.000',
+            'cantidad'      => Dinero::redondear($cantidad, 3),
             'precio'        => (string) $variante->precio_venta,
             'tasa'          => (string) $variante->tasa_isv,
             'costo'         => (string) $variante->costo,
             'modificadores' => [],
+            // Para mostrar «1.5 lb» y dejar escribir decimales en la línea.
+            'unidad'   => (string) ($variante->producto->unidad->abreviatura ?? ''),
+            'fraccion' => $fraccion,
+            // Cuál de los códigos escaneó: sirve para auditar faltantes (§8.4).
+            'codigo' => $codigoUsado,
         ];
 
+        $this->resaltar(count($this->lineas) - 1);
         $this->persistirCarrito();
 
         /*
@@ -751,12 +966,54 @@ class PuntoDeVentaPage extends Page
         $this->persistirCarrito();
     }
 
+    /**
+     * La cajera escribió la cantidad en la línea: 1.5 lb de frijol, o 12
+     * Cocas sin tocar el + doce veces.
+     *
+     * Un 0 quita la línea —es lo que quiso decir—; cualquier otra cosa que no
+     * sea un número positivo se rechaza y la línea queda como estaba.
+     */
+    public function fijarCantidad(int $indice, string $texto): void
+    {
+        if (! isset($this->lineas[$indice])) {
+            return;
+        }
+
+        if (preg_match('/^\s*0+([.,]0*)?\s*$/', $texto) === 1) {
+            $this->quitar($indice);
+            $this->dispatch('buscador-limpio');
+
+            return;
+        }
+
+        $cantidad = Cantidad::leer($texto);
+
+        if ($cantidad === null) {
+            $this->avisar("«{$texto}» no es una cantidad. Escribí un número mayor que cero, por ejemplo 2 o 1.5.");
+
+            return;
+        }
+
+        if (! ($this->lineas[$indice]['fraccion'] ?? false) && Cantidad::tieneDecimales($cantidad)) {
+            $this->avisar("«{$this->lineas[$indice]['descripcion']}» se vende por unidad entera: no acepta ".Cantidad::formatear($cantidad).'.');
+
+            return;
+        }
+
+        $this->lineas[$indice]['cantidad'] = $cantidad;
+        $this->persistirCarrito();
+        // De vuelta al buscador: el siguiente escaneo no puede caer en la línea.
+        $this->dispatch('buscador-limpio');
+    }
+
     public function quitar(int $indice): void
     {
         unset($this->lineas[$indice]);
         // array_values corre los índices: un modal abierto quedaría apuntando
-        // a otra línea. Se cierra antes de que eso pase.
+        // a otra línea. Se cierra antes de que eso pase. Por lo mismo, se
+        // apaga el resaltado.
         $this->lineas = array_values($this->lineas);
+        $this->resaltada = null;
         $this->cerrarModificadores();
         $this->persistirCarrito();
     }
@@ -764,6 +1021,8 @@ class PuntoDeVentaPage extends Page
     public function vaciar(): void
     {
         $this->lineas = [];
+        $this->resaltada = null;
+        $this->cantidadPendiente = null;
         $this->cobrando = false;
         $this->cerrarModificadores();
         $this->limpiarBusqueda();
@@ -1073,6 +1332,11 @@ class PuntoDeVentaPage extends Page
         $this->conRtn = $tipo === 'rtn';
         $this->errorCliente = '';
 
+        // Quien da su RTN quiere crédito fiscal: eso es una factura.
+        if ($tipo === 'rtn') {
+            $this->documento = 'factura';
+        }
+
         if ($tipo === 'final') {
             // Consumidor final no guarda nada: la leyenda la pone el papel.
             $this->quitarCliente();
@@ -1157,19 +1421,6 @@ class PuntoDeVentaPage extends Page
         $this->errorCliente = '';
     }
 
-    /**
-     * El cliente que va a llevar la venta, creándolo si hace falta.
-     *
-     * Tres desenlaces:
-     *   · Sin nombre ni RTN → null. Es una venta a público general.
-     *   · Con RTN válido → se busca por RTN y, si no existe, se crea. Buscar
-     *     primero es lo que evita un cliente duplicado por cada visita.
-     *   · Solo nombre, sin RTN → NO se crea nada. El nombre se imprime igual
-     *     (queda en el snapshot de la venta), pero llenar la tabla de clientes
-     *     con "Juan" sueltos la vuelve inútil para buscar.
-     *
-     * Devuelve false si algo está mal y ya avisó por qué.
-     */
     /**
      * ¿Los datos alcanzan para emitir? Deja el motivo en `errorCliente`.
      *
@@ -1259,9 +1510,23 @@ class PuntoDeVentaPage extends Page
     {
         $calculada = app(CalculadoraDeVenta::class)->calcular($this->lineasDeDominio());
 
+        /*
+         * Lo exento se separa de la base: en una abarrotería la canasta básica
+         * va al 0 % y, sumada a la base imponible, haría creer que se cobró
+         * ISV sobre el frijol.
+         */
+        $exento = Dinero::n(0);
+
+        foreach ($calculada->lineas as $linea) {
+            if (Dinero::esCero($linea->origen->tasaIsv)) {
+                $exento = Dinero::sumar($exento, $linea->total);
+            }
+        }
+
         return [
             'subtotal' => $calculada->subtotal,
-            'base'     => $calculada->baseImponible,
+            'exento'   => Dinero::redondear($exento),
+            'base'     => Dinero::redondear(Dinero::restar($calculada->baseImponible, $exento)),
             'isv'      => $calculada->isv,
             'total'    => $calculada->total,
         ];
@@ -1302,6 +1567,14 @@ class PuntoDeVentaPage extends Page
 
         $this->formaPago = 'efectivo';
         $this->prellenarPago();
+
+        /*
+         * Con factura a pedido arranca en RECIBO: la mayoría de lo que se
+         * vende en el mostrador es a público general, y la factura se pide.
+         * Sin factura a pedido no hay nada que elegir.
+         */
+        $this->documento = $this->tienda()->eligeFacturaPorVenta() ? 'recibo' : 'factura';
+
         // El modal tapa la pantalla: nada más puede quedar abierto detrás.
         $this->eligiendo = null;
         $this->cerrarModificadores();
@@ -1364,6 +1637,24 @@ class PuntoDeVentaPage extends Page
         // adivinarlo acá sería estorbar.
     }
 
+    /**
+     * Factura con CAI o recibo, en una tienda con factura a pedido.
+     *
+     * Un recibo no va a nombre de nadie: elegirlo vuelve a consumidor final.
+     */
+    public function elegirDocumento(string $documento): void
+    {
+        if (! in_array($documento, ['factura', 'recibo'], true) || ! $this->tienda()->eligeFacturaPorVenta()) {
+            return;
+        }
+
+        $this->documento = $documento;
+
+        if ($documento === 'recibo') {
+            $this->elegirTipoCliente('final');
+        }
+    }
+
     public function cancelarCobro(): void
     {
         $this->cobrando = false;
@@ -1423,6 +1714,7 @@ class PuntoDeVentaPage extends Page
                 pagos: $pagos,
                 idempotencyKey: $this->claveIdempotencia,
                 cliente: $cliente,
+                emitirFactura: $this->tienda()->eligeFacturaPorVenta() ? $this->documento === 'factura' : null,
             );
 
             $this->despuesDeCobrar($venta);
@@ -1449,6 +1741,8 @@ class PuntoDeVentaPage extends Page
         $this->referenciaTransferencia = '';
         $this->conRtn = false;
         $this->tipoCliente = 'final';
+        $this->documento = 'factura';
+        $this->cantidadPendiente = null;
         $this->quitarCliente();
         $this->cerrarModificadores();
         // El carrito guardado muere con la venta: ya se cobró.
@@ -1514,6 +1808,7 @@ class PuntoDeVentaPage extends Page
                 tasaIsv: (string) $linea['tasa'],
                 costoUnitario: (string) $linea['costo'],
                 modificadores: $modificadores,
+                codigoBarraUsado: isset($linea['codigo']) && is_string($linea['codigo']) ? $linea['codigo'] : null,
             );
         }
 
@@ -1524,13 +1819,27 @@ class PuntoDeVentaPage extends Page
     {
         $codigo = CodigoBarra::normalizar($texto);
 
-        $porBarra = CodigoBarra::query()->where('codigo', $codigo)->first();
+        /*
+         * Solo lo que se puede vender: una presentación desactivada o un
+         * producto dado de baja NO se agregan aunque su código siga impreso
+         * en el estante. Antes el código de barras se saltaba este filtro y
+         * vendía lo que la dueña ya había retirado.
+         */
+        $porBarra = CodigoBarra::query()
+            ->where('codigo', $codigo)
+            ->whereHas('variante', fn ($v) => $v->where('activo', true)
+                ->whereHas('producto', fn ($p) => $p->where('activo', true)))
+            ->first();
 
         if ($porBarra instanceof CodigoBarra) {
             return $porBarra->variante;
         }
 
-        return Variante::query()->activas()->where('sku', $texto)->first();
+        return Variante::query()
+            ->activas()
+            ->whereHas('producto', fn ($p) => $p->where('activo', true))
+            ->where('sku', $texto)
+            ->first();
     }
 
     /**
@@ -1578,14 +1887,130 @@ class PuntoDeVentaPage extends Page
         $this->dispatch('buscador-limpio');
     }
 
+    /**
+     * Con qué billete puede pagar la clienta: el monto exacto y los
+     * redondeos a 20, 50, 100, 200, 500 y 1,000 que quedan por encima
+     * (14-oct-2026). Para L 54.00: exacto, 60, 100, 200, 500.
+     *
+     * @return list<string>
+     */
+    public function billetesSugeridos(): array
+    {
+        $total = Dinero::n($this->totales()['total']);
+
+        if (Dinero::comparar($total, '0') <= 0) {
+            return [];
+        }
+
+        $sugeridos = [Dinero::redondear($total)];
+
+        foreach (['20', '50', '100', '200', '500', '1000'] as $billete) {
+            $veces = bcdiv($total, $billete, 0);
+            $monto = Dinero::redondear(bcmul($veces, $billete, 2));
+
+            if (Dinero::comparar($monto, $total) < 0) {
+                $monto = Dinero::redondear(bcmul(bcadd($veces, '1', 0), $billete, 2));
+            }
+
+            if (Dinero::comparar($monto, $total) > 0 && ! in_array($monto, $sugeridos, true)) {
+                $sugeridos[] = $monto;
+            }
+        }
+
+        return array_slice($sugeridos, 0, 5);
+    }
+
+    private function resaltar(int $indice): void
+    {
+        $this->resaltada = $indice;
+        $this->toques++;
+    }
+
+    /**
+     * Las líneas que piden más de lo que el sistema dice que hay
+     * (14-oct-2026). La tienda eligió "deja vender y avisa": este es el aviso,
+     * ANTES de cobrar y no después. El fardo cuenta por sus unidades, y dos
+     * líneas del mismo producto se suman antes de comparar.
+     *
+     * Dos queries para todo el carrito, no una por línea (§12).
+     *
+     * @return array<int, array{texto: string, bloquea: bool}>
+     */
+    public function avisosDeExistencia(): array
+    {
+        if ($this->lineas === [] || ! Negocio::actual()->usa('inventario')) {
+            return [];
+        }
+
+        $variantes = Variante::query()
+            ->with(['base:id,controla_existencia', 'producto:id,unidad_id', 'producto.unidad:id,nombre,abreviatura'])
+            ->whereIn('id', array_unique(array_map(static fn (array $l): int => (int) $l['variante_id'], $this->lineas)))
+            ->get(['id', 'producto_id', 'variante_base_id', 'factor_base', 'controla_existencia'])
+            ->keyBy('id');
+
+        $pedido = [];
+        $baseDeLinea = [];
+
+        foreach ($this->lineas as $i => $linea) {
+            $variante = $variantes->get((int) $linea['variante_id']);
+
+            if (! $variante instanceof Variante || ! $variante->varianteDeExistencia()->controla_existencia) {
+                continue;
+            }
+
+            $baseId = $variante->varianteDeExistencia()->id;
+            $factor = $variante->variante_base_id !== null ? $variante->factor_base : '1';
+            $pedido[$baseId] = Dinero::sumar($pedido[$baseId] ?? '0', Dinero::multiplicar($linea['cantidad'], $factor));
+            $baseDeLinea[$i] = [$baseId, $variante];
+        }
+
+        if ($pedido === []) {
+            return [];
+        }
+
+        $hay = Existencia::query()
+            ->where('tienda_id', $this->tienda()->id)
+            ->whereIn('variante_id', array_keys($pedido))
+            ->pluck('cantidad', 'variante_id');
+
+        $bloquea = ! $this->tienda()->permitir_existencia_negativa;
+        $avisos = [];
+
+        foreach ($baseDeLinea as $i => [$baseId, $variante]) {
+            $disponible = (string) ($hay[$baseId] ?? '0');
+
+            if (Dinero::comparar($pedido[$baseId], $disponible, 3) <= 0) {
+                continue;
+            }
+
+            $unidad = $variante->producto->unidad;
+            $cuanto = $unidad instanceof Unidad ? $unidad->enTexto($disponible) : Cantidad::formatear($disponible);
+
+            $avisos[$i] = [
+                'texto' => Dinero::comparar($disponible, '0', 3) <= 0
+                    ? ($bloquea ? 'No hay en existencia' : 'El sistema dice que no hay: se vende igual')
+                    : ($bloquea ? "No alcanza: hay {$cuanto}" : "El sistema dice que hay {$cuanto}: se vende igual"),
+                'bloquea' => $bloquea,
+            ];
+        }
+
+        return $avisos;
+    }
+
     private function avisar(string $mensaje): void
     {
         Notification::make()->title($mensaje)->danger()->send();
     }
 
+    private ?Tienda $tiendaMemo = null;
+
+    /**
+     * Se consulta varias veces por render (modo de venta, CAI, factura a
+     * pedido): se memoriza dentro del request, igual que la sesión.
+     */
     private function tienda(): Tienda
     {
-        return Tienda::query()->activas()->firstOrFail();
+        return $this->tiendaMemo ??= Tienda::query()->activas()->firstOrFail();
     }
 
     private function usuario(): User

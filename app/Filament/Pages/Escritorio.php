@@ -7,11 +7,10 @@ namespace App\Filament\Pages;
 use App\Filament\Widgets\AvisosWidget;
 use App\Filament\Widgets\MasVendidosDeLaSemanaWidget;
 use App\Filament\Widgets\VentasDelDiaWidget;
-use App\Models\CajaSesion;
+use App\Support\DiaDeCaja;
 use BackedEnum;
 use Filament\Pages\Dashboard;
 use Filament\Support\Icons\Heroicon;
-use Illuminate\Support\Carbon;
 
 /**
  * La portada del panel.
@@ -46,15 +45,9 @@ class Escritorio extends Dashboard
 
     public function getSubheading(): ?string
     {
-        $abierta = CajaSesion::query()->abiertas()->first();
-
-        $dia = $abierta instanceof CajaSesion
-            ? $abierta->fecha_operacion
-            : Carbon::today();
-
-        // El DÍA DE CAJA, no la fecha del sistema (§7.5): si la cafetería
-        // cierra a la 1 am, lo de madrugada todavía es del día anterior.
-        return 'Día de caja '.$dia->format('d/m/Y');
+        // El día real (14-oct-2026): las ventas ya no toman la fecha de un
+        // turno que quedó abierto desde ayer. Ver App\Support\DiaDeCaja.
+        return 'Hoy '.DiaDeCaja::hoy()->format('d/m/Y');
     }
 
     /**

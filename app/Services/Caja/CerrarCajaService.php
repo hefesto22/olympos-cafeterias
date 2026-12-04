@@ -9,6 +9,7 @@ use App\Enums\EstadoCajaSesion;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Models\CajaSesion;
+use App\Models\Devolucion;
 use App\Models\PagoVenta;
 use App\Models\User;
 use App\Support\Dinero;
@@ -57,7 +58,10 @@ final class CerrarCajaService
 
             $totales = $this->totalesPorFormaDePago($sesion);
 
-            $esperado = Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value]);
+            // Lo que salió en efectivo por devoluciones (4-dic-2026).
+            $devuelto = Dinero::redondear((string) Devolucion::query()->where('caja_sesion_id', $sesion->id)->sum('total'));
+
+            $esperado = Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value]), $devuelto);
             $diferencia = Dinero::redondear(Dinero::restar($montoContado, $esperado));
 
             $sesion->update([
@@ -65,6 +69,7 @@ final class CerrarCajaService
                 'total_tarjeta'       => $totales[FormaPago::Tarjeta->value],
                 'total_transferencia' => $totales[FormaPago::Transferencia->value],
                 'total_otro'          => $totales[FormaPago::Otro->value],
+                'total_devuelto'      => $devuelto,
                 'monto_contado'       => $montoContado,
                 // Negativo = faltante. Positivo = sobrante. Los dos importan:
                 // un sobrante repetido suele ser un cobro que no se registró.

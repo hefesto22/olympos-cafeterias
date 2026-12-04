@@ -114,4 +114,37 @@ final class Permisos
     {
         return self::clave('anular', 'Venta');
     }
+
+    /**
+     * Devolver productos de una venta cobrada (4-dic-2026): sale efectivo de
+     * la caja y, si la venta fue con factura, se emite nota de crédito.
+     */
+    public static function devolverVenta(): string
+    {
+        return self::clave('devolver', 'Venta');
+    }
+
+    /**
+     * Anular una entrada de mercadería (13-oct-2026): saca del inventario lo
+     * que había entrado. Igual que anular una venta, no es "editar".
+     */
+    public static function anularEntrada(): string
+    {
+        return self::clave('anular', 'Entrada');
+    }
+
+    /**
+     * Ajustar la existencia a lo contado (13-oct-2026). Es por donde se tapa
+     * un faltante: queda con motivo y usuario, y es de la dueña.
+     */
+    public static function ajustarExistencia(): string
+    {
+        return self::clave('ajustar', 'Existencia');
+    }
+
+    /** Anular un gasto registrado (13-oct-2026). */
+    public static function anularGasto(): string
+    {
+        return self::clave('anular', 'Gasto');
+    }
 }

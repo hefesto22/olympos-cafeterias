@@ -31,6 +31,8 @@ use Illuminate\Support\Carbon;
  * @property bool $activo
  * @property bool $publicar_en_catalogo
  * @property int $orden_menu
+ * @property string|null $ganancia % sobre el costo; manda sobre la de la categoría (3-dic-2026)
+ * @property bool $controla_vencimiento Lleva lotes con fecha de vencimiento (4-dic-2026)
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -53,6 +55,8 @@ class Producto extends Model
         'activo',
         'publicar_en_catalogo',
         'orden_menu',
+        'ganancia',
+        'controla_vencimiento',
     ];
 
     /**
@@ -64,6 +68,8 @@ class Producto extends Model
             'activo'               => 'boolean',
             'publicar_en_catalogo' => 'boolean',
             'orden_menu'           => 'integer',
+            'ganancia'             => 'decimal:2',
+            'controla_vencimiento' => 'boolean',
         ];
     }
 

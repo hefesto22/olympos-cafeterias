@@ -25,6 +25,7 @@ use Illuminate\Support\Carbon;
  * @property string $establecimiento
  * @property string $punto_emision
  * @property string $tipo_documento
+ * @property string $uso factura | nota_credito (4-dic-2026)
  * @property int $rango_desde
  * @property int $rango_hasta
  * @property int $ultimo_emitido
@@ -55,6 +56,7 @@ class Cai extends Model
         'establecimiento',
         'punto_emision',
         'tipo_documento',
+        'uso',
         'rango_desde',
         'rango_hasta',
         'ultimo_emitido',

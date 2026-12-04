@@ -26,6 +26,7 @@ use Illuminate\Support\Carbon;
  * @property string $total_tarjeta
  * @property string $total_transferencia
  * @property string $total_otro
+ * @property string $total_devuelto Efectivo que salió por devoluciones (4-dic-2026)
  * @property string|null $monto_contado
  * @property string|null $diferencia
  * @property EstadoCajaSesion $estado
@@ -48,6 +49,7 @@ class CajaSesion extends Model
         'total_tarjeta',
         'total_transferencia',
         'total_otro',
+        'total_devuelto',
         'monto_contado',
         'diferencia',
         'estado',
@@ -71,6 +73,7 @@ class CajaSesion extends Model
             'total_tarjeta'       => 'decimal:2',
             'total_transferencia' => 'decimal:2',
             'total_otro'          => 'decimal:2',
+            'total_devuelto'      => 'decimal:2',
             'monto_contado'       => 'decimal:2',
             'diferencia'          => 'decimal:2',
             'estado'              => EstadoCajaSesion::class,
@@ -88,7 +91,11 @@ class CajaSesion extends Model
      */
     public function efectivoEsperado(): string
     {
-        return Dinero::redondear(Dinero::sumar($this->monto_apertura, $this->total_efectivo));
+        // Menos lo devuelto (4-dic-2026): ese efectivo salió por el mostrador.
+        return Dinero::redondear(Dinero::restar(
+            Dinero::sumar($this->monto_apertura, $this->total_efectivo),
+            $this->total_devuelto ?? '0',
+        ));
     }
 
     /**

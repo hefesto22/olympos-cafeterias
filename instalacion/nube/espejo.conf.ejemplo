@@ -1,0 +1,18 @@
+# Copiar a espejo.conf y completar (4-dic-2026).
+# Un espejo por tienda: carpeta, PROYECTO y PUERTO_TUNEL propios.
+
+# Nombre de los contenedores de ESTA tienda.
+PROYECTO=olympo-espejo-cololaca
+
+# Dominio con el que la dueña entra desde el celular (registro A al VPS).
+DOMINIO=cololaca.olympohn.com
+
+# Lo imprime nube.ps1 al final, en la PC de la tienda.
+PUERTO_TUNEL=15432
+REPLICADOR_PASSWORD=
+
+# El zip del sistema: el MISMO que tiene la tienda.
+ZIP=olympo-pos.zip
+
+# abarroteria | cafeteria (igual que la tienda)
+NEGOCIO=abarroteria

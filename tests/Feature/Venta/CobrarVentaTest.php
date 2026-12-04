@@ -7,8 +7,10 @@ use App\Domain\Venta\PagoDeVenta;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Models\Venta;
+use App\Services\Caja\CerrarCajaService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 /*
@@ -181,6 +183,56 @@ it('permite vuelto cuando el exceso está cubierto por efectivo', function (): v
     expect((string) $venta->total)->toBe('100.00');
 });
 
+it('el pago guarda lo que QUEDA en la caja; lo entregado y el vuelto van aparte', function (): void {
+    $venta = cobrador()->cobrar(
+        sesion: turnoAbierto(),
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('54.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '60.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    $pago = $venta->pagos()->sole();
+
+    // Antes se guardaba 60.00 y el arqueo esperaba esos 6 que salieron.
+    expect((string) $pago->monto)->toBe('54.00')
+        ->and((string) $pago->recibido)->toBe('60.00')
+        ->and($venta->vuelto())->toBe('6.00')
+        ->and((string) $venta->pagos()->sum('monto'))->toBe((string) $venta->total);
+});
+
+it('lo cobrado después de medianoche lleva el día nuevo, y el arqueo del turno lo incluye', function (): void {
+    $noche = Carbon::today()->setTime(23, 0);
+    $this->travelTo($noche);
+
+    $sesion = turnoAbierto();                     // fondo 500.00, abierto a las 23:00
+    $antes = cobrador()->cobrar(
+        sesion: $sesion,
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('50.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '50.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    $this->travelTo($noche->copy()->addMinutes(90));   // 00:30 del día siguiente
+    $despues = cobrador()->cobrar(
+        sesion: $sesion->refresh(),
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('30.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '30.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    expect($antes->fecha_operacion->toDateString())->toBe($noche->toDateString())
+        ->and($despues->fecha_operacion->toDateString())->toBe($noche->copy()->addDay()->toDateString());
+
+    // El arqueo es por TURNO: las dos ventas cuentan, una de cada día.
+    $cerrada = app(CerrarCajaService::class)->cerrar($sesion, elCajero(), '580.00');
+
+    expect((string) $cerrada->total_efectivo)->toBe('80.00')
+        ->and((string) $cerrada->diferencia)->toBe('0.00');
+});
+
 it('se niega a cobrar sin productos', function (): void {
     expect(fn () => cobrador()->cobrar(
         sesion: turnoAbierto(),
@@ -261,7 +313,7 @@ it('exige motivo para anular', function (): void {
         ->toThrow(VentaException::class);
 });
 
-it('la venta hereda la fecha de operación de la caja, no del reloj (§7.5)', function (): void {
+it('la venta lleva el día REAL del cobro, no el de apertura del turno (§7.5)', function (): void {
     $sesion = turnoAbierto();
     $sesion->update(['fecha_operacion' => '2026-08-14']);
     $variante = unaVariante('50.00');
@@ -274,6 +326,10 @@ it('la venta hereda la fecha de operación de la caja, no del reloj (§7.5)', fu
         idempotencyKey: Str::uuid()->toString(),
     );
 
-    // Si la cafetería cierra a la 1 am, esa venta es del día que abrió el turno.
-    expect($venta->fecha_operacion->toDateString())->toBe('2026-08-14');
+    /*
+     * Hasta el 14-oct-2026 heredaba la del turno: un turno que nadie cerró
+     * dejaba todas las ventas en un día viejo. Decisión de Mauricio: la
+     * fecha es la del cobro; el turno solo manda en el arqueo.
+     */
+    expect($venta->fecha_operacion->toDateString())->toBe(Carbon::today()->toDateString());
 });

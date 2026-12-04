@@ -28,10 +28,11 @@ use Illuminate\Support\Facades\DB;
  * carrera contra otro request — por eso además se captura la violación del
  * índice y se traduce al mismo error. Cinturón y arnés.
  *
- * ── fecha_operacion la fija la apertura (§7.5) ───────────────────────────
- * No el reloj. Si la cafetería cierra a la 1 am, lo vendido de madrugada
- * pertenece al día que abrió la caja. Y la hora la genera PHP, nunca Postgres:
- * un VPS en UTC correría el corte 6 horas.
+ * ── fecha_operacion del TURNO (§7.5) ─────────────────────────────────────
+ * Es el día en que se abrió, y solo nombra al turno en Cortes de caja. Las
+ * ventas ya NO la heredan (14-oct-2026): cada una lleva el día real de su
+ * cobro (App\Support\DiaDeCaja). Y la hora la genera PHP, nunca Postgres: un
+ * VPS en UTC correría el corte 6 horas.
  */
 final class AbrirCajaService
 {

@@ -143,7 +143,7 @@
         {{-- Descripción en su propia línea: en 58 mm no cabe junto al monto. --}}
         <div>{{ Ticket::recortar($linea->descripcion, $columnas) }}</div>
         <div class="fila">
-            <span>{{ (int) $linea->cantidad }} x {{ number_format((float) $linea->precio_unitario, 2) }}</span>
+            <span>{{ \App\Support\Cantidad::formatear($linea->cantidad) }} x {{ number_format((float) $linea->precio_unitario, 2) }}</span>
             <span class="b">{{ number_format((float) $linea->total_linea, 2) }}</span>
         </div>
 
@@ -165,8 +165,26 @@
         <div class="fila"><span>Descuento</span><span>-{{ number_format((float) $venta->descuento, 2) }}</span></div>
     @endif
 
-    <div class="fila"><span>Base imponible</span><span>{{ number_format((float) $venta->base_imponible, 2) }}</span></div>
-    <div class="fila"><span>ISV</span><span>{{ number_format((float) $venta->isv, 2) }}</span></div>
+    @if ($esTicketInterno)
+        {{-- Ticket interno: lo justo para que la clienta verifique. Lo exento
+             se separa solo si lo hay, para no meterlo en la base. --}}
+        @unless (Dinero::esCero($desglose['exento']))
+            <div class="fila"><span>Importe exento</span><span>{{ number_format((float) $desglose['exento'], 2) }}</span></div>
+        @endunless
+        <div class="fila"><span>Base imponible</span><span>{{ number_format((float) $desglose['gravado'], 2) }}</span></div>
+        <div class="fila"><span>ISV</span><span>{{ number_format((float) $venta->isv, 2) }}</span></div>
+    @else
+        {{-- FACTURA: el desglose completo que pide el SAR, con las tasas de
+             ley aunque valgan cero (13-oct-2026). --}}
+        <div class="fila"><span>Importe exonerado</span><span>{{ number_format((float) $desglose['exonerado'], 2) }}</span></div>
+        <div class="fila"><span>Importe exento</span><span>{{ number_format((float) $desglose['exento'], 2) }}</span></div>
+        @foreach ($desglose['tasas'] as $tasa)
+            <div class="fila"><span>Importe gravado {{ $tasa['porcentaje'] }}%</span><span>{{ number_format((float) $tasa['base'], 2) }}</span></div>
+        @endforeach
+        @foreach ($desglose['tasas'] as $tasa)
+            <div class="fila"><span>ISV {{ $tasa['porcentaje'] }}%</span><span>{{ number_format((float) $tasa['isv'], 2) }}</span></div>
+        @endforeach
+    @endif
 
     <div class="sep"></div>
 
@@ -177,7 +195,8 @@
     @foreach ($venta->pagos as $pago)
         <div class="fila">
             <span>{{ $pago->forma_pago->etiqueta() }}</span>
-            <span>{{ number_format((float) $pago->monto, 2) }}</span>
+            {{-- Lo que entregó, no lo que quedó en la caja (14-oct-2026). --}}
+            <span>{{ number_format((float) $pago->entregado(), 2) }}</span>
         </div>
     @endforeach
 

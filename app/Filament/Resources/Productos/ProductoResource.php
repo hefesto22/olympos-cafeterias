@@ -10,6 +10,7 @@ use App\Filament\Resources\Productos\Pages\ListProductos;
 use App\Filament\Resources\Productos\Schemas\ProductoForm;
 use App\Filament\Resources\Productos\Tables\ProductosTable;
 use App\Models\Producto;
+use App\Support\Negocio;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -40,7 +41,7 @@ class ProductoResource extends Resource
     {
         // Explícito: Str::headline produciría "Productos" por suerte, pero en
         // otros Resources del proyecto inventa cosas como "Formas De Pago".
-        return 'Productos del menú';
+        return Negocio::actual()->texto('productos');
     }
 
     public static function getBreadcrumb(): string

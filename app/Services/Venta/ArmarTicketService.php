@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Venta;
 
-use App\Enums\FormaPago;
+use App\Models\PagoVenta;
 use App\Models\Venta;
 use App\Support\Dinero;
 
@@ -37,14 +37,15 @@ final class ArmarTicketService
         $ancho = (int) ($venta->tienda->ancho_ticket ?? 80);
         $columnas = self::COLUMNAS[$ancho] ?? 48;
 
-        $efectivo = $venta->pagos
-            ->where('forma_pago', FormaPago::Efectivo)
-            ->reduce(static fn (string $t, $p): string => Dinero::sumar($t, $p->monto), Dinero::n(0));
-
-        $pagado = $venta->pagos->reduce(
-            static fn (string $t, $p): string => Dinero::sumar($t, $p->monto),
-            Dinero::n(0)
-        );
+        /*
+         * El papel dice lo que la clienta ENTREGÓ y el vuelto que se le dio
+         * («Efectivo 60.00 · Vuelto 6.00»), aunque en la base el pago guarde
+         * lo que quedó en la caja (14-oct-2026). Todo en bcmath: antes el
+         * vuelto pasaba por `float` (§8.3 #1).
+         */
+        $pagado = Dinero::sumar('0', ...$venta->pagos
+            ->map(static fn (PagoVenta $p): string => $p->entregado())
+            ->all());
 
         return [
             'venta'    => $venta,
@@ -52,9 +53,7 @@ final class ArmarTicketService
             'columnas' => $columnas,
             'pagado'   => Dinero::redondear($pagado),
             // El vuelto solo sale del efectivo (§8.4).
-            'vuelto' => Dinero::esCero($efectivo)
-                ? Dinero::redondear(0)
-                : Dinero::redondear(max(0, (float) Dinero::restar($pagado, $venta->total))),
+            'vuelto' => $venta->vuelto(),
             /*
              * §8.5: sin número fiscal el documento es un TICKET INTERNO y
              * tiene que decirlo. Prometer crédito fiscal sin CAI es un
@@ -67,6 +66,82 @@ final class ArmarTicketService
              * tickets internos de ayer.
              */
             'esTicketInterno' => ! $venta->esFiscal(),
+            'desglose'        => self::desglose($venta),
+        ];
+    }
+
+    /**
+     * El desglose fiscal que pide la factura hondureña: importe exonerado,
+     * exento, gravado por tasa e ISV por tasa (13-oct-2026).
+     *
+     * En la cafetería todo iba al 15 % y alcanzaba con "base + ISV". En una
+     * abarrotería la canasta básica va exenta y la cerveza al 18 %: mezclar
+     * lo exento dentro de la base imponible hace creer que se cobró impuesto
+     * sobre el frijol, y una factura que no separa las tasas no cuadra contra
+     * la declaración.
+     *
+     * Sale de las líneas CONGELADAS (§8.4), igual que el resto del ticket. Las
+     * tasas de la ley (15 y 18) aparecen siempre, aunque valgan cero: es la
+     * forma que tiene el documento fiscal. Una tasa distinta que viniera en una
+     * línea se agrega, no se pierde.
+     *
+     * No hay exoneraciones en el sistema todavía: el exonerado va en cero.
+     *
+     * @return array{
+     *     exonerado: string,
+     *     exento: string,
+     *     gravado: string,
+     *     tasas: array<int, array{porcentaje: string, base: string, isv: string}>
+     * }
+     */
+    public static function desglose(Venta $venta): array
+    {
+        $exento = Dinero::n(0);
+        $gravado = Dinero::n(0);
+
+        /** @var array<string, array{base: string, isv: string}> $porTasa */
+        $porTasa = [];
+
+        foreach ([
+            config('honduras.impuestos.isv.tasa_general'),
+            config('honduras.impuestos.isv.tasa_alcohol_tabaco'),
+        ] as $tasaDeLey) {
+            $porTasa[Dinero::redondear($tasaDeLey, 4)] = ['base' => Dinero::n(0), 'isv' => Dinero::n(0)];
+        }
+
+        foreach ($venta->lineas as $linea) {
+            $tasa = Dinero::redondear($linea->tasa_isv, 4);
+
+            if (Dinero::esCero($tasa)) {
+                // Exento: base y total son el mismo número. Va por su total.
+                $exento = Dinero::sumar($exento, $linea->total_linea);
+
+                continue;
+            }
+
+            $porTasa[$tasa] ??= ['base' => Dinero::n(0), 'isv' => Dinero::n(0)];
+            $porTasa[$tasa]['base'] = Dinero::sumar($porTasa[$tasa]['base'], $linea->base);
+            $porTasa[$tasa]['isv'] = Dinero::sumar($porTasa[$tasa]['isv'], $linea->isv);
+            $gravado = Dinero::sumar($gravado, $linea->base);
+        }
+
+        ksort($porTasa, SORT_STRING);
+
+        $tasas = [];
+
+        foreach ($porTasa as $tasa => $montos) {
+            $tasas[] = [
+                'porcentaje' => rtrim(rtrim(Dinero::redondear(Dinero::multiplicar((string) $tasa, '100')), '0'), '.'),
+                'base'       => Dinero::redondear($montos['base']),
+                'isv'        => Dinero::redondear($montos['isv']),
+            ];
+        }
+
+        return [
+            'exonerado' => Dinero::redondear(0),
+            'exento'    => Dinero::redondear($exento),
+            'gravado'   => Dinero::redondear($gravado),
+            'tasas'     => $tasas,
         ];
     }
 

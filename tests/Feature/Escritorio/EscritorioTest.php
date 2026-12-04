@@ -5,12 +5,14 @@ declare(strict_types=1);
 use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\FormaPago;
+use App\Enums\ModoVenta;
 use App\Filament\Pages\Escritorio;
 use App\Filament\Widgets\AvisosWidget;
 use App\Filament\Widgets\MasVendidosDeLaSemanaWidget;
 use App\Filament\Widgets\VentasDelDiaWidget;
 use App\Models\Cai;
 use App\Models\CajaSesion;
+use App\Models\CodigoBarra;
 use App\Models\Producto;
 use App\Models\Venta;
 use Database\Seeders\CaiDemoSeeder;
@@ -100,14 +102,31 @@ beforeEach(function (): void {
 
 // ── La portada ────────────────────────────────────────────────────────────
 
-it('muestra el día de caja, no la fecha del sistema', function (): void {
+it('muestra la fecha de hoy aunque el turno venga de ayer', function (): void {
     $sesion = turnoAbierto();
-    // La cafetería cerró a la 1 am: el turno sigue siendo el de ayer (§7.5).
     $sesion->update(['fecha_operacion' => Carbon::today()->subDay()->toDateString()]);
 
     Livewire::test(Escritorio::class)
         ->assertOk()
-        ->assertSee(Carbon::today()->subDay()->format('d/m/Y'));
+        ->assertSee('Hoy '.Carbon::today()->format('d/m/Y'));
+});
+
+it('avisa el turno que quedó abierto de un día anterior (§8.4)', function (): void {
+    $sesion = turnoAbierto();
+    $sesion->update(['fecha_operacion' => Carbon::today()->subDay()->toDateString()]);
+
+    Livewire::test(AvisosWidget::class)
+        ->assertOk()
+        ->assertSee('Abierta desde el')
+        ->assertSee('Cerrá el turno');
+});
+
+it('no avisa nada raro con el turno de hoy', function (): void {
+    turnoAbierto();
+
+    Livewire::test(AvisosWidget::class)
+        ->assertSee('Abierta')
+        ->assertDontSee('Cerrá el turno');
 });
 
 it('pone los avisos ARRIBA de las cifras', function (): void {
@@ -179,6 +198,22 @@ it('cuenta los productos sin foto: es el aviso más accionable', function (): vo
         ->assertOk()
         ->assertSee('2 productos')
         ->assertSee('Sin foto');
+});
+
+it('con caja de escáner avisa lo que no tiene código, no las fotos', function (): void {
+    // 13-oct-2026: en la abarrotería lo que frena la fila es tener que buscar
+    // por nombre. 3,000 productos sin foto no son un aviso, son ruido.
+    laTienda()->update(['modo_venta' => ModoVenta::Escaner]);
+
+    $conCodigo = unaVariante();
+    CodigoBarra::create(['variante_id' => $conCodigo->id, 'codigo' => '7421000112233', 'es_principal' => true]);
+    unaVariante();
+
+    Livewire::test(AvisosWidget::class)
+        ->assertOk()
+        ->assertSee('Códigos de barras')
+        ->assertSee('1 sin código')
+        ->assertDontSee('Sin foto');
 });
 
 it('no molesta cuando no hay nada que atender', function (): void {

@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages;
 
+use App\Filament\Resources\Ventas\VentaResource;
+use App\Services\Gastos\GastoService;
 use App\Services\Reportes\ReporteDeMenuService;
 use App\Support\Dinero;
+use App\Support\Negocio;
 use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Filament\Pages\Page;
@@ -47,6 +50,9 @@ class ReportesPage extends Page
 
     public string $hasta = '';
 
+    /** 'unidades' | 'margen': cómo se ordena "Lo más vendido". */
+    public string $orden = 'unidades';
+
     public function getTitle(): string
     {
         return 'Qué se vende';
@@ -54,7 +60,7 @@ class ReportesPage extends Page
 
     public static function getNavigationLabel(): string
     {
-        return 'Reportes del menú';
+        return Negocio::actual()->texto('reportes');
     }
 
     public static function getNavigationGroup(): ?string
@@ -109,7 +115,41 @@ class ReportesPage extends Page
      */
     public function masVendidos(): array
     {
-        return $this->reportes()->masVendidos($this->desde, $this->hasta);
+        return $this->reportes()->masVendidos($this->desde, $this->hasta, orden: $this->orden);
+    }
+
+    public function ordenarPor(string $orden): void
+    {
+        $this->orden = $orden === 'margen' ? 'margen' : 'unidades';
+    }
+
+    /**
+     * @return array{descuentos: string, conDescuento: int, anuladas: int, anulado: string, devoluciones: int, devuelto: string}
+     */
+    public function controles(): array
+    {
+        return $this->reportes()->controles($this->desde, $this->hasta);
+    }
+
+    /**
+     * @return array<int, array{cajero: string, ventas: int, total: string, descuentos: string, anuladas: int, anulado: string}>
+     */
+    public function porCajero(): array
+    {
+        return $this->reportes()->porCajero($this->desde, $this->hasta);
+    }
+
+    /**
+     * Las anuladas, con el enlace a cada venta para ver el detalle.
+     *
+     * @return array<int, array{id: int, numero: string, total: string, motivo: string, cajero: string, anulo: string, cuando: string, url: string}>
+     */
+    public function anuladas(): array
+    {
+        return array_map(
+            fn (array $fila): array => [...$fila, 'url' => VentaResource::getUrl('view', ['record' => $fila['id']])],
+            $this->reportes()->anuladas($this->desde, $this->hasta),
+        );
     }
 
     /**
@@ -156,6 +196,33 @@ class ReportesPage extends Page
         }
 
         return $salida;
+    }
+
+    /**
+     * ¿Esta instalación registra gastos? (config/pos.php)
+     */
+    public function usaGastos(): bool
+    {
+        return Negocio::actual()->usa('gastos');
+    }
+
+    /**
+     * Los gastos del rango (13-oct-2026): lo que se fue en luz, alquiler y
+     * fletes, sin contar la mercadería —esa ya está en el costo de lo vendido.
+     *
+     * @return array{total: string, categorias: array<int, array{categoria: string, total: string}>}
+     */
+    public function gastos(): array
+    {
+        return app(GastoService::class)->resumen($this->desde, $this->hasta);
+    }
+
+    /**
+     * Lo que quedó de verdad: margen bruto menos gastos.
+     */
+    public function utilidad(): string
+    {
+        return Dinero::redondear(Dinero::restar($this->resumen()['margen'], $this->gastos()['total']));
     }
 
     /**

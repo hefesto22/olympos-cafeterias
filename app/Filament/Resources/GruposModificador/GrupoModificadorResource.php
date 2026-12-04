@@ -10,6 +10,7 @@ use App\Filament\Resources\GruposModificador\Pages\ListGruposModificador;
 use App\Filament\Resources\GruposModificador\Schemas\GrupoModificadorForm;
 use App\Filament\Resources\GruposModificador\Tables\GruposModificadorTable;
 use App\Models\GrupoModificador;
+use App\Support\Negocio;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -41,7 +42,20 @@ class GrupoModificadorResource extends Resource
 
     protected static ?string $pluralModelLabel = 'Grupos de extras';
 
+    // Sin esto Filament titula con mayúscula cada palabra (14-oct-2026).
+    protected static bool $hasTitleCaseModelLabel = false;
+
     protected static ?int $navigationSort = 2;
+
+    /**
+     * Shot extra, leche de almendra: es un módulo de la cafetería. En una
+     * abarrotería no hay nada que modificar en una libra de frijol, y un menú
+     * que no se usa confunde a quien carga los productos.
+     */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return Negocio::actual()->usa('modificadores');
+    }
 
     public static function getNavigationGroup(): ?string
     {

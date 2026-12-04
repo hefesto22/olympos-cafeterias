@@ -104,6 +104,111 @@ El catálogo web público (§8.6) **es el menú de la cafetería**. Diferencia c
 
 ---
 
+## SEGUNDO RUBRO — ABARROTERÍA (13 de octubre de 2026)
+
+Mauricio: *"agrega que funcione para abarroterías y facturación también, o sea
+que se pueda elegir para qué negocio es el sistema; lo de cafetería ya está en
+su mayoría, así que dejémoslo ahí"*. La cafetería no cambia.
+
+### A1 — El tipo de negocio se elige por instalación, sin enum de rubro
+**Desde el panel: Sistema → Tipo de negocio** (solo super_admin). Mauricio:
+*"el admin debería poder cambiarlo desde el panel si quisiera y no desde
+terminal"*. Lo elegido se guarda en `configuracion_sistema` y manda sobre
+`POS_NEGOCIO` del `.env`, que queda como valor de arranque mientras nadie elija.
+`php artisan pos:instalar abarroteria` hace lo mismo desde la terminal: los dos
+pasan por `CambiarNegocioService`. Cambiar siembra el perfil del rubro y, si se
+deja el interruptor encendido, aplica a las tiendas sus valores de arranque. No
+borra productos ni ventas. Solo super_admin porque cambia la forma de cobrar de
+TODAS las sucursales; la página no lleva permiso de Shield a propósito. **No es un enum de rubro (§1.1)**: `config/pos.php` declara, por
+negocio, qué perfil se siembra, con qué valores arranca la tienda, qué módulos
+se ven (`inventario`, `gastos`, `modificadores`) y cómo se llama el catálogo
+(«menú» / «catálogo»). El código pregunta por capacidades —
+`Negocio::actual()->usa('inventario')`, `$tienda->modo_venta`— y nunca por el
+nombre del rubro. Agregar una perfumería = su seeder + una entrada en ese
+arreglo.
+
+Por instalación y no por sucursal: el catálogo es global (`productos` no tiene
+`tienda_id`, §8.7 #2).
+
+### A2 — Factura con CAI o recibo, venta por venta
+✅ Mauricio: *"factura con CAI o solo recibo"*. Nueva columna
+`tiendas.factura_a_pedido`. Con el CAI encendido y la columna en `true`, la
+cajera elige en el cobro; arranca en **recibo** y elegir «Con RTN» pasa a
+factura. Con la columna en `false` (la cafetería) todo sigue saliendo como
+factura. ⚠️ Emitir recibo teniendo CAI depende del régimen fiscal del negocio:
+lo confirma la dueña con su contador antes de encenderlo.
+
+La factura ahora desglosa **importe exonerado, exento, gravado 15 %, gravado
+18 % e ISV por tasa**. Antes imprimía base + ISV, y lo exento (canasta básica)
+se colaba en la base imponible.
+
+### A3 — Inventario: "solo entradas"
+✅ Mauricio: *"solo entradas, el precio de venta se le asigna a cada producto,
+gastos y así"*. Se construye:
+- **Entradas de mercadería** sin orden de compra ni catálogo de proveedores
+  (proveedor y factura como texto). No se editan: se anulan con motivo.
+- **Existencia por tienda** materializada + **kardex append-only** (un trigger
+  de la base rechaza UPDATE y DELETE).
+- **Costo promedio ponderado** recalculado en cada entrada; la venta congela
+  el costo que se llevó el kardex. Golden §9.C9.2 verde al centavo.
+- **Ajuste a lo contado** con motivo obligatorio.
+- **El precio de venta NO lo toca la entrada**: lo pone la dueña en cada
+  producto.
+
+**El costo promedio vive en `existencias` (por tienda), no en `variantes.costo`.**
+Corrige a C2 para los productos con inventario: con dos sucursales que compran a
+distinto precio, un solo costo global costea mal a las dos. `variantes.costo`
+sigue siendo el costo digitado de lo que no lleva inventario, y el costo de
+arranque de lo que sí lleva hasta que entra la primera compra.
+
+Cargar la entrada escaneando (14-oct-2026): arriba de la tabla hay un buscador
+que manda el lector, como en la caja. Cada escaneo agrega la línea o le suma
+uno; `10*` antes fija la cantidad; por nombre, cada palabra en cualquier orden.
+El costo se llena con el de la última compra de esa presentación (sin contar
+anuladas). Cada línea dice cuánto hay, a cuánto se vende, cuánto entra al
+estante con palabras («entran 100 libras · L 17.00 por libra») y avisa en rojo
+si el costo ya no deja margen contra el precio sin ISV. El mismo producto no
+puede ir en dos líneas.
+
+Precio y costo juntos (13-oct-2026): Mauricio primero pidió quitar el costo
+promedio y después lo reconsideró — *"el costo es importante, dejémoslo"*.
+Existencias muestra **precio de venta, costo y margen**; el margen se calcula
+sobre el precio SIN ISV (el 15 % es del SAR) y no se muestra mientras no haya
+entrado mercadería (un 100 % falso es peor que nada). El costo se muestra con
+los decimales que dicen algo: `L 12.50`, pero `L 726.1842`.
+
+### A4 — Venta sin existencia: "deja vender y avisa"
+✅ La venta pasa, la existencia queda negativa y **marcada para revisar**. La
+base solo admite existencia negativa si lleva la marca
+(`CHECK (cantidad >= 0 OR revisar)`). La marca se apaga cuando alguien cuenta
+(ajuste). Es el valor de arranque de la abarrotería; la cafetería sigue
+bloqueando.
+
+### A5 — Granel por libra, sin balanza
+✅ *"Sí, digitando la cantidad"*. `unidades.permite_fraccion`: la libra y el kilo
+aceptan decimales; la unidad, el paquete y el fardo no. En caja: `1.5*` antes
+del producto, o escribir la cantidad en la línea. La balanza conectada sigue
+siendo alcance nuevo (§1.3).
+
+### A6 — Presentaciones que comparten existencia
+✅ *"Sí, comparten existencia"*. `variantes.variante_base_id` + `factor_base`: el
+fardo de 24 es su propia variante (código, precio y SKU propios) que descuenta
+24 de la Coca suelta. Comprar 10 fardos suma 240. Un solo nivel: la base no
+tiene base. Se configura en la matriz del producto («Descuenta de» y «× cuántas»).
+
+### A7 — Gastos: solo registro
+✅ *"Nada, solo registro"*. Los gastos (luz, alquiler, fletes) **no salen del
+efectivo de la caja ni tocan el arqueo**. Se anotan con categoría, se anulan con
+motivo, y el reporte muestra **lo que quedó = margen bruto − gastos**. La
+mercadería no es un gasto: entra por Entradas.
+
+### A8 — Lo que una abarrotería va a pedir y sigue fuera de v1 (§1.3)
+Fiado / venta a crédito · precio de mayoreo · vencimientos y lotes · balanza
+conectada o etiquetas de balanza con peso embebido · generación de códigos
+internos e impresión de etiquetas desde el panel (bloque 4).
+
+---
+
 ## Preguntas nuevas del rubro cafetería
 
 ### C1. Los preparados, ¿controlan existencia o no?
@@ -232,4 +337,31 @@ la caja y el ticket. Falta el equipo real solo para la prueba de impresión.*
 
 ---
 
-*Última actualización: 15 de agosto de 2026*
+## Supermercado / abarrotería (cotización COT-2026-11-005 · 3-dic-2026)
+
+Primera instalación: abarrotería en Cololaca, sábado 5-dic-2026.
+
+- **Dónde corre:** en la PC de la caja (Windows), sin Docker. PostgreSQL, Apache y la cola como servicios de Windows; el kit vive en `instalacion/windows/` y se arma con `instalacion/empaquetar.sh`. Celulares por la red local (`http://IP`). Ver §9.H #41–#43 y #46.
+- **Arquitectura decidida: "tienda principal, VPS recibe".** La tienda vende sin internet; el VPS recibe los respaldos (y después la sincronización). Hasta que llegue la sincronización, el respaldo diario sube por `scp` si hay internet.
+- **Precio sugerido:** ganancia **sobre el costo** (markup: «le gano el 20 % a lo que me costó»), por categoría con excepción por producto. **Se sugiere y se aplica con un clic**, nunca solo: el precio del estante no cambia a espaldas de la dueña. Redondeo hacia arriba a L 0.50. Cada cambio queda en la bitácora `precios`.
+- **Existencia mínima** por variante base; alertas en Existencias y en el escritorio (agotados y por agotarse).
+- **Proveedores** como catálogo; la entrada guarda además el nombre congelado (§8.4).
+- **Reportes:** descuentos dados, anuladas (quién cobró, quién anuló, por qué), por cajera y lo más vendido por ganancia.
+- **Vencimientos (4-dic-2026):** el lote guarda **cantidad y fecha**, sin costo propio. El costo de lo vendido sigue siendo el promedio ponderado (§8.3 #7). Solo los productos marcados "Controla vencimiento" llevan lotes. FEFO automático al vender, con lo ya vencido al final. Aviso 30 días antes, y baja de vencidos o dañados como ajuste con motivo. Anular o devolver repone el mismo lote.
+- **Devoluciones parciales (4-dic-2026):**
+  - El dinero sale en **efectivo de la caja abierta** y el arqueo lo descuenta.
+  - En cada línea se elige si el producto **vuelve al estante** (entra al costo con que salió) o si es **dañado** (no entra).
+  - Si la venta fue con factura, sale **nota de crédito** con un CAI de uso `nota_credito`. Si no hay uno vigente, sale constancia interna y se avisa. Con recibo, siempre constancia.
+  - Una venta con devoluciones ya no se anula.
+  - El ISV del mes resta el de las devoluciones.
+- **Copia en la nube (4-dic-2026):** por **replicación lógica** de PostgreSQL, a través de un túnel SSH que abre la tienda.
+  - En el VPS corre **en Docker propio** (PG 18 en :5450, app en :8450, más un vhost nuevo en Nginx). No toca Hozana ni Altoque.
+  - La copia es de **solo consulta**: la cajera no entra, y la base solo le da SELECT a la app.
+  - Se rehace con cada actualización (`instalacion/nube/espejo.sh`).
+- **Pendiente:**
+  - Las imágenes no viajan a la copia.
+  - Con HTTPS en la copia, la cámara podría escanear desde el celular (§9.F7), pero la copia es de solo consulta.
+
+---
+
+*Última actualización: 4 de diciembre de 2026*

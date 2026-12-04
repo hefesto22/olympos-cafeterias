@@ -1,0 +1,29 @@
+<!--
+  Olympo POS - servicio de la cola de trabajos (WinSW v2).
+  2-instalar-sistema.ps1 lo copia junto a C:\olympo\herramientas\OlympoCola.exe
+  (WinSW-x64.exe renombrado: WinSW busca el .xml con el mismo nombre).
+-->
+<service>
+  <id>OlympoCola</id>
+  <name>Olympo POS - Cola de trabajos</name>
+  <description>Procesa los trabajos en segundo plano de Olympo POS (php artisan queue:work).</description>
+
+  <executable>C:\Windows\System32\cmd.exe</executable>
+  <arguments>/c "C:\olympo\kit\worker.cmd"</arguments>
+  <workingdirectory>C:\olympo\app</workingdirectory>
+
+  <startmode>Automatic</startmode>
+  <!-- Sin la base no hay cola: arranca después de PostgreSQL. -->
+  <depend>postgresql-x64-18</depend>
+
+  <!-- worker.cmd siempre sale con 1: se levanta otra vez a los 10 s. -->
+  <onfailure action="restart" delay="10 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30 sec</stoptimeout>
+
+  <logpath>C:\olympo\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>

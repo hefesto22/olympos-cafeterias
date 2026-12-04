@@ -1,0 +1,49 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  Olympo POS — copia de consulta en la nube (4-dic-2026)
+#
+#  Todo en la red del host pero SOLO en 127.0.0.1, en puertos propios:
+#    · db   → PostgreSQL 18 en 127.0.0.1:5450 (no toca el Postgres del VPS)
+#    · app  → Apache + PHP 8.5 en 127.0.0.1:8450 (el Nginx del VPS le pasa HTTPS)
+#  Red del host para que la base alcance el túnel de la tienda, que llega
+#  como 127.0.0.1:PUERTO_TUNEL. Nada de esto se publica a internet.
+# ═══════════════════════════════════════════════════════════════════════════
+name: ${PROYECTO:-olympo-espejo}
+
+services:
+  db:
+    image: postgres:18-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PG_SUPER_PASSWORD:?falta PG_SUPER_PASSWORD}
+      POSTGRES_DB: olympo_espejo
+      PGPORT: "5450"
+    command:
+      - postgres
+      - -p
+      - "5450"
+      - -c
+      - listen_addresses=127.0.0.1
+      - -c
+      - max_logical_replication_workers=4
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5450", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  app:
+    build: .
+    image: ${PROYECTO:-olympo-espejo}-app
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./.env.espejo:/var/www/html/.env:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db:

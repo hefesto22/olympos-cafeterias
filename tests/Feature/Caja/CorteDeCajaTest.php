@@ -3,10 +3,14 @@
 declare(strict_types=1);
 
 use App\Domain\Venta\PagoDeVenta;
+use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Filament\Resources\CajaSesiones\CajaSesionResource;
 use App\Filament\Resources\CajaSesiones\Pages\ListCajaSesiones;
+use App\Filament\Resources\CajaSesiones\Pages\ViewCajaSesion;
+use App\Filament\Resources\CajaSesiones\RelationManagers\VentasRelationManager;
 use App\Models\CajaSesion;
+use App\Models\Venta;
 use App\Services\Caja\CerrarCajaService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
@@ -60,6 +64,102 @@ it('lista los turnos con su diferencia', function (): void {
     Livewire::test(ListCajaSesiones::class)
         ->assertOk()
         ->assertCanSeeTableRecords([$sesion]);
+});
+
+it('se titula «Cortes de caja», no «Cortes De Caja»', function (): void {
+    Livewire::test(ListCajaSesiones::class)
+        ->assertSee('Cortes de caja')
+        ->assertDontSee('Cortes De Caja');
+});
+
+it('el corte lista las ventas de SU turno, sin borradores ni las de otro turno', function (): void {
+    // Primero el turno de antes, ya cerrado: solo puede haber uno abierto.
+    $deOtroTurno = unTurnoCerrado()->ventas()->firstOrFail();
+
+    $sesion = turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    $cobrada = cobrador()->cobrar(
+        sesion: $sesion,
+        cajero: elCajero(),
+        lineas: [lineaDe($variante)],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '55.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    $anulada = cobrador()->cobrar(
+        sesion: $sesion,
+        cajero: elCajero(),
+        lineas: [lineaDe($variante)],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '55.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+    cobrador()->anular($anulada, elCajero(), 'Se cobró dos veces');
+
+    $borrador = Venta::query()->create([
+        'tienda_id'       => $sesion->tienda_id,
+        'caja_sesion_id'  => $sesion->id,
+        'fecha_operacion' => $sesion->fecha_operacion->toDateString(),
+        'estado'          => EstadoVenta::Borrador,
+        'cajero_id'       => elCajero()->id,
+        'subtotal'        => '0.00',
+        'descuento'       => '0.00',
+        'base_imponible'  => '0.00',
+        'isv'             => '0.00',
+        'total'           => '0.00',
+    ]);
+
+    Livewire::test(VentasRelationManager::class, [
+        'ownerRecord' => $sesion,
+        'pageClass'   => ViewCajaSesion::class,
+    ])
+        ->assertOk()
+        ->assertCanSeeTableRecords([$cobrada, $anulada->refresh()])
+        ->assertCanNotSeeTableRecords([$borrador, $deOtroTurno]);
+});
+
+it('desde el corte se anula una venta del turno, con motivo', function (): void {
+    $sesion = turnoAbierto();
+
+    $venta = cobrador()->cobrar(
+        sesion: $sesion,
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('55.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '55.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    Livewire::test(VentasRelationManager::class, [
+        'ownerRecord' => $sesion,
+        'pageClass'   => ViewCajaSesion::class,
+    ])
+        ->callTableAction('anular', $venta, ['motivo' => 'El arqueo no cuadraba: cobrada dos veces'])
+        ->assertHasNoTableActionErrors();
+
+    expect($venta->refresh()->estado)->toBe(EstadoVenta::Anulada)
+        ->and($venta->motivo_anulacion)->toBe('El arqueo no cuadraba: cobrada dos veces');
+});
+
+it('el vuelto NO aparece como faltante en el arqueo', function (): void {
+    /*
+     * El caso de Mauricio (14-oct-2026): fondo 500, venta de 54 pagada con
+     * 60, se dan 6 de vuelto. En la caja hay 554. Antes el sistema esperaba
+     * 560 y marcaba L 6 de faltante.
+     */
+    $sesion = turnoAbierto();
+
+    cobrador()->cobrar(
+        sesion: $sesion,
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('54.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '60.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    $cerrada = app(CerrarCajaService::class)->cerrar($sesion, elCajero(), '554.00');
+
+    expect((string) $cerrada->total_efectivo)->toBe('54.00')
+        ->and((string) $cerrada->diferencia)->toBe('0.00');
 });
 
 it('un arqueo cerrado no se edita, no se borra y no se crea a mano', function (): void {

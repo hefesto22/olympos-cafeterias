@@ -92,3 +92,15 @@ it('formatea al estilo hondureño', function (): void {
     expect(Dinero::formatear('1250'))->toBe('L 1,250.00')
         ->and(Dinero::formatear('0'))->toBe('L 0.00');
 });
+
+it('formatea un costo con los decimales que dicen algo, sin float', function (): void {
+    expect(Dinero::formatearCosto('12.5000'))->toBe('L 12.50')
+        ->and(Dinero::formatearCosto('726.1842'))->toBe('L 726.1842')   // golden §9.C9.2
+        ->and(Dinero::formatearCosto('726.18421'))->toBe('L 726.1842')
+        ->and(Dinero::formatearCosto('0.33335'))->toBe('L 0.3334')       // half-up
+        ->and(Dinero::formatearCosto('13797.5'))->toBe('L 13,797.50')
+        ->and(Dinero::formatearCosto('1234567.1'))->toBe('L 1,234,567.10')
+        ->and(Dinero::formatearCosto('0'))->toBe('L 0.00')
+        ->and(Dinero::formatearCosto('-15.25'))->toBe('L -15.25')
+        ->and(Dinero::formatearCosto('-0.00001'))->toBe('L 0.00');
+});

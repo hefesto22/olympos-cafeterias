@@ -173,25 +173,27 @@ it('emite el último número del rango y recién ahí se cierra', function (): v
         ->and($cai->refresh()->estaAgotado())->toBeTrue();
 });
 
-it('mide la vigencia contra la fecha de la caja, no contra el reloj (§7.5)', function (): void {
+it('mide la vigencia contra HOY, aunque el turno siga abierto de días atrás (§7.5)', function (): void {
+    /*
+     * Antes se medía contra la apertura del turno: un turno abierto hace
+     * cinco días seguía emitiendo facturas con un CAI vencido hace tres. Eso
+     * es un documento que el SAR no reconoce (14-oct-2026).
+     */
     conCaiEncendido();
     unCai(['fecha_limite_emision' => Carbon::today()->subDays(3)->toDateString()]);
 
     $sesion = turnoAbierto();
-    // La caja quedó abierta de un día en que el CAI todavía servía.
     $sesion->update(['fecha_operacion' => Carbon::today()->subDays(5)->toDateString()]);
 
-    $variante = unaVariante('50.00');
-
-    $venta = cobrador()->cobrar(
-        sesion: $sesion,
+    expect(fn () => cobrador()->cobrar(
+        sesion: $sesion->refresh(),
         cajero: elCajero(),
-        lineas: [lineaDe($variante)],
+        lineas: [lineaDe(unaVariante('50.00'))],
         pagos: [new PagoDeVenta(FormaPago::Efectivo, '50.00')],
         idempotencyKey: Str::uuid()->toString(),
-    );
+    ))->toThrow(CaiException::class);
 
-    expect($venta->numero_fiscal)->toBe('000-001-01-00000001');
+    expect(Venta::query()->count())->toBe(0);
 });
 
 // ── Avisos ────────────────────────────────────────────────────────────────

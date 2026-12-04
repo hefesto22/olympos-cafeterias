@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Productos\Tables;
 
 use App\Models\Producto;
+use App\Support\Negocio;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -49,9 +50,13 @@ class ProductosTable
                     ->state(fn (Producto $record): string => self::rangoDePrecios($record))
                     ->description('Con ISV incluido')
                     ->alignEnd(),
+                // Sin publicar no es un error: en gris, no en rojo. La X roja
+                // en cada fila hacía parecer que todo el catálogo estaba mal.
                 IconColumn::make('publicar_en_catalogo')
-                    ->label('En el menú')
+                    ->label('En el '.Negocio::actual()->texto('catalogo'))
                     ->boolean()
+                    ->falseIcon('heroicon-o-minus')
+                    ->falseColor('gray')
                     ->alignCenter(),
                 IconColumn::make('activo')
                     ->label('Activo')
@@ -68,7 +73,7 @@ class ProductosTable
                     ->label('Categoría')
                     ->relationship('categoria', 'nombre')
                     ->preload(),
-                TernaryFilter::make('publicar_en_catalogo')->label('Publicado en el menú'),
+                TernaryFilter::make('publicar_en_catalogo')->label('Publicado en el '.Negocio::actual()->texto('catalogo')),
                 TernaryFilter::make('activo')->label('Activo'),
             ])
             ->recordActions([

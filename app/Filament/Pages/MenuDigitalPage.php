@@ -6,6 +6,7 @@ namespace App\Filament\Pages;
 
 use App\Models\Tienda;
 use App\Services\Catalogo\GenerarQrService;
+use App\Support\Negocio;
 use BackedEnum;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
 use Filament\Pages\Page;
@@ -37,12 +38,12 @@ class MenuDigitalPage extends Page
 
     public function getTitle(): string
     {
-        return 'Menú digital';
+        return Negocio::actual()->texto('catalogo_digital');
     }
 
     public static function getNavigationLabel(): string
     {
-        return 'Menú digital';
+        return Negocio::actual()->texto('catalogo_digital');
     }
 
     public static function getNavigationGroup(): ?string

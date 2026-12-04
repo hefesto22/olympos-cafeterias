@@ -1,0 +1,190 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Database\Seeders;
+
+use App\Models\Atributo;
+use App\Models\AtributoValor;
+use App\Models\Categoria;
+use App\Models\TipoProducto;
+use App\Models\Unidad;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
+
+/**
+ * PERFIL DE RUBRO — ABARROTERÍA (13-oct-2026).
+ *
+ * Segundo perfil del producto, y la prueba de que §1.1 aguanta: instalar una
+ * abarrotería es ESTO más cargar los productos, sin una sola columna nueva en
+ * `productos`.
+ *
+ *     POS_NEGOCIO=abarroteria
+ *     php artisan pos:instalar
+ *
+ * ── Componible e idempotente, igual que el de cafetería ──────────────────
+ * Todo hace match por slug o por clave natural. Los slugs de tipos y
+ * categorías están elegidos para NO chocar con los de PerfilCafeteriaSeeder:
+ * un `updateOrCreate` sobre el slug "bebidas" le cambiaría el padre a la
+ * categoría de la cafetería. Hay un test que siembra los dos juntos.
+ *
+ * ── Lo que NO siembra ─────────────────────────────────────────────────────
+ * Productos (eso es DemoAbarroteriaSeeder) y tasas de ISV por categoría. Qué
+ * productos de la canasta básica van exentos lo define la ley y lo confirma
+ * el contador de la tienda, no un seeder: la tasa se pone en cada producto.
+ */
+class PerfilAbarroteriaSeeder extends Seeder
+{
+    public function run(): void
+    {
+        $this->unidades();
+        $tipos = $this->tiposProducto();
+        $this->atributos($tipos);
+        $this->categorias();
+
+        $this->command?->info('✓ Perfil de abarrotería sembrado.');
+    }
+
+    /**
+     * Unidades COMPARTIDAS entre rubros.
+     *
+     * `permite_fraccion` se asigna con updateOrCreate y no con firstOrCreate:
+     * si la cafetería ya había sembrado "Libra" sin la bandera, la abarrotería
+     * se la enciende. Una libra se parte, la venda quien la venda.
+     */
+    private function unidades(): void
+    {
+        foreach ([
+            'Unidad'    => ['u', false],
+            'Libra'     => ['lb', true],
+            'Kilogramo' => ['kg', true],
+            'Litro'     => ['L', true],
+            'Paquete'   => ['paq', false],
+            'Docena'    => ['doc', false],
+        ] as $nombre => [$abreviatura, $fraccion]) {
+            $unidad = Unidad::firstOrCreate(['nombre' => $nombre], ['abreviatura' => $abreviatura]);
+
+            if ($fraccion && ! $unidad->permite_fraccion) {
+                $unidad->update(['permite_fraccion' => true]);
+            }
+        }
+    }
+
+    /**
+     * @return array<string, TipoProducto>
+     */
+    private function tiposProducto(): array
+    {
+        $tipos = [];
+
+        foreach ([
+            'abarrote' => 'Abarrote por presentación',
+            'granel'   => 'Granel por peso',
+            'articulo' => 'Artículo simple',
+        ] as $slug => $nombre) {
+            $tipos[$slug] = TipoProducto::updateOrCreate(
+                ['slug' => $slug],
+                ['nombre' => $nombre, 'orden' => count($tipos), 'activo' => true]
+            );
+        }
+
+        return $tipos;
+    }
+
+    /**
+     * La PRESENTACIÓN es el único atributo que genera variante en una
+     * abarrotería: la Coca suelta y el fardo son dos SKU con su propio código
+     * y su propio precio, pero salen de la misma existencia. Cuántas unidades
+     * trae el fardo (12 o 24) NO va acá: cambia de un producto a otro, así que
+     * se pone en la variante al cargar el producto.
+     *
+     * "Artículo simple" no lleva atributos: genera su variante única implícita
+     * (clave_atributos = ''), igual que una dona en la cafetería.
+     *
+     * @param array<string, TipoProducto> $tipos
+     */
+    private function atributos(array $tipos): void
+    {
+        $definicion = [
+            'abarrote' => [
+                ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
+                    'Unidad', 'Paquete', 'Six pack', 'Docena', 'Fardo', 'Caja', 'Cartón',
+                ]],
+            ],
+            'granel' => [
+                // Las medidas con que se compra y se vende el grano en el país.
+                ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
+                    'Libra', 'Arroba', 'Quintal',
+                ]],
+            ],
+        ];
+
+        foreach ($definicion as $slugTipo => $atributos) {
+            foreach ($atributos as $orden => $datos) {
+                $atributo = Atributo::updateOrCreate(
+                    ['tipo_producto_id' => $tipos[$slugTipo]->id, 'nombre' => $datos['nombre']],
+                    ['orden' => $orden, 'genera_variante' => $datos['genera_variante']]
+                );
+
+                foreach ($datos['valores'] as $ordenValor => $valor) {
+                    AtributoValor::updateOrCreate(
+                        ['atributo_id' => $atributo->id, 'valor' => $valor],
+                        // De la presentación chica a la grande: así sale en la
+                        // matriz y en la pantalla de venta.
+                        ['orden' => $ordenValor]
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Las góndolas de una abarrotería, en el orden en que se recorren.
+     */
+    private function categorias(): void
+    {
+        $arbol = [
+            'Granos básicos' => [
+                'Frijoles', 'Arroz', 'Maíz y harinas', 'Azúcar y sal',
+            ],
+            'Abarrotes' => [
+                'Aceites y mantecas', 'Enlatados', 'Pastas y sopas', 'Café y bebidas en polvo', 'Condimentos y salsas',
+            ],
+            'Bebidas y refrescos' => [
+                'Gaseosas', 'Jugos', 'Agua',
+            ],
+            'Lácteos, huevos y embutidos' => [
+                'Leche', 'Quesos y mantequilla', 'Huevos', 'Embutidos',
+            ],
+            'Panadería y snacks' => [
+                'Pan', 'Galletas', 'Boquitas', 'Golosinas',
+            ],
+            'Limpieza y hogar' => [
+                'Detergentes', 'Desinfectantes', 'Papel y desechables',
+            ],
+            'Cuidado personal' => [
+                'Jabón y champú', 'Higiene bucal', 'Pañales y toallas',
+            ],
+            // En Honduras van al 18 % de ISV: la tasa se pone en el producto.
+            'Licores y cigarros' => [
+                'Cervezas', 'Licores', 'Cigarros',
+            ],
+        ];
+
+        $ordenRaiz = 0;
+
+        foreach ($arbol as $nombreRaiz => $hijas) {
+            $raiz = Categoria::updateOrCreate(
+                ['slug' => Str::slug($nombreRaiz)],
+                ['nombre' => $nombreRaiz, 'parent_id' => null, 'orden' => $ordenRaiz++, 'activa' => true]
+            );
+
+            foreach ($hijas as $ordenHija => $nombreHija) {
+                Categoria::updateOrCreate(
+                    ['slug' => Str::slug($nombreHija)],
+                    ['nombre' => $nombreHija, 'parent_id' => $raiz->id, 'orden' => $ordenHija, 'activa' => true]
+                );
+            }
+        }
+    }
+}

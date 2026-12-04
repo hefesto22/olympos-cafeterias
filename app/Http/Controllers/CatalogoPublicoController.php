@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Models\Tienda;
 use App\Services\Catalogo\ArmarMenuPublicoService;
 use App\Services\Catalogo\GenerarQrService;
+use App\Support\Negocio;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -36,6 +37,8 @@ class CatalogoPublicoController extends Controller
         return view('catalogo.menu', [
             'menu'      => $this->menu->paraTienda($tienda),
             'indexable' => $tienda->indexable,
+            // «menú» o «catálogo» según el negocio (config/pos.php).
+            'catalogo' => Negocio::actual()->texto('catalogo'),
         ]);
     }
 
@@ -50,8 +53,9 @@ class CatalogoPublicoController extends Controller
         $url = route('catalogo.menu', $tienda);
 
         return view('catalogo.qr', [
-            'tienda' => $tienda,
-            'url'    => $url,
+            'tienda'   => $tienda,
+            'url'      => $url,
+            'catalogo' => Negocio::actual()->texto('catalogo'),
             // 520 px: el SVG es vectorial y escala solo, pero un viewBox
             // generoso evita que el navegador lo suavice al imprimir.
             'qr' => $generador->svg($url, 520),

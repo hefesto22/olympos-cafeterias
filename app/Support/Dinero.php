@@ -172,4 +172,28 @@ final class Dinero
     {
         return $simbolo.' '.number_format((float) self::redondear($valor), self::ESCALA, '.', ',');
     }
+
+    /**
+     * Formato de un COSTO: guarda 4 decimales (§8.3 #1) y muestra solo los
+     * que dicen algo. `12.5000` → `L 12.50`; `726.1842` → `L 726.1842`.
+     *
+     * "L 12.5000" en cada fila parece un error de captura; recortar a 2
+     * escondería los 18 centavos de 726.1842 que explican por qué el
+     * inventario no da redondo (golden §9.C9.2). Sin float: se arma de texto.
+     */
+    public static function formatearCosto(mixed $valor, string $simbolo = 'L'): string
+    {
+        $texto = self::redondear($valor, 4);
+        $negativo = str_starts_with($texto, '-');
+        $partes = explode('.', ltrim($texto, '-'));
+
+        $entero = ltrim($partes[0], '0');
+        $entero = $entero === '' ? '0' : $entero;
+        $entero = strrev(implode(',', str_split(strrev($entero), 3)));
+        $decimales = str_pad(rtrim($partes[1] ?? '', '0'), 2, '0');
+
+        $signo = $negativo && ($entero !== '0' || trim($decimales, '0') !== '') ? '-' : '';
+
+        return $simbolo.' '.$signo.$entero.'.'.$decimales;
+    }
 }

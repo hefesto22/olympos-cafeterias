@@ -71,7 +71,7 @@ cp .env.example .env
 # 3. Edita .env con tu editor preferido y completa al menos:
 #    APP_NAME="Mi Proyecto"
 #    APP_SLUG=mi_proyecto
-#    APP_URL=http://mi-proyecto.test
+#    APP_URL=https://mi-proyecto.test   ← con https: ver "Apuntar Herd al proyecto"
 #    DB_DATABASE=mi_proyecto
 #    ADMIN_EMAIL=tu@email.com
 #    ADMIN_PASSWORD=algo-seguro
@@ -86,6 +86,10 @@ php artisan key:generate
 # 6. Migra la base y siembra el super-admin
 php artisan migrate --seed
 
+# 6b. Tipo de negocio. Se puede elegir después desde el panel (Sistema →
+#     Tipo de negocio); esto es lo mismo desde la terminal.
+php artisan pos:instalar cafeteria      # o: abarroteria
+
 # 7. Compila assets
 npm run build
 
@@ -97,8 +101,16 @@ php artisan storage:link
 
 ```bash
 herd link mi-proyecto
-# Esto crea http://mi-proyecto.test apuntando a la carpeta actual
+herd secure mi-proyecto
+# Esto crea https://mi-proyecto.test apuntando a la carpeta actual
 ```
+
+**`APP_URL` tiene que ser EXACTAMENTE la dirección con que se abre el sitio**,
+con el mismo `https://`. Las imágenes subidas (logo, favicon, fotos de
+productos) se sirven con una URL completa armada desde `APP_URL`: si el `.env`
+dice `https://` y el sitio se abre por `http://` (o al revés, o por la IP),
+el logo sale roto y el cargador de archivos se queda en «Esperando tamaño».
+`herd secure` además es obligatorio para la cámara del escáner (§9.F7).
 
 Si Herd no resuelve el dominio, reinicia el demonio:
 ```bash

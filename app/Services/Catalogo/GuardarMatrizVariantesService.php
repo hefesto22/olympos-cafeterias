@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Catalogo;
 
+use App\Domain\Exceptions\CatalogoException;
+use App\Domain\ValueObjects\CodigoBarras;
 use App\Models\Producto;
 use App\Models\Variante;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Traduce la matriz que dejó el formulario (§10.7) en variantes persistidas.
@@ -21,9 +24,16 @@ use App\Models\Variante;
  */
 final class GuardarMatrizVariantesService
 {
-    public function __construct(private readonly GenerarVariantesService $generador) {}
+    public function __construct(
+        private readonly GenerarVariantesService $generador,
+        private readonly CodigosDeBarraService $codigos,
+    ) {}
 
     /**
+     * Todo en una transacción (13-oct-2026): si el código de barras de la
+     * quinta fila ya lo tiene otro producto, no quedan cuatro filas guardadas
+     * y una a medias.
+     *
      * @param array<int, mixed> $matriz filas tal como las dejó el formulario
      */
     public function guardar(Producto $producto, array $matriz): void
@@ -32,7 +42,22 @@ final class GuardarMatrizVariantesService
             return;
         }
 
+        DB::transaction(function () use ($producto, $matriz): void {
+            $this->guardarEnTransaccion($producto, $matriz);
+        });
+    }
+
+    /**
+     * @param array<int, mixed> $matriz
+     */
+    private function guardarEnTransaccion(Producto $producto, array $matriz): void
+    {
+        $this->rechazarCodigosRepetidos($matriz);
+
         $clavesVigentes = [];
+
+        /** @var array<string, array{variante: Variante, fila: array<string, mixed>}> $guardadas */
+        $guardadas = [];
 
         foreach ($matriz as $fila) {
             if (! is_array($fila)) {
@@ -51,11 +76,42 @@ final class GuardarMatrizVariantesService
              */
             $grupos = array_map(static fn (int $id): array => [$id], $valores);
 
-            $this->generador->paraProducto(
+            $variante = $this->generador->paraProducto(
                 $producto,
                 $grupos,
                 $this->datosDe($fila),
-            );
+            )->first();
+
+            if ($variante instanceof Variante) {
+                /** @var array<string, mixed> $fila */
+                $guardadas[$clave] = ['variante' => $variante, 'fila' => $fila];
+            }
+        }
+
+        /*
+         * Segunda pasada: los códigos de barra y las presentaciones. Va
+         * DESPUÉS porque el fardo puede apuntar a la Coca suelta de una fila
+         * que todavía no existía cuando se guardó el fardo.
+         *
+         * Solo se tocan si la fila trae la clave: una matriz armada antes de
+         * estos campos (o un test viejo) no borra códigos que no conoce.
+         */
+        foreach ($guardadas as ['variante' => $variante, 'fila' => $fila]) {
+            if (array_key_exists('codigo', $fila)) {
+                $this->codigos->asignarPrincipal($variante, is_string($fila['codigo']) ? $fila['codigo'] : null);
+            }
+        }
+
+        foreach ($guardadas as ['variante' => $variante, 'fila' => $fila]) {
+            if (! array_key_exists('base', $fila)) {
+                continue;
+            }
+
+            $claveBase = is_scalar($fila['base']) ? (string) $fila['base'] : '';
+            $base = $claveBase !== '' ? ($guardadas[$claveBase]['variante'] ?? null) : null;
+            $factor = is_scalar($fila['factor_base'] ?? null) ? (string) $fila['factor_base'] : '1';
+
+            $this->generador->enlazarPresentacion($variante->refresh(), $base?->refresh(), $factor);
         }
 
         /*
@@ -64,6 +120,36 @@ final class GuardarMatrizVariantesService
          * a la nada (§8.4, snapshots inmutables).
          */
         $this->generador->desactivarSobrantes($producto, $clavesVigentes);
+    }
+
+    /**
+     * Dos filas del mismo producto con el mismo código: se rechaza antes de
+     * escribir nada. La base también lo impediría, pero con un error que no
+     * dice qué fila.
+     *
+     * @param array<int, mixed> $matriz
+     */
+    private function rechazarCodigosRepetidos(array $matriz): void
+    {
+        $vistos = [];
+
+        foreach ($matriz as $fila) {
+            if (! is_array($fila) || ! is_string($fila['codigo'] ?? null)) {
+                continue;
+            }
+
+            $codigo = CodigoBarras::normalizar($fila['codigo']);
+
+            if ($codigo === '') {
+                continue;
+            }
+
+            if (isset($vistos[$codigo])) {
+                throw CatalogoException::codigoRepetidoEnLaMatriz($codigo);
+            }
+
+            $vistos[$codigo] = true;
+        }
     }
 
     /**

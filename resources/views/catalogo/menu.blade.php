@@ -20,8 +20,8 @@
         {{-- §9.G.10: el toggle es de la dueña, no nuestro. --}}
         <meta name="robots" content="noindex, nofollow">
     @endunless
-    <title>{{ $menu['tienda']['nombre'] }} — Menú</title>
-    <meta name="description" content="Menú de {{ $menu['tienda']['nombre'] }}">
+    <title>{{ $menu['tienda']['nombre'] }} — {{ Str::ucfirst($catalogo) }}</title>
+    <meta name="description" content="{{ Str::ucfirst($catalogo) }} de {{ $menu['tienda']['nombre'] }}">
     @vite(['resources/css/app.css'])
 </head>
 <body class="bg-stone-50 text-stone-900 antialiased">
@@ -121,7 +121,7 @@
             </ul>
         </section>
     @empty
-        <p class="py-16 text-center text-stone-400">Este menú todavía no tiene productos publicados.</p>
+        <p class="py-16 text-center text-stone-400">Este {{ $catalogo }} todavía no tiene productos publicados.</p>
     @endforelse
 </main>
 
@@ -202,7 +202,7 @@
                 const mensaje =
                     'Hola ' + TIENDA + ', quiero pedir:\n\n' + detalle +
                     '\n\nTotal estimado: ' + money(suma) +
-                    '\n\nMenú: ' + window.location.href;
+                    '\n\n{{ Str::ucfirst($catalogo) }}: ' + window.location.href;
 
                 enviar.href = 'https://wa.me/' + WHATSAPP + '?text=' + encodeURIComponent(mensaje);
             }

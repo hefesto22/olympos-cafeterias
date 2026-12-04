@@ -109,6 +109,9 @@ class RolesDeCafeteriaSeeder extends Seeder
 
             // Anular con motivo: la acción que la cajera no tiene.
             Permisos::anularVenta(),
+            // Devolver parte de una venta (4-dic-2026): saca efectivo de la caja.
+            Permisos::devolverVenta(),
+            ...Permisos::soloLectura('Devolucion'),
 
             // El dinero desde arriba.
             Permisos::deWidget(MasVendidosDeLaSemanaWidget::class),
@@ -134,6 +137,28 @@ class RolesDeCafeteriaSeeder extends Seeder
 
             // Dar de alta a su cajera.
             ...Permisos::gestion('User'),
+
+            /*
+             * Inventario (13-oct-2026). Solo aparece en el menú de un negocio
+             * que lo usa (config/pos.php), pero el permiso es de la dueña en
+             * cualquier instalación: las existencias muestran COSTO (§9.E7).
+             * Las entradas se crean y se anulan; no se editan ni se borran.
+             */
+            ...Permisos::deRecurso('Entrada', ['viewAny', 'view', 'create']),
+            Permisos::anularEntrada(),
+            // Proveedores (3-dic-2026): se gestionan, no se borran — un
+            // proveedor con compras deja entradas apuntando a él.
+            ...Permisos::gestion('Proveedor'),
+            ...Permisos::soloLectura('Existencia'),
+            Permisos::ajustarExistencia(),
+            // Vencimientos (4-dic-2026): se ven y se dan de baja con el
+            // permiso de ajustar; los lotes nacen de las entradas.
+            ...Permisos::soloLectura('Lote'),
+            ...Permisos::soloLectura('MovimientoInventario'),
+
+            // Gastos: se registran y se anulan con motivo, como todo dinero.
+            ...Permisos::deRecurso('Gasto', ['viewAny', 'view', 'create']),
+            Permisos::anularGasto(),
         ];
     }
 

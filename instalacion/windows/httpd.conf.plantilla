@@ -1,0 +1,86 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  Olympo POS — Apache del servidor local de la tienda (3-dic-2026)
+#  Lo genera 1-preparar.ps1 a partir de httpd.conf.plantilla. No editar a
+#  mano en la PC: se pisa al volver a correr el paso 1.
+#
+#  Mínimo a propósito: solo los módulos que Laravel necesita. Menos módulos,
+#  menos cosas que pueden fallar al arrancar.
+# ═══════════════════════════════════════════════════════════════════════════
+
+ServerRoot "{{APACHE}}"
+Listen 80
+ServerName localhost
+ServerTokens Prod
+ServerSignature Off
+
+# mpm_winnt (el de Windows): un proceso con hilos. 64 sobra para una caja y
+# unos cuantos celulares.
+ThreadsPerChild 64
+MaxConnectionsPerChild 0
+# Con algunos antivirus y firewalls de Windows las conexiones se quedan
+# colgadas si no se apaga el AcceptFilter.
+AcceptFilter http none
+AcceptFilter https none
+EnableSendfile Off
+EnableMMAP Off
+
+LoadModule authz_core_module modules/mod_authz_core.so
+LoadModule authz_host_module modules/mod_authz_host.so
+LoadModule dir_module modules/mod_dir.so
+LoadModule mime_module modules/mod_mime.so
+LoadModule rewrite_module modules/mod_rewrite.so
+LoadModule headers_module modules/mod_headers.so
+LoadModule setenvif_module modules/mod_setenvif.so
+LoadModule filter_module modules/mod_filter.so
+LoadModule deflate_module modules/mod_deflate.so
+LoadModule expires_module modules/mod_expires.so
+
+# ── PHP 8.5 (Thread Safe) como módulo de Apache ────────────────────────────
+PHPIniDir "{{PHP}}"
+# Las DLL de la raíz de PHP que sus extensiones necesitan (ver 1-preparar.ps1).
+{{DLLS}}
+LoadModule php_module "{{PHP}}/php8apache2_4.dll"
+<FilesMatch "\.php$">
+    SetHandler application/x-httpd-php
+</FilesMatch>
+
+TypesConfig conf/mime.types
+AddType application/javascript .mjs
+AddType image/webp .webp
+AddType font/woff2 .woff2
+
+# ── El sistema ──────────────────────────────────────────────────────────────
+DocumentRoot "{{APP}}/public"
+DirectoryIndex index.php index.html
+
+<Directory />
+    AllowOverride None
+    Require all denied
+</Directory>
+
+<Directory "{{APP}}/public">
+    # FollowSymLinks: public\storage es un enlace a storage\app\public (el logo).
+    Options -Indexes +FollowSymLinks
+    # El .htaccess de Laravel hace el resto (rewrite a index.php).
+    AllowOverride All
+    Require all granted
+</Directory>
+
+# Nada de servir archivos ocultos (.env, .git...) aunque alguien los copie a public.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+# Los assets de Vite llevan hash en el nombre: se pueden cachear para siempre.
+<Directory "{{APP}}/public/build">
+    ExpiresActive On
+    ExpiresDefault "access plus 1 year"
+</Directory>
+
+AddOutputFilterByType DEFLATE text/html text/css text/plain application/javascript application/json image/svg+xml
+
+# ── Registros ───────────────────────────────────────────────────────────────
+# Solo errores. Sin registro de accesos: en un POS crece sin parar y nadie lo
+# lee. Los errores del sistema van a C:\olympo\app\storage\logs.
+LogLevel warn
+ErrorLog "{{LOGS}}/apache-error.log"

@@ -1,5 +1,6 @@
 <x-filament-panels::page>
     @php($vitrinas = $this->getVitrinas())
+    @php($catalogo = \App\Support\Negocio::actual()->texto('catalogo'))
 
     @forelse($vitrinas as $vitrina)
         <x-filament::section>
@@ -38,20 +39,20 @@
                             target="_blank"
                             color="gray"
                             icon="heroicon-o-arrow-top-right-on-square">
-                            Ver el menú
+                            Ver el {{ $catalogo }}
                         </x-filament::button>
                     </div>
 
                     @unless($vitrina['tienda']->indexable)
                         <p class="text-sm text-gray-500 dark:text-gray-400">
-                            El menú está <strong>fuera de los buscadores</strong>. Solo lo ve
+                            El {{ $catalogo }} está <strong>fuera de los buscadores</strong>. Solo lo ve
                             quien tenga el enlace o escanee el QR.
                         </p>
                     @endunless
 
                     @unless($vitrina['tienda']->whatsapp)
                         <p class="text-sm text-warning-600 dark:text-warning-400">
-                            Sin número de WhatsApp configurado: el menú se ve, pero la clienta
+                            Sin número de WhatsApp configurado: el {{ $catalogo }} se ve, pero la clienta
                             no puede enviar su pedido.
                         </p>
                     @endunless

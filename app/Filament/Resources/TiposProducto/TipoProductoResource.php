@@ -45,6 +45,9 @@ class TipoProductoResource extends Resource
 
     protected static ?string $pluralModelLabel = 'Tipos de producto';
 
+    // Sin esto Filament titula con mayúscula cada palabra (14-oct-2026).
+    protected static bool $hasTitleCaseModelLabel = false;
+
     protected static ?int $navigationSort = 1;
 
     public static function getNavigationGroup(): ?string

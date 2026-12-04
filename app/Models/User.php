@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\Rol;
+use App\Support\EspejoDeConsulta;
 use App\Traits\HasAuditFields;
 use BezhanSalleh\FilamentShield\Support\Utils as ShieldUtils;
 use BezhanSalleh\FilamentShield\Traits\HasPanelShield;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -70,11 +73,43 @@ class User extends Authenticatable implements FilamentUser
     }
 
     /**
+     * En la copia de consulta (4-dic-2026) todo permiso que no sea "ver" se
+     * niega ACÁ, antes que Spatie y Shield: los dos responden `true` por su
+     * cuenta en un Gate::before que corre antes que el de la app.
+     *
+     * @param iterable<mixed>|string $abilities
+     * @param array<mixed>|mixed $arguments
+     */
+    public function can($abilities, $arguments = []): bool
+    {
+        if (EspejoDeConsulta::activo()) {
+            foreach (is_iterable($abilities) ? $abilities : [$abilities] as $habilidad) {
+                if (is_string($habilidad) && ! EspejoDeConsulta::permite($habilidad)) {
+                    return false;
+                }
+            }
+        }
+
+        return (bool) app(Gate::class)->forUser($this)->check($abilities, $arguments);
+    }
+
+    /**
      * Bloquea el acceso al panel para usuarios inactivos o sin rol.
      */
     public function canAccessPanel(Panel $panel): bool
     {
         if (! $this->is_active) {
+            return false;
+        }
+
+        /*
+         * En la copia de consulta (4-dic-2026) la cajera no entra: no tiene
+         * nada que consultar desde fuera de la tienda.
+         */
+        if (config('pos.espejo')
+            && $this->hasRole(Rol::Cajera->value)
+            && ! $this->hasRole(Rol::Duena->value)
+            && ! $this->hasRole(ShieldUtils::getSuperAdminName())) {
             return false;
         }
 

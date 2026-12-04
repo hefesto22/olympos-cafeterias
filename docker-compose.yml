@@ -26,6 +26,12 @@ services:
     image: postgres:18-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-pos}_postgres
     restart: unless-stopped
+    # `pest --parallel` arranca un proceso por núcleo (14 en la Mac) y cada
+    # uno borra y recrea ~50 tablas con sus índices y triggers AL MISMO
+    # TIEMPO. Con el default (64) la tabla de locks compartida se llena y
+    # los tests caen con "out of shared memory · max_locks_per_transaction"
+    # (14-oct-2026). 256 sobra y no cambia nada fuera de los tests.
+    command: ["postgres", "-c", "max_locks_per_transaction=256"]
     environment:
       POSTGRES_DB: ${DB_DATABASE:-pos_dev}
       POSTGRES_USER: ${DB_USERNAME:-postgres}

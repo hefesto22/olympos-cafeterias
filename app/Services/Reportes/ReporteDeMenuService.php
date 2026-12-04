@@ -6,8 +6,10 @@ namespace App\Services\Reportes;
 
 use App\Enums\EstadoVenta;
 use App\Models\Venta;
+use App\Support\Cantidad;
 use App\Support\Dinero;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -70,11 +72,13 @@ final class ReporteDeMenuService
     }
 
     /**
-     * Lo más vendido del período, por unidades.
+     * Lo más vendido del período: por unidades, o por lo que dejó después del
+     * costo ('margen'). Lo que más se vende no siempre es lo que más deja: el
+     * azúcar sale todo el día y casi no gana (3-dic-2026).
      *
      * @return array<int, array{descripcion: string, unidades: string, total: string, margen: string}>
      */
-    public function masVendidos(string $desde, string $hasta, int $limite = 15): array
+    public function masVendidos(string $desde, string $hasta, int $limite = 15, string $orden = 'unidades'): array
     {
         /*
          * Se agrupa por la DESCRIPCIÓN congelada y no por variante_id: si la
@@ -88,7 +92,7 @@ final class ReporteDeMenuService
             ->selectRaw('SUM(venta_lineas.cantidad) AS unidades')
             ->selectRaw('SUM(venta_lineas.total_linea) AS total')
             ->selectRaw('SUM(venta_lineas.base - venta_lineas.costo_unitario * venta_lineas.cantidad) AS margen')
-            ->orderByDesc('unidades')
+            ->orderByDesc($orden === 'margen' ? 'margen' : 'unidades')
             ->limit($limite)
             ->get();
 
@@ -97,9 +101,10 @@ final class ReporteDeMenuService
         foreach ($filas as $fila) {
             $salida[] = [
                 'descripcion' => (string) $fila->descripcion,
-                'unidades'    => Dinero::redondear($fila->unidades, 0),
-                'total'       => Dinero::redondear($fila->total),
-                'margen'      => Dinero::redondear($fila->margen),
+                // 1.5 lb de frijol suma 1.5, no se redondea a 2 (13-oct-2026).
+                'unidades' => Cantidad::formatear($fila->unidades),
+                'total'    => Dinero::redondear($fila->total),
+                'margen'   => Dinero::redondear($fila->margen),
             ];
         }
 
@@ -195,6 +200,142 @@ final class ReporteDeMenuService
                 'categoria' => (string) $fila->categoria,
                 'unidades'  => Dinero::redondear($fila->unidades, 0),
                 'total'     => Dinero::redondear($fila->total),
+            ];
+        }
+
+        return $salida;
+    }
+
+    /**
+     * Lo que NO entró a la caja: descuentos dados y ventas anuladas
+     * (3-dic-2026). Son los dos caminos por donde se va la plata sin que el
+     * total del día lo muestre, y lo primero que la dueña revisa cuando no
+     * cuadra.
+     *
+     * Los descuentos se suman desde las LÍNEAS: ahí está el de cada producto
+     * y la parte que le tocó del descuento global (§8.3 #8). `ventas.descuento`
+     * es solo el global.
+     *
+     * @return array{descuentos: string, conDescuento: int, anuladas: int, anulado: string, devoluciones: int, devuelto: string}
+     */
+    public function controles(string $desde, string $hasta): array
+    {
+        $descuentos = $this->lineas($desde, $hasta)
+            ->selectRaw('COALESCE(SUM(venta_lineas.descuento), 0) AS monto')
+            ->selectRaw('COUNT(DISTINCT venta_lineas.venta_id) FILTER (WHERE venta_lineas.descuento > 0) AS ventas')
+            ->first();
+
+        $anuladas = DB::table('ventas')
+            ->where('estado', EstadoVenta::Anulada->value)
+            ->whereBetween('fecha_operacion', [$desde, $hasta])
+            ->selectRaw('COUNT(*) AS cuantas')
+            ->selectRaw('COALESCE(SUM(total), 0) AS monto')
+            ->first();
+
+        // Devoluciones (4-dic-2026): efectivo que volvió a la clienta.
+        $devoluciones = DB::table('devoluciones')
+            ->whereBetween('fecha_operacion', [$desde, $hasta])
+            ->selectRaw('COUNT(*) AS cuantas')
+            ->selectRaw('COALESCE(SUM(total), 0) AS monto')
+            ->first();
+
+        return [
+            'descuentos'   => Dinero::redondear($descuentos->monto ?? 0),
+            'conDescuento' => (int) ($descuentos->ventas ?? 0),
+            'anuladas'     => (int) ($anuladas->cuantas ?? 0),
+            'anulado'      => Dinero::redondear($anuladas->monto ?? 0),
+            'devoluciones' => (int) ($devoluciones->cuantas ?? 0),
+            'devuelto'     => Dinero::redondear($devoluciones->monto ?? 0),
+        ];
+    }
+
+    /**
+     * Cada cajera: cuánto cobró, cuánto descontó y cuánto le anularon. La
+     * anulación cuenta para quien COBRÓ la venta, no para quien la anuló:
+     * lo que se mira es en qué turno pasan las cosas raras.
+     *
+     * @return array<int, array{cajero: string, ventas: int, total: string, descuentos: string, anuladas: int, anulado: string}>
+     */
+    public function porCajero(string $desde, string $hasta): array
+    {
+        $cobrada = EstadoVenta::Cobrada->value;
+        $anulada = EstadoVenta::Anulada->value;
+
+        $filas = DB::table('ventas')
+            ->join('users', 'users.id', '=', 'ventas.cajero_id')
+            ->whereIn('ventas.estado', [$cobrada, $anulada])
+            ->whereBetween('ventas.fecha_operacion', [$desde, $hasta])
+            ->groupBy('users.id', 'users.name')
+            ->select('users.id', 'users.name AS cajero')
+            ->selectRaw('COUNT(*) FILTER (WHERE ventas.estado = ?) AS ventas', [$cobrada])
+            ->selectRaw('COALESCE(SUM(ventas.total) FILTER (WHERE ventas.estado = ?), 0) AS total', [$cobrada])
+            ->selectRaw('COUNT(*) FILTER (WHERE ventas.estado = ?) AS anuladas', [$anulada])
+            ->selectRaw('COALESCE(SUM(ventas.total) FILTER (WHERE ventas.estado = ?), 0) AS anulado', [$anulada])
+            ->orderByDesc('total')
+            ->get();
+
+        $descuentos = $this->lineas($desde, $hasta)
+            ->groupBy('ventas.cajero_id')
+            ->selectRaw('ventas.cajero_id AS cajero_id')
+            ->selectRaw('SUM(venta_lineas.descuento) AS monto')
+            ->pluck('monto', 'cajero_id');
+
+        $salida = [];
+
+        foreach ($filas as $fila) {
+            $salida[] = [
+                'cajero'     => (string) $fila->cajero,
+                'ventas'     => (int) $fila->ventas,
+                'total'      => Dinero::redondear($fila->total),
+                'descuentos' => Dinero::redondear($descuentos[$fila->id] ?? 0),
+                'anuladas'   => (int) $fila->anuladas,
+                'anulado'    => Dinero::redondear($fila->anulado),
+            ];
+        }
+
+        return $salida;
+    }
+
+    /**
+     * Las ventas anuladas del período, la más reciente primero, con quién
+     * la cobró, quién la anuló y por qué (§13.2).
+     *
+     * @return array<int, array{id: int, numero: string, total: string, motivo: string, cajero: string, anulo: string, cuando: string}>
+     */
+    public function anuladas(string $desde, string $hasta, int $limite = 30): array
+    {
+        $filas = DB::table('ventas')
+            ->join('users AS cajero', 'cajero.id', '=', 'ventas.cajero_id')
+            ->leftJoin('users AS anulo', 'anulo.id', '=', 'ventas.anulada_por')
+            ->where('ventas.estado', EstadoVenta::Anulada->value)
+            ->whereBetween('ventas.fecha_operacion', [$desde, $hasta])
+            ->orderByDesc('ventas.anulada_en')
+            ->orderByDesc('ventas.id')
+            ->limit($limite)
+            ->get([
+                'ventas.id',
+                'ventas.numero',
+                'ventas.total',
+                'ventas.motivo_anulacion',
+                'ventas.anulada_en',
+                'cajero.name AS cajero',
+                'anulo.name AS anulo',
+            ]);
+
+        $salida = [];
+
+        foreach ($filas as $fila) {
+            $salida[] = [
+                'id'     => (int) $fila->id,
+                'numero' => (string) ($fila->numero ?? '—'),
+                'total'  => Dinero::redondear($fila->total),
+                'motivo' => (string) ($fila->motivo_anulacion ?? ''),
+                'cajero' => (string) $fila->cajero,
+                'anulo'  => (string) ($fila->anulo ?? '—'),
+                // timestamptz llega en UTC: a hora de Honduras (§7.5).
+                'cuando' => $fila->anulada_en === null
+                    ? '—'
+                    : Carbon::parse((string) $fila->anulada_en)->setTimezone((string) config('app.timezone'))->format('d/m H:i'),
             ];
         }
 

@@ -2,14 +2,23 @@
 
 declare(strict_types=1);
 
+use App\Domain\Venta\PagoDeVenta;
+use App\Enums\FormaPago;
 use App\Enums\Rol;
 use App\Filament\Pages\DeclaracionIsvPage;
 use App\Filament\Pages\MenuDigitalPage;
 use App\Filament\Pages\PuntoDeVentaPage;
 use App\Filament\Pages\ReportesPage;
 use App\Filament\Resources\Cais\CaiResource;
+use App\Filament\Resources\Entradas\EntradaResource;
+use App\Filament\Resources\Existencias\ExistenciaResource;
+use App\Filament\Resources\Gastos\GastoResource;
+use App\Filament\Resources\Kardex\KardexResource;
 use App\Filament\Resources\Productos\ProductoResource;
+use App\Filament\Resources\Proveedores\ProveedorResource;
 use App\Filament\Resources\Tiendas\TiendaResource;
+use App\Filament\Resources\Ventas\Pages\ListVentas;
+use App\Filament\Resources\Ventas\Pages\ViewVenta;
 use App\Filament\Resources\Ventas\VentaResource;
 use App\Filament\Widgets\VentasDelDiaWidget;
 use App\Models\User;
@@ -18,6 +27,8 @@ use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\RolesDeCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Filament\Facades\Filament;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
@@ -58,6 +69,14 @@ function generarPermisos(): void
         ...Permisos::gestionTotal('Marca'),
         ...Permisos::gestionTotal('Unidad'),
         ...Permisos::gestionTotal('User'),
+        ...Permisos::gestionTotal('Entrada'),
+        ...Permisos::gestionTotal('Existencia'),
+        ...Permisos::gestionTotal('MovimientoInventario'),
+        ...Permisos::gestionTotal('Gasto'),
+        ...Permisos::gestionTotal('Proveedor'),
+        Permisos::anularEntrada(),
+        Permisos::ajustarExistencia(),
+        Permisos::anularGasto(),
     ];
 
     foreach (array_unique($claves) as $clave) {
@@ -141,6 +160,49 @@ it('la cajera NO puede anular una venta', function (): void {
     expect($cajera->can(Permisos::anularVenta()))->toBeFalse();
 });
 
+it('la cajera NO ve el botón de anular, ni en el listado ni en el detalle', function (): void {
+    $venta = cobrador()->cobrar(
+        sesion: turnoAbierto(),
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('55.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '55.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    $this->actingAs(unUsuarioCon(Rol::Cajera));
+
+    // El botón tiene que no EXISTIR para ella, no existir y fallar al tocarlo.
+    Livewire::test(ListVentas::class)
+        ->assertTableActionHidden('anular', $venta);
+
+    Livewire::test(ViewVenta::class, ['record' => $venta->getRouteKey()])
+        ->assertActionHidden('anular');
+});
+
+it('la dueña ve el botón de anular en el detalle', function (): void {
+    $venta = cobrador()->cobrar(
+        sesion: turnoAbierto(),
+        cajero: elCajero(),
+        lineas: [lineaDe(unaVariante('55.00'))],
+        pagos: [new PagoDeVenta(FormaPago::Efectivo, '55.00')],
+        idempotencyKey: Str::uuid()->toString(),
+    );
+
+    $this->actingAs(unUsuarioCon(Rol::Duena));
+
+    Livewire::test(ViewVenta::class, ['record' => $venta->getRouteKey()])
+        ->assertActionVisible('anular');
+});
+
+it('la cajera NO ve el inventario: las existencias muestran el costo (§9.E7)', function (): void {
+    $this->actingAs(unUsuarioCon(Rol::Cajera));
+
+    expect(ExistenciaResource::canViewAny())->toBeFalse()
+        ->and(EntradaResource::canViewAny())->toBeFalse()
+        ->and(KardexResource::canViewAny())->toBeFalse()
+        ->and(unUsuarioCon(Rol::Cajera)->can(Permisos::ajustarExistencia()))->toBeFalse();
+});
+
 it('la cajera ve las ventas pero no las borra', function (): void {
     $cajera = unUsuarioCon(Rol::Cajera);
 
@@ -180,6 +242,54 @@ it('la dueña sí borra categorías, marcas y unidades', function (): void {
     expect($duena->can(Permisos::clave('delete', 'Categoria')))->toBeTrue()
         ->and($duena->can(Permisos::clave('delete', 'Marca')))->toBeTrue()
         ->and($duena->can(Permisos::clave('delete', 'Unidad')))->toBeTrue();
+});
+
+it('la dueña registra entradas, ajusta lo contado y lee el kardex', function (): void {
+    $duena = unUsuarioCon(Rol::Duena);
+    $this->actingAs($duena);
+
+    expect(EntradaResource::canViewAny())->toBeTrue()
+        ->and(EntradaResource::canCreate())->toBeTrue()
+        ->and(ExistenciaResource::canViewAny())->toBeTrue()
+        ->and(KardexResource::canViewAny())->toBeTrue()
+        ->and($duena->can(Permisos::anularEntrada()))->toBeTrue()
+        ->and($duena->can(Permisos::ajustarExistencia()))->toBeTrue();
+});
+
+it('la dueña registra y anula gastos; la cajera ni los ve', function (): void {
+    $duena = unUsuarioCon(Rol::Duena);
+    $this->actingAs($duena);
+
+    expect(GastoResource::canViewAny())->toBeTrue()
+        ->and(GastoResource::canCreate())->toBeTrue()
+        ->and($duena->can(Permisos::anularGasto()))->toBeTrue()
+        ->and($duena->can(Permisos::clave('delete', 'Gasto')))->toBeFalse();
+
+    $this->actingAs(unUsuarioCon(Rol::Cajera));
+
+    expect(GastoResource::canViewAny())->toBeFalse();
+});
+
+it('la dueña gestiona proveedores pero no los borra; la cajera ni los ve', function (): void {
+    $duena = unUsuarioCon(Rol::Duena);
+    $this->actingAs($duena);
+
+    expect(ProveedorResource::canViewAny())->toBeTrue()
+        ->and(ProveedorResource::canCreate())->toBeTrue()
+        ->and($duena->can(Permisos::clave('update', 'Proveedor')))->toBeTrue()
+        // Un proveedor con compras deja entradas apuntando a él: se desactiva.
+        ->and($duena->can(Permisos::clave('delete', 'Proveedor')))->toBeFalse();
+
+    $this->actingAs(unUsuarioCon(Rol::Cajera));
+
+    expect(ProveedorResource::canViewAny())->toBeFalse();
+});
+
+it('ni la dueña edita ni borra una entrada: se anula', function (): void {
+    $duena = unUsuarioCon(Rol::Duena);
+
+    expect($duena->can(Permisos::clave('update', 'Entrada')))->toBeFalse()
+        ->and($duena->can(Permisos::clave('delete', 'Entrada')))->toBeFalse();
 });
 
 it('la dueña da de alta a su cajera', function (): void {

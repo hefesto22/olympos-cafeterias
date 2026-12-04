@@ -12,9 +12,11 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
@@ -69,6 +71,10 @@ class UnidadResource extends Resource
                 ->maxLength(10)
                 ->placeholder('oz')
                 ->helperText('Tal cual se escribe: "ml", "gr", "oz". No se convierte a mayúsculas.'),
+
+            Toggle::make('permite_fraccion')
+                ->label('Se vende con decimales')
+                ->helperText('Encendido, la cajera puede cobrar 1.5 de esta unidad (libra, kilo). Apagado, solo enteros. Cambiarlo no toca las ventas ya hechas.'),
         ]);
     }
 
@@ -85,6 +91,10 @@ class UnidadResource extends Resource
                     ->label('Abreviatura')
                     ->badge()
                     ->color('gray'),
+                IconColumn::make('permite_fraccion')
+                    ->label('Decimales')
+                    ->boolean()
+                    ->alignCenter(),
                 TextColumn::make('productos_count')
                     ->label('Productos')
                     ->counts('productos')

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Tiendas\Tables;
 
+use App\Enums\ModoVenta;
 use App\Models\Tienda;
+use App\Support\Negocio;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -40,8 +42,14 @@ class TiendasTable
                     ->tooltip(fn (Tienda $record): string => $record->cai_activo
                         ? 'Emite documento fiscal'
                         : 'Ticket interno · sin crédito fiscal'),
+                TextColumn::make('modo_venta')
+                    ->label('Caja')
+                    ->formatStateUsing(fn (?ModoVenta $state): string => $state === ModoVenta::Escaner ? 'Escáner' : 'Menú')
+                    ->badge()
+                    ->color('gray')
+                    ->alignCenter(),
                 IconColumn::make('catalogo_activo')
-                    ->label('Menú público')
+                    ->label(Negocio::actual()->textoTitulo('catalogo').' público')
                     ->boolean()
                     ->alignCenter(),
                 IconColumn::make('activa')

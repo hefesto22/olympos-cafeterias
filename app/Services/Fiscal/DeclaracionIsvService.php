@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Fiscal;
 
 use App\Enums\EstadoVenta;
+use App\Models\Devolucion;
 use App\Models\Venta;
 use App\Support\Dinero;
 use Illuminate\Support\Carbon;
@@ -54,6 +55,9 @@ final class DeclaracionIsvService
      *     gravado: string,
      *     isvDebito: string,
      *     isvCredito: string,
+     *     devoluciones: int,
+     *     totalDevuelto: string,
+     *     isvDevuelto: string,
      *     aPagar: string,
      *     facturado: string,
      *     ticketInterno: string,
@@ -113,6 +117,15 @@ final class DeclaracionIsvService
          */
         $isvCredito = Dinero::redondear(0);
 
+        /*
+         * Devoluciones del mes (4-dic-2026): el ISV de lo devuelto ya no se le
+         * debe al SAR. Con factura, es el de las notas de crédito; con recibo,
+         * el de la constancia — en los dos casos esa venta se contó entera en
+         * el débito.
+         */
+        $devoluciones = Devolucion::query()->whereBetween('fecha_operacion', [$desde, $hasta]);
+        $isvDevuelto = Dinero::redondear((clone $devoluciones)->sum('isv'));
+
         return [
             'anio'     => $anio,
             'mes'      => $mes,
@@ -128,9 +141,12 @@ final class DeclaracionIsvService
             'porTasa' => $porTasa,
             'gravado' => Dinero::redondear($gravado),
 
-            'isvDebito'  => Dinero::redondear($isvDebito),
-            'isvCredito' => $isvCredito,
-            'aPagar'     => Dinero::redondear(Dinero::restar($isvDebito, $isvCredito)),
+            'isvDebito'     => Dinero::redondear($isvDebito),
+            'isvCredito'    => $isvCredito,
+            'devoluciones'  => (clone $devoluciones)->count(),
+            'totalDevuelto' => Dinero::redondear((clone $devoluciones)->sum('total')),
+            'isvDevuelto'   => $isvDevuelto,
+            'aPagar'        => Dinero::redondear(Dinero::restar(Dinero::restar($isvDebito, $isvDevuelto), $isvCredito)),
 
             // Cuánto salió con CAI y cuánto como ticket interno. El contador lo
             // necesita: solo lo facturado da crédito fiscal a la clienta.

@@ -7,6 +7,7 @@ namespace App\Services\Caja;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Models\CajaSesion;
+use App\Models\Devolucion;
 use App\Support\Dinero;
 
 /**
@@ -59,6 +60,10 @@ final class ArmarCorteService
             'anuladas'     => (clone $anuladas)->count(),
             'totalAnulado' => Dinero::redondear((clone $anuladas)->sum('total')),
 
+            // Devoluciones (4-dic-2026): efectivo que salió del turno.
+            'devoluciones'  => Devolucion::query()->where('caja_sesion_id', $sesion->id)->count(),
+            'totalDevuelto' => Dinero::redondear($sesion->total_devuelto ?? '0'),
+
             'formas' => [
                 FormaPago::Efectivo->value      => Dinero::redondear($sesion->total_efectivo),
                 FormaPago::Tarjeta->value       => Dinero::redondear($sesion->total_tarjeta),
@@ -66,7 +71,7 @@ final class ArmarCorteService
                 FormaPago::Otro->value          => Dinero::redondear($sesion->total_otro),
             ],
 
-            // Fondo + ventas en efectivo. Es contra ESTE número que se cuenta.
+            // Fondo + ventas en efectivo − devoluciones. Es contra ESTE número que se cuenta.
             'esperado'   => $sesion->efectivoEsperado(),
             'contado'    => Dinero::redondear($sesion->monto_contado ?? 0),
             'diferencia' => Dinero::redondear($sesion->diferencia ?? 0),

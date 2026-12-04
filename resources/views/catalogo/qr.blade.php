@@ -14,7 +14,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
-    <title>QR del menú — {{ $tienda->nombre }}</title>
+    <title>QR del {{ $catalogo }} — {{ $tienda->nombre }}</title>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         body {
@@ -70,7 +70,7 @@
 <body>
     <div class="tarjeta">
         <h1 class="tienda">{{ $tienda->nombre }}</h1>
-        <p class="invita">Escaneá para ver el menú</p>
+        <p class="invita">Escaneá para ver el {{ $catalogo }}</p>
 
         {{-- SVG incrustado: vectorial, imprime nítido a cualquier tamaño. --}}
         <div class="qr">{!! $qr !!}</div>

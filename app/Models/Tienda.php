@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\ModoVenta;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -32,7 +33,9 @@ use Illuminate\Support\Carbon;
  * @property bool $permitir_existencia_negativa
  * @property string $redondeo_efectivo
  * @property bool $cai_activo
+ * @property bool $factura_a_pedido
  * @property int $ancho_ticket
+ * @property ModoVenta $modo_venta
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -59,7 +62,22 @@ class Tienda extends Model
         'permitir_existencia_negativa',
         'redondeo_efectivo',
         'cai_activo',
+        'factura_a_pedido',
         'ancho_ticket',
+        'modo_venta',
+    ];
+
+    /**
+     * Los defaults de Postgres NO llegan al modelo en memoria tras create()
+     * (§9.C6). Sin esto, una tienda recién creada devuelve null en
+     * `modo_venta` hasta el próximo refresh, y la pantalla de venta no sabe
+     * qué dibujar.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'modo_venta'       => 'menu',
+        'factura_a_pedido' => false,
     ];
 
     /**
@@ -74,7 +92,9 @@ class Tienda extends Model
             'indexable'                     => 'boolean',
             'permitir_existencia_negativa'  => 'boolean',
             'cai_activo'                    => 'boolean',
+            'factura_a_pedido'              => 'boolean',
             'ancho_ticket'                  => 'integer',
+            'modo_venta'                    => ModoVenta::class,
             // decimal:2 devuelve string — §8.3 #1 prohíbe float para dinero.
             'redondeo_efectivo' => 'decimal:2',
         ];
@@ -88,6 +108,17 @@ class Tienda extends Model
     public function scopeActivas(Builder $query): Builder
     {
         return $query->where('activa', true);
+    }
+
+    /**
+     * ¿La cajera elige, venta por venta, si sale factura con CAI o recibo?
+     *
+     * Solo tiene sentido con el CAI encendido: sin CAI no hay factura que
+     * elegir y todo sale como ticket interno (§8.5).
+     */
+    public function eligeFacturaPorVenta(): bool
+    {
+        return $this->cai_activo && $this->factura_a_pedido;
     }
 
     /**

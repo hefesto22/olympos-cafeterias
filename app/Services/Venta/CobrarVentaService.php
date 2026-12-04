@@ -8,18 +8,24 @@ use App\Domain\Exceptions\CajaException;
 use App\Domain\Exceptions\VentaException;
 use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
+use App\Domain\Venta\PagosNetos;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
 use App\Enums\TipoCorrelativo;
+use App\Enums\TipoMovimiento;
 use App\Models\CajaSesion;
 use App\Models\Cliente;
 use App\Models\PagoVenta;
 use App\Models\Tienda;
 use App\Models\User;
+use App\Models\Variante;
 use App\Models\Venta;
 use App\Models\VentaLinea;
 use App\Models\VentaLineaModificador;
+use App\Services\Inventario\KardexService;
+use App\Support\DiaDeCaja;
 use App\Support\Dinero;
+use App\Support\Negocio;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -54,9 +60,16 @@ final class CobrarVentaService
         private readonly CalculadoraDeVenta $calculadora,
         private readonly SiguienteCorrelativoService $correlativos,
         private readonly AsignarNumeroFiscalService $numerosFiscales,
+        private readonly KardexService $kardex,
     ) {}
 
     /**
+     * `$emitirFactura` solo pesa en una tienda con factura a pedido
+     * (13-oct-2026): ahí la cajera elige en cada cobro si sale factura con CAI
+     * o recibo. En cualquier otra tienda manda la configuración —con CAI todo
+     * es factura, sin CAI todo es ticket interno— y el parámetro se ignora.
+     * Null significa "lo de siempre": factura si hay CAI.
+     *
      * @param array<int, LineaDeVenta> $lineas
      * @param array<int, PagoDeVenta> $pagos
      */
@@ -68,6 +81,7 @@ final class CobrarVentaService
         string $idempotencyKey,
         string $descuentoGlobal = '0',
         ?Cliente $cliente = null,
+        ?bool $emitirFactura = null,
     ): Venta {
         if ($lineas === []) {
             throw VentaException::sinLineas();
@@ -84,7 +98,7 @@ final class CobrarVentaService
         $this->validarPagos($calculada->total, $pagos);
 
         try {
-            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente): Venta {
+            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente, $emitirFactura): Venta {
                 $sesion->refresh();
 
                 if (! $sesion->estaAbierta()) {
@@ -93,6 +107,14 @@ final class CobrarVentaService
 
                 /** @var Tienda $tienda */
                 $tienda = $sesion->tienda;
+
+                /*
+                 * La fecha de la venta es el día REAL del cobro, no el de la
+                 * apertura del turno (14-oct-2026, App\Support\DiaDeCaja).
+                 * El turno sigue mandando en el arqueo: va por
+                 * `caja_sesion_id`, no por fecha.
+                 */
+                $hoy = DiaDeCaja::hoy();
 
                 // El número se consume ACÁ, no al abrir el borrador: una venta
                 // abandonada no debe llevarse un correlativo.
@@ -112,9 +134,9 @@ final class CobrarVentaService
                 $cai = null;
                 $numeroFiscal = null;
 
-                if ($tienda->cai_activo) {
+                if (self::emiteFactura($tienda, $emitirFactura)) {
                     ['cai' => $cai, 'numero' => $numeroFiscal] = $this->numerosFiscales
-                        ->tomar($tienda, $sesion->fecha_operacion);
+                        ->tomar($tienda, $hoy);
                 }
 
                 $venta = Venta::create([
@@ -122,7 +144,7 @@ final class CobrarVentaService
                     'caja_sesion_id'  => $sesion->id,
                     'cajero_id'       => $cajero->id,
                     'numero'          => $numero,
-                    'fecha_operacion' => $sesion->fecha_operacion,
+                    'fecha_operacion' => $hoy->toDateString(),
                     'subtotal'        => $calculada->subtotal,
                     'descuento'       => $calculada->descuento,
                     'base_imponible'  => $calculada->baseImponible,
@@ -155,7 +177,59 @@ final class CobrarVentaService
                     'cai_fecha_limite' => $cai?->fecha_limite_emision,
                 ]);
 
+                /*
+                 * INVENTARIO (13-oct-2026): lo que lleva existencia sale por
+                 * el kardex, con la fila bloqueada y el estado vuelto a leer
+                 * adentro (§8.3 #3). Se bloquean TODAS antes de mover una, en
+                 * orden: dos cajas con los mismos productos en distinto orden
+                 * no se trancan entre sí.
+                 *
+                 * Si falta existencia y la tienda no permite vender sin ella,
+                 * esto lanza y la transacción entera se revierte: ni venta, ni
+                 * correlativo, ni número de CAI.
+                 */
+                /*
+                 * Solo si la instalación usa el módulo de inventario. En la
+                 * cafetería (C1) no hay pantalla de entradas: una variante
+                 * marcada "lleva inventario" —el café en grano del demo— nunca
+                 * recibiría existencia y bloquearía la venta para siempre.
+                 */
+                $conInventario = Negocio::actual()->usa('inventario');
+
+                $variantes = $conInventario
+                    ? Variante::query()
+                        ->with('base')
+                        ->findMany(array_map(static fn ($c): int => $c->origen->varianteId, $calculada->lineas))
+                        ->keyBy('id')
+                    : collect();
+
+                $this->kardex->bloquear($tienda, $variantes->all());
+
                 foreach ($calculada->lineas as $orden => $calc) {
+                    /*
+                     * El costo que se congela: con inventario, el que se llevó
+                     * el kardex (promedio ponderado, §8.3 #7); sin inventario,
+                     * el digitado en la variante (C2).
+                     */
+                    $costo = $calc->origen->costoUnitario;
+                    $variante = $variantes->get($calc->origen->varianteId);
+
+                    if ($variante instanceof Variante && $variante->varianteDeExistencia()->controla_existencia) {
+                        $movimiento = $this->kardex->salida(
+                            $tienda,
+                            $variante,
+                            $calc->origen->cantidad,
+                            $hoy,
+                            $cajero,
+                            $venta,
+                        );
+
+                        $costo = Dinero::redondear(
+                            Dinero::dividir(Dinero::multiplicar($movimiento->valor, '-1'), $calc->origen->cantidad),
+                            4,
+                        );
+                    }
+
                     /*
                      * SNAPSHOTS CONGELADOS (§8.4): la descripción, el precio, la
                      * tasa y el costo se guardan como estaban AL VENDER. Si
@@ -174,7 +248,7 @@ final class CobrarVentaService
                         'base'               => $calc->base,
                         'isv'                => $calc->isv,
                         'total_linea'        => $calc->total,
-                        'costo_unitario'     => $calc->origen->costoUnitario,
+                        'costo_unitario'     => $costo,
                         'orden'              => $orden,
                     ]);
 
@@ -188,13 +262,14 @@ final class CobrarVentaService
                     }
                 }
 
-                foreach ($pagos as $pago) {
-                    PagoVenta::create([
-                        'venta_id'   => $venta->id,
-                        'forma_pago' => $pago->formaPago,
-                        'monto'      => Dinero::redondear($pago->monto),
-                        'referencia' => $pago->referencia,
-                    ]);
+                /*
+                 * Se guarda lo que QUEDA en la caja, no lo que se entregó
+                 * (14-oct-2026): con el vuelto adentro, el arqueo esperaba
+                 * dinero que salió por el mostrador. Lo entregado va en
+                 * `recibido`, para el ticket.
+                 */
+                foreach (PagosNetos::de($calculada->total, $pagos) as $neto) {
+                    PagoVenta::create(['venta_id' => $venta->id, ...$neto]);
                 }
 
                 return $venta->refresh();
@@ -235,6 +310,40 @@ final class CobrarVentaService
         }
 
         return DB::transaction(function () use ($venta, $usuario, $motivo): Venta {
+            /*
+             * Re-check DENTRO, con la venta bloqueada (§8.3 #3): dos clics en
+             * "Anular" no pueden devolver dos veces la mercadería al estante.
+             * La segunda encuentra la venta ya anulada y no hace nada.
+             */
+            /** @var Venta $venta */
+            $venta = Venta::query()->lockForUpdate()->findOrFail($venta->id);
+
+            if ($venta->estado === EstadoVenta::Anulada) {
+                return $venta;
+            }
+
+            /*
+             * Con devoluciones, anular devolvería otra vez al estante y a la
+             * caja lo que ya se devolvió (4-dic-2026). Lo que queda se
+             * devuelve.
+             */
+            if ($venta->devoluciones()->exists()) {
+                throw VentaException::tieneDevoluciones((string) $venta->numero);
+            }
+
+            /*
+             * Lo que la venta sacó del inventario vuelve, al costo con que
+             * salió (§16). Una venta sin productos con existencia no tiene
+             * movimientos y esto no hace nada.
+             *
+             * La anulación pasa HOY, aunque la venta sea de ayer (§7.5): el
+             * movimiento de vuelta lleva la fecha real, no la del turno.
+             */
+            $tienda = $venta->tienda;
+            $fecha = DiaDeCaja::hoy();
+
+            $this->kardex->revertir($tienda, $venta, TipoMovimiento::AnulacionVenta, $fecha, $usuario, trim($motivo));
+
             $venta->update([
                 'estado'           => EstadoVenta::Anulada,
                 'anulada_en'       => Carbon::now(),
@@ -244,6 +353,26 @@ final class CobrarVentaService
 
             return $venta->refresh();
         });
+    }
+
+    /**
+     * ¿Esta venta consume un número del CAI?
+     *
+     * Sin CAI, nunca. Con CAI y sin factura a pedido, siempre. Con factura a
+     * pedido, lo que eligió la cajera — y si nadie eligió nada, factura: ante
+     * la duda, el documento fiscal es el que no le trae problemas a la tienda.
+     */
+    public static function emiteFactura(Tienda $tienda, ?bool $emitirFactura): bool
+    {
+        if (! $tienda->cai_activo) {
+            return false;
+        }
+
+        if (! $tienda->factura_a_pedido) {
+            return true;
+        }
+
+        return $emitirFactura ?? true;
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Domain\ValueObjects\CodigoBarras;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -41,15 +42,27 @@ class CodigoBarra extends Model
     }
 
     /**
+     * Se normaliza al GUARDAR, siempre, venga de donde venga: el formulario,
+     * un seeder o una importación. Si una sola puerta guardara sin
+     * normalizar, ese producto no se encontraría al escanearlo (§9.F3).
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (CodigoBarra $codigo): void {
+            $codigo->codigo = self::normalizar($codigo->codigo);
+        });
+    }
+
+    /**
      * Normaliza lo que dispara el lector antes de comparar o guardar (§9.F).
      *
-     * Un lector puede mandar espacios, saltos de línea o un sufijo Enter según
-     * cómo esté configurado. Guardar sin normalizar significa que el mismo
-     * producto físico no se encuentra al escanearlo desde otro equipo.
+     * Quita espacios y saltos (un lector puede mandar el sufijo Enter según
+     * cómo esté configurado) y lleva el UPC-A de 12 dígitos a EAN-13. La
+     * regla vive en el Value Object; esto es el atajo del modelo.
      */
     public static function normalizar(string $codigo): string
     {
-        return trim(preg_replace('/\s+/', '', $codigo) ?? '');
+        return CodigoBarras::normalizar($codigo);
     }
 
     /**

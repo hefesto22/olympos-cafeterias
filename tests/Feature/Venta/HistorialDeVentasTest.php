@@ -11,6 +11,7 @@ use App\Filament\Resources\Ventas\VentaResource;
 use App\Filament\Widgets\VentasDelDiaWidget;
 use App\Models\CajaSesion;
 use App\Models\Venta;
+use App\Support\DiaDeCaja;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Filament\Facades\Filament;
@@ -66,7 +67,7 @@ it('lista las ventas del día con su número y su total', function (): void {
         ->assertCanSeeTableRecords([$venta]);
 });
 
-it('arranca filtrando el día de caja de hoy', function (): void {
+it('arranca filtrando el día de hoy', function (): void {
     $sesion = turnoAbierto();
     $deHoy = unaVentaDelDia('55.00', sesion: $sesion);
 
@@ -78,6 +79,38 @@ it('arranca filtrando el día de caja de hoy', function (): void {
     Livewire::test(ListVentas::class)
         ->assertCanSeeTableRecords([$deHoy])
         ->assertCanNotSeeTableRecords([$vieja]);
+});
+
+it('con el turno abierto desde ayer, la venta sale con la fecha de HOY y aparece en el listado', function (): void {
+    /*
+     * Lo que vio Mauricio (14-oct-2026): turno abierto el 13 y nunca cerrado.
+     * Las ventas del 14 salían con fecha 13. Ahora cada venta lleva el día
+     * real del cobro; el turno solo manda en el arqueo.
+     */
+    $sesion = turnoAbierto();
+    $sesion->update(['fecha_operacion' => Carbon::today()->subDay()->toDateString()]);
+
+    $venta = unaVentaDelDia('54.00', sesion: $sesion->refresh());
+
+    expect($venta->fecha_operacion->toDateString())->toBe(Carbon::today()->toDateString());
+
+    Livewire::test(ListVentas::class)
+        ->assertCanSeeTableRecords([$venta]);
+});
+
+it('las tarjetas y la tabla cuentan el mismo día: hoy', function (): void {
+    $sesion = turnoAbierto();
+    $sesion->update(['fecha_operacion' => Carbon::today()->subDay()->toDateString()]);
+    unaVentaDelDia('54.00', sesion: $sesion->refresh());
+
+    expect(DiaDeCaja::actual())->toBe(Carbon::today()->toDateString());
+
+    Livewire::test(VentasDelDiaWidget::class)
+        ->assertSee('L 54.00');
+});
+
+it('sin turno abierto, el día también es hoy', function (): void {
+    expect(DiaDeCaja::actual())->toBe(Carbon::today()->toDateString());
 });
 
 it('arranca filtrando solo lo cobrado, para que la suma signifique algo', function (): void {
@@ -140,6 +173,30 @@ it('no ofrece anular una venta ya anulada', function (): void {
         ->assertTableActionHidden('anular', $venta->refresh());
 });
 
+it('anula desde el detalle de la venta, que es donde se confirma cuál es', function (): void {
+    $venta = unaVentaDelDia('55.00');
+
+    Livewire::test(ViewVenta::class, ['record' => $venta->getRouteKey()])
+        ->assertActionVisible('anular')
+        ->callAction('anular', ['motivo' => 'La clienta devolvió el producto'])
+        ->assertHasNoActionErrors()
+        // La misma pantalla ya dice que está anulada, sin recargar.
+        ->assertActionHidden('anular')
+        ->assertSee('La clienta devolvió el producto');
+
+    expect($venta->refresh()->estado)->toBe(EstadoVenta::Anulada);
+});
+
+it('el detalle no anula sin motivo', function (): void {
+    $venta = unaVentaDelDia('55.00');
+
+    Livewire::test(ViewVenta::class, ['record' => $venta->getRouteKey()])
+        ->callAction('anular', ['motivo' => ''])
+        ->assertHasActionErrors(['motivo']);
+
+    expect($venta->refresh()->estado)->toBe(EstadoVenta::Cobrada);
+});
+
 // ── El detalle ────────────────────────────────────────────────────────────
 
 it('el detalle muestra el desglose congelado al cobrar', function (): void {
@@ -190,6 +247,14 @@ it('el resumen suma lo cobrado y separa efectivo de tarjeta', function (): void 
         ->assertSee('2 ventas');
 });
 
+it('la tarjeta «Efectivo» cuenta lo que quedó, no lo que entregaron', function (): void {
+    unaVentaDelDia('54.00', [new PagoDeVenta(FormaPago::Efectivo, '60.00')]);
+
+    Livewire::test(VentasDelDiaWidget::class)
+        ->assertSee('L 54.00')
+        ->assertDontSee('L 60.00');
+});
+
 it('el resumen NO cuenta las anuladas', function (): void {
     $sesion = turnoAbierto();
 
@@ -205,15 +270,13 @@ it('el resumen NO cuenta las anuladas', function (): void {
         ->assertSee('1 venta anulada');
 });
 
-it('el resumen mide contra el día de caja, no contra el reloj (§7.5)', function (): void {
+it('el resumen cuenta lo cobrado HOY aunque el turno venga de ayer (§7.5)', function (): void {
     $sesion = turnoAbierto();
-    // La cafetería cerró a la 1 am: el turno sigue siendo el de ayer.
+    // El turno quedó abierto desde ayer: lo de hoy igual es de hoy.
     $sesion->update(['fecha_operacion' => Carbon::today()->subDay()->toDateString()]);
 
     unaVentaDelDia('77.00', sesion: $sesion->refresh());
 
-    // Medirlo con Carbon::today() partiría el día en dos justo antes del
-    // arqueo, y los números no cuadrarían con nada.
     Livewire::test(VentasDelDiaWidget::class)
         ->assertSee('L 77.00');
 });

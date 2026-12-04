@@ -80,7 +80,9 @@ class CajaSesionInfolist
                         ->label('Esperado')
                         ->weight('bold')
                         ->state(fn (CajaSesion $record): string => Dinero::formatear($record->efectivoEsperado()))
-                        ->helperText('Fondo + ventas en efectivo'),
+                        ->helperText(fn (CajaSesion $record): string => Dinero::esCero($record->total_devuelto ?? '0')
+                            ? 'Fondo + ventas en efectivo'
+                            : 'Fondo + ventas en efectivo − '.Dinero::formatear($record->total_devuelto).' devuelto'),
 
                     TextEntry::make('monto_contado')
                         ->label('Contado')

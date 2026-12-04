@@ -6,6 +6,9 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\Escritorio;
 use App\Models\BrandingSetting;
+use App\Models\Tienda;
+use App\Support\EspejoDeConsulta;
+use App\Support\Negocio;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -42,12 +45,29 @@ class AdminPanelProvider extends PanelProvider
             // Cada proyecto que herede la plantilla configura su logo,
             // favicon y color desde el panel sin tocar código.
             ->brandName(fn (): string => env('APP_BRAND_NAME', config('app.name', 'Olympo')))
-            ->brandLogo(fn (): ?string => self::brandingValue('logoUrl'))
+            // Sin logo subido, la marca es el nombre de la tienda con el sello
+            // del negocio (resources/views/filament/marca.blade.php).
+            ->brandLogo(fn (): string|View => self::brandingValue('logoUrl') ?? self::marcaDeLaTienda())
             ->darkModeBrandLogo(fn (): ?string => self::brandingValue('logoUrl'))
             ->brandLogoHeight('2.5rem')
             ->favicon(fn (): ?string => self::brandingValue('faviconUrl'))
+            // 14-oct-2026: tema propio (resources/css/filament/admin/theme.css).
+            // Neutros pizarra en vez del zinc de fábrica, y Manrope con cifras
+            // tabulares para que las columnas de lempiras se lean alineadas.
             ->colors([
                 'primary' => self::primaryColorPalette(),
+                'gray'    => Color::Slate,
+            ])
+            ->font('Manrope')
+            // El orden del menú es el del día de trabajo: vender, recibir
+            // mercadería, el catálogo, y la configuración al fondo.
+            ->navigationGroups([
+                'Operación',
+                'Inventario',
+                'Catálogo',
+                'Configuración',
+                'Administración',
+                'Sistema',
             ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\\Filament\\Pages')
@@ -79,7 +99,12 @@ class AdminPanelProvider extends PanelProvider
                 Authenticate::class,
             ])
             ->plugins([
-                FilamentShieldPlugin::make(),
+                // Sin esto el menú decía «Filament Shield»: el nombre del
+                // paquete a la vista de la dueña.
+                FilamentShieldPlugin::make()
+                    ->navigationGroup('Administración')
+                    ->navigationLabel('Roles y permisos')
+                    ->navigationSort(2),
             ])
             /*
              * Impresión sin salir de la pantalla: cualquier pantalla dispara
@@ -90,6 +115,15 @@ class AdminPanelProvider extends PanelProvider
             ->renderHook(
                 PanelsRenderHook::BODY_END,
                 fn (): View => view('filament.imprimir-documento'),
+            )
+            /*
+             * Copia de consulta en la nube (4-dic-2026): una franja arriba que
+             * dice que es una copia y de cuándo es el último dato. Sin ella, la
+             * dueña podría creer que lo que ve es la caja en vivo.
+             */
+            ->renderHook(
+                PanelsRenderHook::BODY_START,
+                fn (): string => EspejoDeConsulta::activo() ? view('filament.espejo-aviso')->render() : '',
             )
             ->databaseNotifications()
             ->databaseNotificationsPolling('30s')
@@ -113,6 +147,27 @@ class AdminPanelProvider extends PanelProvider
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /**
+     * La marca cuando no hay logo: nombre de la tienda y sello del negocio.
+     * Tolerante a errores por la misma razón que brandingValue(): durante el
+     * primer `migrate` las tablas todavía no existen.
+     */
+    private static function marcaDeLaTienda(): View
+    {
+        try {
+            $nombre = Tienda::query()->activas()->orderBy('id')->value('nombre');
+            $icono = Negocio::actual()->icono();
+        } catch (Throwable) {
+            $nombre = null;
+            $icono = 'heroicon-o-building-storefront';
+        }
+
+        return view('filament.marca', [
+            'nombre' => is_string($nombre) && $nombre !== '' ? $nombre : (string) config('app.name', 'Olympo POS'),
+            'icono'  => $icono,
+        ]);
     }
 
     /**

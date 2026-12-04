@@ -41,9 +41,15 @@ return [
         ],
 
         'public' => [
-            'driver'     => 'local',
-            'root'       => storage_path('app/public'),
-            'url'        => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
+            'driver' => 'local',
+            'root'   => storage_path('app/public'),
+            /*
+             * En la tienda (servidor local) el panel se abre desde la caja por
+             * localhost y desde el celular por la IP de la red: una URL
+             * absoluta deja el logo roto en uno de los dos. Allá se usa
+             * FILESYSTEM_PUBLIC_URL=/storage, relativa (3-dic-2026, §9.H #36).
+             */
+            'url'        => env('FILESYSTEM_PUBLIC_URL', rtrim(env('APP_URL', 'http://localhost'), '/').'/storage'),
             'visibility' => 'public',
             'throw'      => false,
             'report'     => false,

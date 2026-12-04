@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\Cantidad;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -31,7 +32,11 @@ use Illuminate\Support\Carbon;
  * @property string $costo Digitado a mano (C2)
  * @property string $tasa_isv
  * @property bool $controla_existencia
+ * @property int|null $variante_base_id Presentación que lleva la existencia (13-oct-2026)
+ * @property string $factor_base Cuántas de la base trae esta presentación
+ * @property string|null $existencia_minima Debajo de esto avisa por agotarse; null = sin aviso (3-dic-2026)
  * @property bool $activo
+ * @property-read Variante|null $base
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -52,7 +57,20 @@ class Variante extends Model
         'costo',
         'tasa_isv',
         'controla_existencia',
+        'variante_base_id',
+        'factor_base',
+        'existencia_minima',
         'activo',
+    ];
+
+    /**
+     * Defaults de la base que tienen que existir en memoria tras create()
+     * (§9.C6): KardexService lee el factor de una variante recién creada.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'factor_base' => '1.000',
     ];
 
     /**
@@ -68,6 +86,8 @@ class Variante extends Model
             'costo'               => 'decimal:4',
             'tasa_isv'            => 'decimal:4',
             'controla_existencia' => 'boolean',
+            'factor_base'         => 'decimal:3',
+            'existencia_minima'   => 'decimal:3',
             'activo'              => 'boolean',
         ];
     }
@@ -92,6 +112,60 @@ class Variante extends Model
         sort($ids);
 
         return implode('-', $ids);
+    }
+
+    /**
+     * La presentación de la que descuenta esta (13-oct-2026). El fardo de 24
+     * apunta a la Coca suelta; la Coca suelta no apunta a nada.
+     *
+     * @return BelongsTo<Variante, $this>
+     */
+    public function base(): BelongsTo
+    {
+        return $this->belongsTo(Variante::class, 'variante_base_id');
+    }
+
+    /**
+     * Las presentaciones que descuentan de esta.
+     *
+     * @return HasMany<Variante, $this>
+     */
+    public function presentaciones(): HasMany
+    {
+        return $this->hasMany(Variante::class, 'variante_base_id');
+    }
+
+    /**
+     * Cuánto trae esta presentación, con palabras: "12 unidades", "100
+     * libras". Null si no es empaque de otra. Necesita `producto.unidad`
+     * cargado; si no está, lo carga (un query).
+     */
+    public function contenidoEnTexto(): ?string
+    {
+        if ($this->variante_base_id === null) {
+            return null;
+        }
+
+        $unidad = $this->producto->unidad;
+
+        return $unidad instanceof Unidad
+            ? $unidad->enTexto($this->factor_base)
+            : Cantidad::formatear($this->factor_base);
+    }
+
+    /**
+     * La variante que lleva la existencia de esta: ella misma si no tiene
+     * base. El kardex siempre se escribe sobre ESTA.
+     */
+    public function varianteDeExistencia(): Variante
+    {
+        if ($this->variante_base_id === null) {
+            return $this;
+        }
+
+        $base = $this->base;
+
+        return $base instanceof Variante ? $base : $this;
     }
 
     /**

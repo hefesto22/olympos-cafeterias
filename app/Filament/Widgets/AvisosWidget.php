@@ -4,9 +4,18 @@ declare(strict_types=1);
 
 namespace App\Filament\Widgets;
 
+use App\Enums\ModoVenta;
+use App\Filament\Resources\Existencias\ExistenciaResource;
+use App\Filament\Resources\Lotes\LoteResource;
 use App\Models\Cai;
 use App\Models\CajaSesion;
+use App\Models\Existencia;
+use App\Models\Lote;
 use App\Models\Producto;
+use App\Models\Tienda;
+use App\Models\Variante;
+use App\Support\DiaDeCaja;
+use App\Support\Negocio;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -16,7 +25,7 @@ use Filament\Widgets\StatsOverviewWidget\Stat;
  *
  * ── Qué cuenta como aviso ────────────────────────────────────────────────
  * Solo cosas que se acaban o que frenan la operación: el turno sin abrir, el
- * CAI por agotarse, las fotos que faltan. Nada de métricas: esas están abajo
+ * CAI por agotarse, las fotos o los códigos que faltan. Nada de métricas: esas están abajo
  * y no piden nada.
  *
  * Un aviso que no se puede accionar es ruido, y el ruido enseña a ignorar el
@@ -30,7 +39,7 @@ class AvisosWidget extends StatsOverviewWidget
 
     protected function getColumns(): int
     {
-        return 3;
+        return Negocio::actual()->usa('inventario') ? 4 : 3;
     }
 
     /**
@@ -38,11 +47,101 @@ class AvisosWidget extends StatsOverviewWidget
      */
     protected function getStats(): array
     {
-        return [
+        $avisos = [
             $this->turno(),
             $this->cai(),
-            $this->fotos(),
+            $this->hayCajaDeTarjetas() ? $this->fotos() : $this->codigos(),
         ];
+
+        if (Negocio::actual()->usa('inventario')) {
+            $avisos[] = $this->inventario();
+
+            $vencimientos = $this->vencimientos();
+
+            if ($vencimientos instanceof Stat) {
+                $avisos[] = $vencimientos;
+            }
+        }
+
+        return $avisos;
+    }
+
+    /**
+     * Lotes vencidos o que vencen en 30 días (4-dic-2026). Solo aparece si
+     * hay algo: una tienda sin perecederos no tiene por qué ver la tarjeta.
+     */
+    private function vencimientos(): ?Stat
+    {
+        $vencidos = Lote::query()->vencidos()->count();
+        $porVencer = Lote::query()->porVencer()->count();
+
+        if ($vencidos + $porVencer === 0) {
+            return null;
+        }
+
+        $descripcion = implode(' · ', array_filter([
+            $vencidos > 0 ? self::cuantos($vencidos, 'lote vencido', 'lotes vencidos') : null,
+            $porVencer > 0 ? self::cuantos($porVencer, 'vence en 30 días', 'vencen en 30 días') : null,
+        ]));
+
+        return Stat::make('Vencimientos', (string) ($vencidos + $porVencer))
+            ->description($descripcion)
+            ->descriptionIcon('heroicon-m-calendar-days')
+            ->color($vencidos > 0 ? 'danger' : 'warning')
+            ->url(LoteResource::getUrl('index'));
+    }
+
+    /**
+     * El inventario en una tarjeta: lo vendido sin existencia (13-oct-2026),
+     * lo agotado y lo que bajó del mínimo (3-dic-2026, supermercado).
+     *
+     * Manda lo más grave: vender sin existencia descuadra el kardex; un
+     * agotado ya es venta perdida; por agotarse es la hora de pedir. Lo demás
+     * va en la descripción, para que nada se esconda detrás de otra cosa. El
+     * clic lleva a Existencias con el filtro puesto.
+     */
+    private function inventario(): Stat
+    {
+        $porRevisar = Existencia::query()->porRevisar()->count();
+        $agotados = Existencia::query()->agotadas()->count();
+        $porAgotarse = Existencia::query()->porAgotarse()->count();
+
+        if ($porRevisar + $agotados + $porAgotarse === 0) {
+            return Stat::make('Inventario', 'Cuadra')
+                ->description('Nada agotado ni debajo del mínimo')
+                ->descriptionIcon('heroicon-m-archive-box')
+                ->color('success');
+        }
+
+        $partes = [
+            'revisar'      => $porRevisar > 0 ? self::cuantos($porRevisar, 'por revisar', 'por revisar') : null,
+            'agotados'     => $agotados > 0 ? self::cuantos($agotados, 'agotado', 'agotados') : null,
+            'por_agotarse' => $porAgotarse > 0 ? self::cuantos($porAgotarse, 'por agotarse', 'por agotarse') : null,
+        ];
+        $partes = array_filter($partes);
+        $principal = (string) array_key_first($partes);
+        $titulo = (string) array_shift($partes);
+
+        $descripcion = $partes !== []
+            ? implode(' · ', $partes)
+            : match ($principal) {
+                'revisar'  => 'Se vendió sin existencia: contá y ajustá',
+                'agotados' => 'Se terminaron: hay que pedir',
+                default    => 'Bajaron del mínimo: es hora de pedir',
+            };
+
+        return Stat::make('Inventario', $titulo)
+            ->description($descripcion)
+            ->descriptionIcon($principal === 'por_agotarse' ? 'heroicon-m-bell-alert' : 'heroicon-m-exclamation-triangle')
+            ->color($principal === 'por_agotarse' ? 'warning' : 'danger')
+            ->url(ExistenciaResource::getUrl('index', [
+                'filters' => [$principal === 'revisar' ? 'por_revisar' : $principal => ['isActive' => true]],
+            ]));
+    }
+
+    private static function cuantos(int $n, string $uno, string $varios): string
+    {
+        return $n === 1 ? "1 {$uno}" : "{$n} {$varios}";
     }
 
     private function turno(): Stat
@@ -57,6 +156,18 @@ class AvisosWidget extends StatsOverviewWidget
                 ->color('warning');
         }
 
+        /*
+         * §8.4: el panel alerta el turno que quedó abierto de un día
+         * anterior. Las ventas ya salen con la fecha de hoy, pero el arqueo
+         * va a juntar varios días hasta que alguien lo cierre.
+         */
+        if (DiaDeCaja::turnoViejo($abierta)) {
+            return Stat::make('Caja', 'Abierta desde el '.$abierta->abierta_en->format('d/m'))
+                ->description('Cerrá el turno: el arqueo está juntando más de un día')
+                ->descriptionIcon('heroicon-m-exclamation-triangle')
+                ->color('warning');
+        }
+
         return Stat::make('Caja', 'Abierta')
             ->description($abierta->usuario->name.' · desde las '.$abierta->abierta_en->format('H:i'))
             ->descriptionIcon('heroicon-m-lock-open')
@@ -65,7 +176,7 @@ class AvisosWidget extends StatsOverviewWidget
 
     private function cai(): Stat
     {
-        $cai = Cai::query()->activos()->first();
+        $cai = Cai::query()->where('uso', 'factura')->activos()->first();
 
         if (! $cai instanceof Cai) {
             /*
@@ -103,15 +214,61 @@ class AvisosWidget extends StatsOverviewWidget
             ->color($cai->porAgotarse() || $dias <= 30 ? 'warning' : 'success');
     }
 
+    private function hayCajaDeTarjetas(): bool
+    {
+        return Tienda::query()
+            ->activas()
+            ->where('modo_venta', ModoVenta::Menu->value)
+            ->exists();
+    }
+
+    /**
+     * Caja de escáner (13-oct-2026): lo que frena la fila no es la foto, es
+     * el producto SIN código. Se cobra buscándolo por nombre, con la clienta
+     * esperando. Lo que se vende por libra no cuenta: ese se busca por nombre
+     * a propósito.
+     */
+    private function codigos(): Stat
+    {
+        $sinCodigo = Variante::query()
+            ->where('activo', true)
+            ->whereDoesntHave('codigosBarra')
+            ->whereHas('producto', fn ($q) => $q->where('activo', true)
+                ->whereHas('unidad', fn ($u) => $u->where('permite_fraccion', false)))
+            ->count();
+
+        if ($sinCodigo === 0) {
+            return Stat::make('Códigos de barras', 'Completo')
+                ->description('Todo lo empacado se cobra escaneando')
+                ->descriptionIcon('heroicon-m-qr-code')
+                ->color('success');
+        }
+
+        return Stat::make('Códigos de barras', $sinCodigo === 1 ? '1 sin código' : "{$sinCodigo} sin código")
+            ->description('Se cobran buscando por nombre: escaneá el empaque en Productos')
+            ->descriptionIcon('heroicon-m-qr-code')
+            ->color('warning');
+    }
+
     private function fotos(): Stat
     {
+        $catalogo = Negocio::actual()->texto('catalogo');
+
+        /*
+         * Con caja de tarjetas, la foto sale en CADA producto de la pantalla
+         * de venta: todos cuentan. (Con caja de escáner este aviso no sale:
+         * ahí lo que frena la fila es el código, ver codigos().)
+         */
+        $hayCajaDeTarjetas = $this->hayCajaDeTarjetas();
+
         $sinFoto = Producto::query()
             ->activos()
+            ->when(! $hayCajaDeTarjetas, fn ($q) => $q->where('publicar_en_catalogo', true))
             ->whereDoesntHave('imagenPrincipal')
             ->count();
 
         if ($sinFoto === 0) {
-            return Stat::make('Fotos del menú', 'Completo')
+            return Stat::make("Fotos del {$catalogo}", 'Completo')
                 ->description('Todos los productos activos tienen foto')
                 ->descriptionIcon('heroicon-m-camera')
                 ->color('success');
@@ -123,8 +280,10 @@ class AvisosWidget extends StatsOverviewWidget
          * Se arregla subiendo una imagen, y nadie lo nota hasta que alguien
          * lo dice.
          */
-        return Stat::make('Fotos del menú', $sinFoto === 1 ? '1 producto' : "{$sinFoto} productos")
-            ->description('Sin foto: se ven con una inicial en la venta y en el menú')
+        return Stat::make("Fotos del {$catalogo}", $sinFoto === 1 ? '1 producto' : "{$sinFoto} productos")
+            ->description($hayCajaDeTarjetas
+                ? "Sin foto: se ven con una inicial en la venta y en el {$catalogo}"
+                : "Sin foto: publicados en el {$catalogo} digital con una inicial")
             ->descriptionIcon('heroicon-m-camera')
             ->color('warning');
     }

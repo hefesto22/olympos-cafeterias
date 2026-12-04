@@ -69,6 +69,18 @@ it('imprime el número, el desglose y el total', function (): void {
         ->assertSee('Vuelto');
 });
 
+it('dice lo que la clienta entregó y el vuelto, aunque el pago guarde lo que quedó', function (): void {
+    $this->actingAs(elCajero());
+
+    $venta = ventaDePrueba(precio: '54.00');   // pagada con 60.00
+
+    expect((string) $venta->pagos()->sole()->monto)->toBe('54.00');
+
+    $this->get(route('venta.ticket', $venta))
+        ->assertOk()
+        ->assertSeeInOrder(['Efectivo', '60.00', 'Vuelto', '6.00']);
+});
+
 it('avisa que NO da crédito fiscal mientras el CAI esté apagado (§8.5)', function (): void {
     $this->actingAs(elCajero());
 

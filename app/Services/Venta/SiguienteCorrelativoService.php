@@ -93,7 +93,17 @@ final class SiguienteCorrelativoService
     public function configurarTodos(Tienda $tienda): void
     {
         foreach (TipoCorrelativo::cases() as $tipo) {
-            $this->configurar($tienda, $tipo, prefijo: $tienda->codigo);
+            // La devolución lleva su propio prefijo (4-dic-2026): con el de la
+            // tienda, "PRINCIPAL-000012" sería igual a un ticket. El prefijo
+            // admite 12 caracteres: «D-» más el código, recortado.
+            $prefijo = $tipo === TipoCorrelativo::Devolucion ? self::prefijoDeDevolucion($tienda->codigo) : $tienda->codigo;
+
+            $this->configurar($tienda, $tipo, prefijo: $prefijo);
         }
+    }
+
+    public static function prefijoDeDevolucion(string $codigoTienda): string
+    {
+        return 'D-'.mb_substr($codigoTienda, 0, 10);
     }
 }

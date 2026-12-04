@@ -52,4 +52,29 @@ final class VentaException extends GrupoOlympoException
     {
         return new self('Un borrador no se anula: se descarta.');
     }
+
+    public static function tieneDevoluciones(string $numero): self
+    {
+        return new self("La venta {$numero} ya tiene devoluciones: lo que queda se devuelve, no se anula.");
+    }
+
+    public static function soloCobradasSeDevuelven(): self
+    {
+        return new self('Solo se puede devolver de una venta cobrada.');
+    }
+
+    public static function devolucionVacia(): self
+    {
+        return new self('Escribí cuánto se devuelve de al menos un producto.');
+    }
+
+    public static function devolucionSinMotivo(): self
+    {
+        return new self('Para devolver hay que escribir el motivo.');
+    }
+
+    public static function devuelveDeMas(string $producto, string $disponible): self
+    {
+        return new self("De «{$producto}» solo se pueden devolver {$disponible}.");
+    }
 }

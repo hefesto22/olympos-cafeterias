@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Catalogo;
 
+use App\Domain\Exceptions\InventarioException;
 use App\Models\AtributoValor;
+use App\Models\Existencia;
 use App\Models\Producto;
 use App\Models\Variante;
+use App\Support\Cantidad;
+use App\Support\Dinero;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -98,6 +102,60 @@ final class GenerarVariantesService
         }
 
         return $filas;
+    }
+
+    /**
+     * Engancha una presentación a la variante de la que descuenta: el fardo
+     * de 24 a la Coca suelta (13-oct-2026). `$base` null = lleva su propia
+     * existencia.
+     *
+     * Reglas que la base de datos no puede ver sola:
+     *   · la base es del MISMO producto;
+     *   · un solo nivel: la base no tiene base, y una variante que ya es base
+     *     de otras no puede pasar a descontar de una tercera;
+     *   · una variante con existencia propia no se engancha: esas unidades
+     *     quedarían huérfanas. Primero se ajustan a cero.
+     */
+    public function enlazarPresentacion(Variante $variante, ?Variante $base, string $factor = '1'): void
+    {
+        $nombre = trim(($variante->producto->nombre ?? '').' '.($variante->nombre_variante ?? ''));
+
+        if (! $base instanceof Variante) {
+            if ($variante->variante_base_id !== null) {
+                $variante->update(['variante_base_id' => null, 'factor_base' => '1']);
+            }
+
+            return;
+        }
+
+        $factorLeido = Cantidad::leer($factor);
+
+        $razon = match (true) {
+            $base->is($variante)                          => 'no puede descontar de sí misma.',
+            $base->producto_id !== $variante->producto_id => 'es de otro producto.',
+            $base->variante_base_id !== null              => 'esa presentación ya descuenta de otra; se engancha a la que lleva la existencia.',
+            $variante->presentaciones()->exists()         => 'otras presentaciones ya descuentan de esta.',
+            $factorLeido === null                         => 'la cantidad que trae tiene que ser mayor que cero.',
+            default                                       => null,
+        };
+
+        if ($razon !== null) {
+            throw InventarioException::baseInvalida($nombre, $razon);
+        }
+
+        $conExistenciaPropia = $variante->variante_base_id === null && Existencia::query()
+            ->where('variante_id', $variante->id)
+            ->where('cantidad', '!=', 0)
+            ->exists();
+
+        if ($conExistenciaPropia) {
+            throw InventarioException::baseInvalida($nombre, 'tiene existencia propia. Ajustala a cero antes de engancharla.');
+        }
+
+        $variante->update([
+            'variante_base_id' => $base->id,
+            'factor_base'      => Dinero::redondear((string) $factorLeido, Cantidad::ESCALA),
+        ]);
     }
 
     /**

@@ -86,8 +86,13 @@ class AdminUserSeeder extends Seeder
         // ─── Sincroniza TODOS los permisos al rol super_admin ───────────────
         // shield:super-admin asigna el rol y sincroniza el set completo de
         // permisos generados, garantizando que el super-admin vea TODO.
+        // --panel explícito: sin él, Shield PREGUNTA cuál panel, y en una
+        // instalación desatendida (el kit de Windows) eso revienta con
+        // NonInteractiveValidationException (3-dic-2026).
         Artisan::call('shield:super-admin', [
-            '--user' => $admin->id,
+            '--user'           => $admin->id,
+            '--panel'          => 'admin',
+            '--no-interaction' => true,
         ]);
 
         $this->command?->info('✓ Shield configurado. Super-admin tiene todos los permisos.');

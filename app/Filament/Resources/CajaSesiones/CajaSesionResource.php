@@ -6,6 +6,7 @@ namespace App\Filament\Resources\CajaSesiones;
 
 use App\Filament\Resources\CajaSesiones\Pages\ListCajaSesiones;
 use App\Filament\Resources\CajaSesiones\Pages\ViewCajaSesion;
+use App\Filament\Resources\CajaSesiones\RelationManagers\VentasRelationManager;
 use App\Filament\Resources\CajaSesiones\Schemas\CajaSesionInfolist;
 use App\Filament\Resources\CajaSesiones\Tables\CajaSesionesTable;
 use App\Models\CajaSesion;
@@ -38,6 +39,9 @@ class CajaSesionResource extends Resource
     protected static ?string $modelLabel = 'Corte de caja';
 
     protected static ?string $pluralModelLabel = 'Cortes de caja';
+
+    // Sin esto Filament titula «Cortes De Caja» (14-oct-2026).
+    protected static bool $hasTitleCaseModelLabel = false;
 
     protected static ?int $navigationSort = 2;
 
@@ -79,6 +83,17 @@ class CajaSesionResource extends Resource
         return [
             'index' => ListCajaSesiones::route('/'),
             'view'  => ViewCajaSesion::route('/{record}'),
+        ];
+    }
+
+    /**
+     * Las ventas del turno, debajo del corte (14-oct-2026): es donde se busca
+     * el ticket cuando el arqueo no cuadra.
+     */
+    public static function getRelations(): array
+    {
+        return [
+            VentasRelationManager::class,
         ];
     }
 

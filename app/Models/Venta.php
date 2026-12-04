@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\EstadoVenta;
+use App\Support\Dinero;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -169,11 +170,31 @@ class Venta extends Model
     }
 
     /**
+     * @return HasMany<Devolucion, $this>
+     */
+    public function devoluciones(): HasMany
+    {
+        return $this->hasMany(Devolucion::class);
+    }
+
+    /**
      * @return HasMany<PagoVenta, $this>
      */
     public function pagos(): HasMany
     {
         return $this->hasMany(PagoVenta::class);
+    }
+
+    /**
+     * El vuelto que se dio al cobrar: lo entregado menos lo que quedó en la
+     * caja, sumado por pago (14-oct-2026). Sale de los pagos y no de una
+     * columna aparte para que no haya dos números que puedan contradecirse.
+     */
+    public function vuelto(): string
+    {
+        return Dinero::redondear(Dinero::sumar('0', ...$this->pagos
+            ->map(static fn (PagoVenta $pago): string => $pago->vuelto())
+            ->all()));
     }
 
     /**

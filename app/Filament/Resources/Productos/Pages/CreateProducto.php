@@ -9,11 +9,33 @@ use App\Models\Producto;
 use App\Models\Tienda;
 use App\Services\Catalogo\GuardarImagenesService;
 use App\Services\Catalogo\GuardarMatrizVariantesService;
+use Filament\Actions\Action;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateProducto extends CreateRecord
 {
     protected static string $resource = ProductoResource::class;
+
+    protected static ?string $title = 'Nuevo producto';
+
+    public function getBreadcrumb(): string
+    {
+        return 'Nuevo';
+    }
+
+    protected function getCreateFormAction(): Action
+    {
+        return parent::getCreateFormAction()->label('Guardar producto');
+    }
+
+    /**
+     * Cargar el catálogo es cargar cuarenta productos seguidos: el segundo
+     * botón deja el formulario listo para el siguiente.
+     */
+    protected function getCreateAnotherFormAction(): Action
+    {
+        return parent::getCreateAnotherFormAction()->label('Guardar y cargar otro');
+    }
 
     /**
      * D7: el valor inicial de "publicar en el menú" lo decide la tienda, no un

@@ -21,6 +21,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\CatalogoPublicoController;
 use App\Http\Controllers\CorteDeCajaController;
+use App\Http\Controllers\DevolucionController;
 use App\Http\Controllers\TicketController;
 use Illuminate\Support\Facades\Route;
 
@@ -68,3 +69,10 @@ Route::middleware('auth')
 Route::middleware('auth')
     ->get('/corte-de-caja/{sesion}', [CorteDeCajaController::class, 'mostrar'])
     ->name('caja.corte');
+
+/*
+ * Devolución / nota de crédito (4-dic-2026). Mismo criterio que el ticket.
+ */
+Route::middleware('auth')
+    ->get('/devolucion/{devolucion}', [DevolucionController::class, 'mostrar'])
+    ->name('venta.devolucion');

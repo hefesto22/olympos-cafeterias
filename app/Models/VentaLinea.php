@@ -84,6 +84,30 @@ class VentaLinea extends Model
     }
 
     /**
+     * @return HasMany<DevolucionLinea, $this>
+     */
+    public function devoluciones(): HasMany
+    {
+        return $this->hasMany(DevolucionLinea::class);
+    }
+
+    /**
+     * Lo que ya se devolvió de esta línea (4-dic-2026).
+     */
+    public function cantidadDevuelta(): string
+    {
+        return Dinero::redondear((string) $this->devoluciones()->sum('cantidad'), 3);
+    }
+
+    /**
+     * Lo que todavía se puede devolver.
+     */
+    public function cantidadDevolvible(): string
+    {
+        return Dinero::redondear(Dinero::restar($this->cantidad, $this->cantidadDevuelta()), 3);
+    }
+
+    /**
      * @return HasMany<VentaLineaModificador, $this>
      */
     public function modificadores(): HasMany

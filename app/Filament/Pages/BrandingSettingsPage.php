@@ -6,6 +6,7 @@ namespace App\Filament\Pages;
 
 use App\Models\BrandingSetting;
 use App\Support\ImageOptimizer;
+use BackedEnum;
 use BezhanSalleh\FilamentShield\Support\Utils;
 use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\FileUpload;
@@ -13,6 +14,7 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 /**
@@ -30,6 +32,8 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 class BrandingSettingsPage extends Page
 {
     protected string $view = 'filament.pages.branding-settings';
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedSwatch;
 
     public function getTitle(): string
     {

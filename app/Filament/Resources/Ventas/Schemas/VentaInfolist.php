@@ -6,9 +6,11 @@ namespace App\Filament\Resources\Ventas\Schemas;
 
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
+use App\Models\PagoVenta;
 use App\Models\Venta;
 use App\Models\VentaLinea;
 use App\Models\VentaLineaModificador;
+use App\Support\Cantidad;
 use App\Support\Dinero;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
@@ -40,10 +42,11 @@ class VentaInfolist
                         ->copyable(),
 
                     TextEntry::make('fecha_operacion')
-                        ->label('Día de caja')
+                        ->label('Fecha')
                         ->date('d/m/Y')
-                        // §7.5: el día que abrió el turno, no el del reloj.
-                        ->helperText('Día de operación de la caja'),
+                        // El día real del cobro (14-oct-2026). El arqueo va
+                        // por turno; la fecha es la del calendario.
+                        ->helperText(fn (Venta $record): string => 'Turno #'.$record->caja_sesion_id),
 
                     TextEntry::make('cobrada_en')
                         ->label('Cobrada')
@@ -118,7 +121,8 @@ class VentaInfolist
                             TextEntry::make('cantidad')
                                 ->label('Cant.')
                                 ->alignEnd()
-                                ->formatStateUsing(fn (mixed $state): string => (string) (int) $state),
+                                // 1.5 lb de frijol es 1.5, no 1 (13-oct-2026).
+                                ->formatStateUsing(fn (mixed $state): string => Cantidad::formatear($state)),
 
                             TextEntry::make('total_linea')
                                 ->label('Total')
@@ -170,7 +174,16 @@ class VentaInfolist
                                     ->label('Monto')
                                     ->alignEnd()
                                     ->weight('bold')
-                                    ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
+                                    ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state))
+                                    /*
+                                     * El monto es lo que quedó en la caja
+                                     * (14-oct-2026). Si hubo vuelto se dice
+                                     * cuánto entregó: es lo que la clienta
+                                     * recuerda cuando vuelve a reclamar.
+                                     */
+                                    ->helperText(fn (PagoVenta $record): ?string => Dinero::esCero($record->vuelto())
+                                        ? null
+                                        : 'Entregó '.Dinero::formatear($record->entregado()).' · vuelto '.Dinero::formatear($record->vuelto())),
                                 TextEntry::make('referencia')
                                     ->label('Referencia')
                                     ->placeholder('—')

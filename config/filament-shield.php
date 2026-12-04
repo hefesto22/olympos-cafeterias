@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 use App\Filament\Pages\Escritorio;
+use App\Filament\Pages\TipoDeNegocioPage;
 use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
 use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
@@ -81,7 +82,12 @@ return [
         'enabled'         => true,
         'name'            => 'super_admin',
         'define_via_gate' => true,
-        'intercept_gate'  => 'before',
+        /*
+         * En la copia de consulta (POS_ESPEJO) el super_admin va DESPUÉS:
+         * así la negación de escrituras de AppServiceProvider también le
+         * aplica (4-dic-2026). Tiene todos los permisos asignados igual.
+         */
+        'intercept_gate' => env('POS_ESPEJO', false) ? 'after' : 'before',
     ],
 
     /*
@@ -212,6 +218,13 @@ return [
              * dejar a alguien recién logueado mirando una pantalla vacía.
              */
             Escritorio::class,
+
+            /*
+             * Solo super_admin, por canAccess(). Un permiso asignable desde la
+             * UI de roles no serviría de nada y haría creer que la dueña puede
+             * cambiar el tipo de negocio (13-oct-2026).
+             */
+            TipoDeNegocioPage::class,
         ],
     ],
 
@@ -254,6 +267,16 @@ return [
          * una venta ya emitida es de la dueña.
          */
         'Anular:Venta' => 'Anular una venta cobrada',
+
+        // Inventario y gastos (13-oct-2026): mismas reglas que la venta. Lo
+        // registrado no se edita; se anula o se ajusta con motivo.
+        'Anular:Entrada'     => 'Anular una entrada de mercadería',
+        'Ajustar:Existencia' => 'Ajustar la existencia a lo contado',
+        'Anular:Gasto'       => 'Anular un gasto registrado',
+
+        // Devolver parte de una venta (4-dic-2026): saca efectivo de la caja
+        // y, con factura, emite nota de crédito. Es de la dueña.
+        'Devolver:Venta' => 'Devolver productos de una venta',
     ],
 
     /*

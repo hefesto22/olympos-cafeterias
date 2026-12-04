@@ -6,9 +6,10 @@ namespace App\Filament\Widgets;
 
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
-use App\Models\CajaSesion;
+use App\Models\Devolucion;
 use App\Models\PagoVenta;
 use App\Models\Venta;
+use App\Support\DiaDeCaja;
 use App\Support\Dinero;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\StatsOverviewWidget;
@@ -18,11 +19,10 @@ use Illuminate\Support\Carbon;
 /**
  * Las cinco cifras del día, arriba del historial de ventas.
  *
- * ── "Hoy" es el DÍA DE CAJA, no el del reloj (§7.5) ──────────────────────
- * Si hay un turno abierto, se usa SU fecha de operación. Una cafetería que
- * cierra a la 1 am tiene ventas de madrugada que pertenecen al día anterior:
- * medirlas contra `Carbon::today()` partiría el día en dos justo cuando la
- * cajera está por hacer el arqueo, y los números no cuadrarían con nada.
+ * ── "Hoy" es el día real (§7.5, 14-oct-2026) ─────────────────────────────
+ * Cada venta lleva el día en que se cobró, y este widget cuenta el de hoy,
+ * con la misma fuente que el filtro de la tabla (App\Support\DiaDeCaja). El
+ * arqueo, que es por turno, vive en Cortes de caja.
  *
  * ── Solo cuenta lo COBRADO ───────────────────────────────────────────────
  * Las anuladas se muestran aparte y no suman. El total de este widget tiene
@@ -69,6 +69,10 @@ class VentasDelDiaWidget extends StatsOverviewWidget
 
         $ayer = $this->totalDelDia(Carbon::parse($dia)->subDay()->toDateString());
 
+        // Lo devuelto en efectivo hoy salió de la caja (4-dic-2026).
+        $devuelto = Dinero::redondear((string) Devolucion::query()->whereDate('fecha_operacion', $dia)->sum('total'));
+        $efectivo = Dinero::redondear(Dinero::restar($porForma[FormaPago::Efectivo->value], $devuelto));
+
         return [
             Stat::make('Vendido hoy', Dinero::formatear($total))
                 /*
@@ -83,8 +87,10 @@ class VentasDelDiaWidget extends StatsOverviewWidget
                 ->chart($this->ultimosSieteDias($dia))
                 ->color('success'),
 
-            Stat::make('Efectivo', Dinero::formatear($porForma[FormaPago::Efectivo->value]))
-                ->description('Lo que debería estar en la caja, más el fondo')
+            Stat::make('Efectivo', Dinero::formatear($efectivo))
+                ->description(Dinero::esCero($devuelto)
+                    ? 'Lo que debería estar en la caja, más el fondo'
+                    : 'Ya restados '.Dinero::formatear($devuelto).' devueltos; más el fondo')
                 ->descriptionIcon('heroicon-m-banknotes'),
 
             Stat::make('Tarjeta', Dinero::formatear($porForma[FormaPago::Tarjeta->value]))
@@ -171,15 +177,12 @@ class VentasDelDiaWidget extends StatsOverviewWidget
     }
 
     /**
-     * El día que manda: el del turno abierto si lo hay, y si no el de hoy.
+     * Hoy. La misma fuente que el filtro de la tabla de abajo: si no, las
+     * tarjetas y el listado cuentan días distintos (14-oct-2026).
      */
     private function diaDeCaja(): string
     {
-        $abierta = CajaSesion::query()->abiertas()->first();
-
-        return $abierta instanceof CajaSesion
-            ? $abierta->fecha_operacion->toDateString()
-            : Carbon::today()->toDateString();
+        return DiaDeCaja::actual();
     }
 
     /**

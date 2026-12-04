@@ -31,9 +31,13 @@ use Illuminate\Support\Facades\DB;
 final class AsignarNumeroFiscalService
 {
     /**
+     * `$uso`: 'factura' o 'nota_credito' (4-dic-2026). El SAR autoriza un
+     * CAI por tipo de documento: la nota de crédito no sale del rango de las
+     * facturas.
+     *
      * @return array{cai: Cai, numero: string}
      */
-    public function tomar(Tienda $tienda, ?Carbon $fechaOperacion = null): array
+    public function tomar(Tienda $tienda, ?Carbon $fechaOperacion = null, string $uso = 'factura'): array
     {
         /*
          * Mismo guardarraíl que SiguienteCorrelativoService: sin transacción,
@@ -46,6 +50,7 @@ final class AsignarNumeroFiscalService
 
         $cai = Cai::query()
             ->where('tienda_id', $tienda->id)
+            ->where('uso', $uso)
             ->activos()
             ->lockForUpdate()
             ->first();
@@ -78,8 +83,8 @@ final class AsignarNumeroFiscalService
      * El CAI vigente de la tienda, o null. Es lo que consultan el panel y los
      * avisos de "se está acabando" — nunca consume nada.
      */
-    public function activoDe(Tienda $tienda): ?Cai
+    public function activoDe(Tienda $tienda, string $uso = 'factura'): ?Cai
     {
-        return Cai::query()->where('tienda_id', $tienda->id)->activos()->first();
+        return Cai::query()->where('tienda_id', $tienda->id)->where('uso', $uso)->activos()->first();
     }
 }

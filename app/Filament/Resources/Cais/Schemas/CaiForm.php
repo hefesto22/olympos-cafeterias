@@ -63,6 +63,19 @@ class CaiForm
                 ->description('Los tres segmentos arman el número fiscal junto al correlativo: 000-001-01-00000001.')
                 ->icon('heroicon-o-hashtag')
                 ->schema([
+                    /*
+                     * El SAR autoriza un CAI por TIPO de documento (4-dic-2026):
+                     * las notas de crédito de las devoluciones salen de su propio
+                     * rango, no del de las facturas.
+                     */
+                    Select::make('uso')
+                        ->label('Para qué documento')
+                        ->options(['factura' => 'Facturas', 'nota_credito' => 'Notas de crédito (devoluciones)'])
+                        ->default('factura')
+                        ->required()
+                        ->native(false)
+                        ->helperText('Puede haber uno activo de cada tipo.'),
+
                     Grid::make(3)->schema([
                         TextInput::make('establecimiento')
                             ->label('Establecimiento')
@@ -88,7 +101,7 @@ class CaiForm
                             ->mask('99')
                             ->default('01')
                             ->rules(['regex:/^[0-9]{2}$/'])
-                            ->helperText('01 = factura.'),
+                            ->helperText('El del documento que autorizó el SAR (01 = factura).'),
                     ]),
                 ]),
 
@@ -132,7 +145,7 @@ class CaiForm
                         // Lo hace cumplir un índice único parcial en la base:
                         // dos CAI activos serían dos series corriendo a la vez
                         // y números repetidos ante el SAR.
-                        ->helperText('Solo puede haber UN CAI activo por tienda. Los vencidos se conservan apagados para poder reimprimir sus facturas.'),
+                        ->helperText('Uno activo por tipo de documento. Los vencidos se conservan apagados para poder reimprimir.'),
                 ]),
         ]);
     }
