@@ -87,6 +87,15 @@ while ($true) {
 }
 
 Write-Host ''
+Write-Host '    Actualizaciones automáticas (usuario y clave de esta tienda en el VPS)'
+$actualizacionesUsuario = Preguntar 'Usuario (Enter = configurarlas después)'
+$actualizacionesClave = ''
+if ($actualizacionesUsuario -ne '') {
+    $segura = Read-Host '    Clave' -AsSecureString
+    $actualizacionesClave = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($segura))
+}
+
+Write-Host ''
 $respuesta = (Read-Host '    ¿Crear usuarios de prueba (1 administrador y 2 cajeros)? [s/N]').Trim().ToLower()
 $conUsuariosDePrueba = ($respuesta -eq 's' -or $respuesta -eq 'si' -or $respuesta -eq 'sí')
 
@@ -196,6 +205,18 @@ Write-Host " Usuario:         $adminCorreo"
 Write-Host ''
 Write-Host ' Siguiente: en la sesión de Windows de la CAJA, correr 3-caja.ps1'
 Write-Host ''
+
+# Actualizaciones automáticas (5-dic-2026). Si falla la conexión, el sistema
+# queda instalado igual: se configuran después con actualizador.ps1 -Configurar.
+if ($actualizacionesUsuario -ne '') {
+    try {
+        & "$KitDir\actualizador.ps1" -Configurar -Url 'https://actualizaciones.olympohn.com' -Usuario $actualizacionesUsuario -Clave $actualizacionesClave
+    }
+    catch {
+        Aviso "Actualizaciones sin configurar: $($_.Exception.Message)"
+        Aviso 'Después: powershell -ExecutionPolicy Bypass -File C:\olympo\kit\actualizador.ps1 -Configurar'
+    }
+}
 
 # Al final, para que la clave quede a la vista (5-dic-2026).
 if ($conUsuariosDePrueba) {

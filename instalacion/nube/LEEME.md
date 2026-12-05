@@ -83,6 +83,16 @@ ln -s /etc/nginx/sites-available/olympo-espejo-cololaca /etc/nginx/sites-enabled
 
 La dueña entra con **su mismo usuario y contraseña de la tienda**: los usuarios también llegan por la copia. La cajera no puede entrar a la copia.
 
+## Actualizaciones automáticas (5-dic-2026)
+
+Las tiendas bajan las versiones nuevas de `https://actualizaciones.olympohn.com` (registro DNS `A` al VPS). En la Mac, una vez por tienda:
+
+```bash
+cd ~/Herd/punto-de-venta-olympos && scp instalacion/nube/servidor-actualizaciones.sh root@VPS:/root/ && ssh -t root@VPS 'bash /root/servidor-actualizaciones.sh cololaca'
+```
+
+Crea `/var/www/olympo-actualizaciones`, la clave de esa tienda (la muestra una sola vez), el sitio en Nginx con usuario y clave, y el HTTPS si el DNS ya responde (si no, correrlo otra vez después: no cambia la clave). Si `nginx -t` falla con el sitio nuevo, lo quita y no recarga: los demás sitios del VPS no se tocan. Las versiones las sube `instalacion/publicar.sh` desde la Mac.
+
 ## Cuando se actualiza la tienda
 
 1. Primero la tienda (`actualizar.ps1`, que ya publica las tablas nuevas).

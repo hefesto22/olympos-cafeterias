@@ -167,7 +167,38 @@ Start-Service OlympoApache, OlympoCola
 Remove-Item C:\olympo\actualizando.txt
 ```
 
-## Actualizar a una versión nueva
+## Actualizaciones automáticas (5-dic-2026)
+
+En la Mac, cada versión:
+
+```bash
+cd ~/Herd/punto-de-venta-olympos && bash instalacion/empaquetar.sh && bash instalacion/publicar.sh
+```
+
+`publicar.sh` firma el zip con la llave que solo está en la Mac (`~/.olympo`) y lo sube al VPS. La tarea **Olympo - Actualizador** de cada tienda revisa cada 30 minutos, baja la versión nueva sin detener nada, **verifica la firma y el SHA-256**, y la instala:
+
+- de noche (9 p. m. a 6 a. m.) o en la primera hora después de prender la PC, y
+- **nunca con un turno de caja abierto**.
+
+Si algo falla, vuelve sola a la versión anterior (deshace las migraciones de esa versión) y no la reintenta hasta que se publique otra. Registro: `C:\olympo\logs\actualizador.log` y `actualizaciones.log`.
+
+Configurarlo en una tienda (el paso 2 lo pregunta; si no, después):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\olympo\kit\actualizador.ps1 -Configurar
+```
+
+Pide usuario y clave de la tienda (los da `servidor-actualizaciones.sh` en el VPS, ver `instalacion/nube/LEEME.md`). También apaga el inicio rápido de Windows: con él, "Apagar" no apaga de verdad y la PC no sabe que se acaba de prender.
+
+Instalar ya lo publicado, sin esperar la noche (solo si no hay turno abierto):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\olympo\kit\actualizador.ps1 -Ahora
+```
+
+Una PC instalada con un kit anterior a las actualizaciones automáticas se pone al día **una vez a mano** con `actualizar.ps1` (abajo) y después `-Configurar`.
+
+## Actualizar a mano
 
 En la Mac, `bash instalacion/empaquetar.sh`. A la PC solo hace falta copiar los scripts y el `olympo-pos-*.zip` nuevo (no `descargas\`) a `C:\olympo-kit`, reemplazando. **Con la tienda cerrada**:
 
@@ -177,9 +208,11 @@ powershell -ExecutionPolicy Bypass -File C:\olympo-kit\actualizar.ps1
 
 Toma el zip más nuevo de esa carpeta, actualiza los scripts de `C:\olympo\kit`, respalda primero, prepara la versión nueva aparte, detiene el sistema ~2 minutos, cambia de carpeta y corre las migraciones. La versión anterior queda en `C:\olympo\app-anterior`.
 
-### Volver atrás
+Si algo falla después de detener el sistema, `actualizar.ps1` vuelve solo a la versión anterior: deshace las migraciones de la versión nueva, cambia de carpeta y arranca.
 
-Solo si la versión nueva falla **y no corrió ninguna migración nueva** (si corrió, primero hay que restaurar el respaldo de antes):
+### Volver atrás a mano
+
+Solo si la vuelta automática no pudo, la versión nueva falla **y no corrió ninguna migración nueva** (si corrió, primero hay que restaurar el respaldo de antes):
 
 ```powershell
 New-Item C:\olympo\actualizando.txt -Force

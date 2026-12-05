@@ -45,7 +45,7 @@ foreach ($carpeta in @($Olympo, $KitDir, $RespaldosDir, $LogsDir, $HerramientasD
 # Una copia del kit queda en la PC: los respaldos, el vigilante y las
 # actualizaciones corren desde aquí aunque se saque la memoria USB.
 Get-ChildItem -Path $PSScriptRoot -File |
-    Where-Object { $_.Extension -in @('.ps1', '.cmd', '.xml', '.plantilla', '.conf', '.md') } |
+    Where-Object { $_.Extension -in @('.ps1', '.cmd', '.xml', '.plantilla', '.conf', '.md', '.php', '.txt') } |
     Copy-Item -Destination $KitDir -Force
 Copy-Item $winsw "$HerramientasDir\OlympoCola.exe" -Force
 Ok $Olympo

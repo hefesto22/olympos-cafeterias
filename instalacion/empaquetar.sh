@@ -122,15 +122,13 @@ paso 'Dependencias de producción (composer install --no-dev)'
 )
 ok 'vendor'
 
-paso "Zip del sistema"
-rm -f "$KIT"/olympo-pos-*.zip
-( cd "$APP" && zip -qr -X "$KIT/olympo-pos-$SELLO.zip" . -x '*.DS_Store' )
-ok "olympo-pos-$SELLO.zip ($(du -h "$KIT/olympo-pos-$SELLO.zip" | cut -f1))"
-
 # ── 3. Los scripts ────────────────────────────────────────────────────────
 paso 'Scripts de Windows'
 # PowerShell 5.1 lee un .ps1 sin BOM como Windows-1252 (las tildes salen
 # rotas) y cmd.exe se confunde con finales de línea LF: se convierten aquí.
+# Van al kit Y dentro del zip (kit/): las actualizaciones automáticas
+# (5-dic-2026) también ponen al día los scripts de la tienda.
+mkdir -p "$APP/kit"
 for archivo in "$RAIZ"/instalacion/windows/*; do
     nombre="$(basename "$archivo")"
     case "$nombre" in
@@ -141,8 +139,20 @@ for archivo in "$RAIZ"/instalacion/windows/*; do
         *)
             cp "$archivo" "$KIT/$nombre" ;;
     esac
+    cp "$KIT/$nombre" "$APP/kit/$nombre"
 done
 ok "$(ls "$RAIZ"/instalacion/windows | wc -l | tr -d ' ') archivos"
+if [ ! -f "$RAIZ/instalacion/windows/llave-actualizaciones.txt" ]; then
+    printf '    \033[33m!!\033[0m  Sin llave de actualizaciones: esta versión no se va a poder actualizar sola.\n'
+    printf '        Una vez: bash instalacion/publicar.sh --llave  (y volvé a empaquetar)\n'
+fi
+
+paso "Zip del sistema"
+# La versión instalada la lee el actualizador de la tienda (5-dic-2026).
+printf '%s\n' "$SELLO" > "$APP/VERSION"
+rm -f "$KIT"/olympo-pos-*.zip
+( cd "$APP" && zip -qr -X "$KIT/olympo-pos-$SELLO.zip" . -x '*.DS_Store' )
+ok "olympo-pos-$SELLO.zip ($(du -h "$KIT/olympo-pos-$SELLO.zip" | cut -f1))"
 
 # ── 4. La copia en la nube (VPS) ──────────────────────────────────────────
 paso 'Kit del VPS (copia en la nube)'
