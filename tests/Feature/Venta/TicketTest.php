@@ -6,10 +6,12 @@ use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
+use App\Models\BrandingSetting;
 use App\Models\Venta;
 use App\Services\Venta\ArmarTicketService;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /*
@@ -165,4 +167,42 @@ it('exige estar autenticado', function (): void {
     $venta = ventaDePrueba();
 
     $this->get(route('venta.ticket', $venta))->assertRedirect();
+});
+
+/**
+ * La fila se crea a mano y no con BrandingSetting::current()->update(): en
+ * paralelo, el panel ya cacheó al arrancar la fila de la base sin sufijo, y
+ * el update caía en el vacío.
+ */
+function conLogo(string $ruta): void
+{
+    BrandingSetting::query()->delete();
+    BrandingSetting::create(['logo_path' => $ruta, 'primary_color' => '#f59e0b']);
+}
+
+it('imprime el logo de la tienda embebido, sin depender de una URL (5-dic-2026)', function (): void {
+    Storage::fake('public');
+    // PNG de 1×1: lo justo para que el disco lo reconozca como imagen.
+    Storage::disk('public')->put('branding/logo.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='));
+    conLogo('branding/logo.png');
+
+    $this->actingAs(elCajero());
+    $venta = ventaDePrueba();
+
+    $this->get(route('venta.ticket', $venta))
+        ->assertOk()
+        ->assertSee('class="logo" src="data:image/png;base64,', false);
+});
+
+it('sin logo cargado el ticket sale igual, con el nombre', function (): void {
+    Storage::fake('public');
+    conLogo('branding/no-existe.webp');
+
+    $this->actingAs(elCajero());
+    $venta = ventaDePrueba();
+
+    $this->get(route('venta.ticket', $venta))
+        ->assertOk()
+        ->assertDontSee('class="logo"', false)
+        ->assertSee($venta->tienda->nombre);
 });

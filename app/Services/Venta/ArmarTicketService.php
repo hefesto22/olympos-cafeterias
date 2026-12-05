@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Venta;
 
+use App\Models\BrandingSetting;
 use App\Models\PagoVenta;
 use App\Models\Venta;
 use App\Support\Dinero;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * Arma los datos del ticket de venta (§15).
@@ -67,7 +69,42 @@ final class ArmarTicketService
              */
             'esTicketInterno' => ! $venta->esFiscal(),
             'desglose'        => self::desglose($venta),
+            'logo'            => self::logo(),
         ];
+    }
+
+    /**
+     * El logo de Configuración → Apariencia, listo para el papel (5-dic-2026:
+     * "que salga el logo ahí").
+     *
+     * Va embebido (data URI), no como URL: el ticket se abre en la PC de la
+     * tienda, en un celular por IP y en la copia en la nube, y una URL armada
+     * con APP_URL se rompe en alguno de los tres. Tampoco depende de
+     * storage:link. Si no hay logo o no se puede leer, null: el ticket sale
+     * igual, con el nombre de la tienda.
+     */
+    public static function logo(): ?string
+    {
+        $ruta = BrandingSetting::current()->logo_path;
+
+        if ($ruta === null || $ruta === '') {
+            return null;
+        }
+
+        $disco = Storage::disk('public');
+
+        if (! $disco->exists($ruta)) {
+            return null;
+        }
+
+        $mime = $disco->mimeType($ruta);
+        $contenido = $disco->get($ruta);
+
+        if (! is_string($mime) || ! str_starts_with($mime, 'image/') || $contenido === null || $contenido === '') {
+            return null;
+        }
+
+        return 'data:'.$mime.';base64,'.base64_encode($contenido);
     }
 
     /**

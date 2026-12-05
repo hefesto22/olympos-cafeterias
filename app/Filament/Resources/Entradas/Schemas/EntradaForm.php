@@ -315,15 +315,22 @@ class EntradaForm
     /**
      * La variante activa que tiene exactamente este código, si alguna.
      * Normalizado igual que al guardar (§9.F3): el UPC-A de 12 se encuentra.
+     *
+     * Cualquier código, no solo los de 8 a 14 dígitos (5-dic-2026): un
+     * CODE128 con letras como «sci150» se vendía en la caja pero en Entradas
+     * decía "Nada coincide". Es una búsqueda exacta por el índice único, igual
+     * que la caja: no cuesta nada probarla antes que el nombre.
      */
     public static function porCodigo(string $texto): ?int
     {
-        if (! CodigoBarras::pareceCodigo($texto)) {
+        $codigo = CodigoBarras::normalizar($texto);
+
+        if ($codigo === '') {
             return null;
         }
 
         $id = CodigoBarra::query()
-            ->where('codigo', CodigoBarras::normalizar($texto))
+            ->where('codigo', $codigo)
             ->whereHas('variante', fn ($q) => $q->where('activo', true))
             ->value('variante_id');
 

@@ -173,6 +173,18 @@ it('la primera compra deja el costo vacío y lo pide', function (): void {
         ->assertReturned(fn (array $r): bool => str_contains($r['mensaje'], 'escribí el costo'));
 });
 
+it('un código con letras también se encuentra, igual que en la caja (5-dic-2026)', function (): void {
+    // En Cololaca: «sci150» se vendía en caja pero en Entradas daba "Nada coincide".
+    $prueba = mercaderia('Prueba ticket', '13.00', codigo: 'sci150');
+
+    $pantalla = laEntradaNueva()
+        ->call('agregarPorTexto', 'sci150')
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'agregado');
+
+    expect(lineasDe($pantalla)[0]['variante_id'])->toBe($prueba->id)
+        ->and(EntradaForm::buscar('sci150'))->toHaveKey($prueba->id);
+});
+
 it('un código que no existe lo dice y no agrega nada', function (): void {
     $pantalla = laEntradaNueva()
         ->call('agregarPorTexto', '7421009999990')

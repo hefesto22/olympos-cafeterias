@@ -59,6 +59,9 @@
         .mod { padding-left: 2mm; }
         .grande { font-size: {{ $ancho === 58 ? '13px' : '15px' }}; }
         .legal { margin-top: 2mm; font-size: {{ $ancho === 58 ? '8.5px' : '10px' }}; }
+        /* La térmica solo imprime negro: en gris el driver tramará el color
+           en vez de dejar manchas. Alto acotado para no gastar rollo. */
+        .logo { display: block; margin: 0 auto 2mm; max-width: 70%; max-height: 24mm; filter: grayscale(1); }
 
         /*
          * En pantalla se ve como lo que es: una tira de papel sobre una mesa.
@@ -87,6 +90,11 @@
     </style>
 </head>
 <body onload="window.print()">
+
+    {{-- onload espera a que la imagen cargue: el logo nunca sale a medias. --}}
+    @if ($logo)
+        <img class="logo" src="{{ $logo }}" alt="">
+    @endif
 
     <div class="c b grande">{{ Ticket::recortar($venta->tienda->nombre, $columnas) }}</div>
 
