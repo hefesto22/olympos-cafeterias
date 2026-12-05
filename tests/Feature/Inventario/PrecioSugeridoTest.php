@@ -18,10 +18,13 @@ use App\Services\Inventario\RegistrarEntradaService;
 use Database\Seeders\PerfilAbarroteriaSeeder;
 use Database\Seeders\TiendaSeeder;
 use Filament\Facades\Filament;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Spatie\Activitylog\Models\Activity;
 use Spatie\Permission\Models\Permission;
 
 /*
@@ -33,20 +36,16 @@ use Spatie\Permission\Models\Permission;
 | espaldas de la etiqueta del estante.
 |
 |   costo L 40 · ganancia 20 % → L 48 sin ISV → × 1.15 = L 55.20 → L 55.50
+|
+| 5-dic-2026: la ganancia es del PRODUCTO y de cada presentación, ya no de la
+| categoría.
 */
 
-function categoriaConGanancia(?string $ganancia): Categoria
-{
-    $categoria = Categoria::where('slug', 'gaseosas')->firstOrFail();
-    $categoria->update(['ganancia' => $ganancia]);
-
-    return $categoria;
-}
-
 /**
- * Un producto que ya entró al costo dado, con su precio de hoy.
+ * Un producto que ya entró al costo dado, con su precio de hoy. La ganancia
+ * es la general del producto.
  */
-function comprado(string $costo, string $precio = '50.00', string $tasa = '0.1500', ?string $gananciaPropia = null): Variante
+function comprado(string $costo, string $precio = '50.00', string $tasa = '0.1500', ?string $gananciaPropia = '20'): Variante
 {
     $producto = Producto::create([
         'tipo_producto_id' => TipoProducto::where('slug', 'articulo')->firstOrFail()->id,
@@ -94,34 +93,37 @@ beforeEach(function (): void {
 });
 
 it('GOLDEN · costo L 40 con 20 % de ganancia y 15 % de ISV sugiere L 55.50', function (): void {
-    categoriaConGanancia('20');
     $aceite = comprado('40.00');
 
     expect(app(PrecioSugeridoService::class)->sugerido($aceite, '40.00'))->toBe('55.50');
 });
 
 it('sin ISV (canasta básica exenta) no le suma impuesto', function (): void {
-    categoriaConGanancia('20');
     $frijol = comprado('40.00', tasa: '0.0000');
 
     expect(app(PrecioSugeridoService::class)->sugerido($frijol, '40.00'))->toBe('48.00');
 });
 
-it('la ganancia del producto manda sobre la de la categoría', function (): void {
-    categoriaConGanancia('20');
-    $azucar = comprado('40.00', gananciaPropia: '30');
+it('la ganancia de la presentación manda sobre la del producto (5-dic-2026)', function (): void {
+    $libra = comprado('40.00', tasa: '0.0000');
+    $quintal = presentacionConGanancia($libra, 'Quintal', '100', precio: '4500.00', ganancia: '15');
+    $arroba = presentacionConGanancia($libra, 'Arroba', '25', precio: '1100.00');
 
-    // 40 × 1.30 = 52 → × 1.15 = 59.80 → 60.00
-    expect(app(PrecioSugeridoService::class)->sugerido($azucar, '40.00'))->toBe('60.00');
+    $servicio = app(PrecioSugeridoService::class);
+
+    // Libra: 40 × 1.20 = 48. Quintal: 4,000 × 1.15 = 4,600. Arroba, sin la
+    // suya, con la del producto: 1,000 × 1.20 = 1,200.
+    expect($servicio->sugerido($libra, '40.00'))->toBe('48.00')
+        ->and($servicio->sugerido($quintal, '40.00'))->toBe('4600.00')
+        ->and($servicio->sugerido($arroba, '40.00'))->toBe('1200.00');
 });
 
 it('sin ganancia configurada o sin costo no inventa un precio', function (): void {
-    categoriaConGanancia(null);
-    $aceite = comprado('40.00');
+    $aceite = comprado('40.00', gananciaPropia: null);
 
     expect(app(PrecioSugeridoService::class)->sugerido($aceite, '40.00'))->toBeNull();
 
-    categoriaConGanancia('20');
+    $aceite->producto->update(['ganancia' => '20']);
 
     expect(app(PrecioSugeridoService::class)->sugerido($aceite->refresh(), '0'))->toBeNull();
 });
@@ -137,7 +139,6 @@ it('redondea hacia arriba a L 0.50, nunca hacia abajo', function (string $valor,
 ]);
 
 it('Existencias muestra el sugerido junto al precio de hoy', function (): void {
-    categoriaConGanancia('20');
     comprado('40.00', precio: '50.00');
 
     Livewire::test(ListExistencias::class)
@@ -145,7 +146,6 @@ it('Existencias muestra el sugerido junto al precio de hoy', function (): void {
 });
 
 it('el filtro deja lo que quedó debajo del sugerido', function (): void {
-    categoriaConGanancia('20');
     $barato = comprado('40.00', precio: '50.00');     // sugerido 55.50
     $bien = comprado('40.00', precio: '58.00');
 
@@ -156,7 +156,6 @@ it('el filtro deja lo que quedó debajo del sugerido', function (): void {
 });
 
 it('aplica el sugerido con un clic y deja el cambio en la bitácora (§13.2)', function (): void {
-    categoriaConGanancia('20');
     $aceite = comprado('40.00', precio: '50.00');
 
     Livewire::test(ListExistencias::class)
@@ -178,8 +177,7 @@ it('aplica el sugerido con un clic y deja el cambio en la bitácora (§13.2)', f
 });
 
 it('aplica a varios de un jalón y deja quieto lo que no tiene ganancia', function (): void {
-    categoriaConGanancia(null);
-    $sinGanancia = comprado('40.00', precio: '50.00');
+    $sinGanancia = comprado('40.00', precio: '50.00', gananciaPropia: null);
     $conPropia = comprado('40.00', precio: '50.00', gananciaPropia: '20');
     $otroConPropia = comprado('30.00', precio: '20.00', gananciaPropia: '20');   // 30 × 1.2 × 1.15 = 41.40 → 41.50
 
@@ -196,7 +194,6 @@ it('aplica a varios de un jalón y deja quieto lo que no tiene ganancia', functi
 });
 
 it('sin sugerencia distinta, no ofrece el botón', function (): void {
-    categoriaConGanancia('20');
     $yaBien = comprado('40.00', precio: '55.50');
 
     Livewire::test(ListExistencias::class)
@@ -204,7 +201,6 @@ it('sin sugerencia distinta, no ofrece el botón', function (): void {
 });
 
 it('quien solo mira el estante no cambia precios', function (): void {
-    categoriaConGanancia('20');
     $aceite = comprado('40.00', precio: '50.00');
 
     $mira = User::factory()->create();
@@ -216,23 +212,108 @@ it('quien solo mira el estante no cambia precios', function (): void {
         ->assertTableBulkActionHidden('aplicar_sugerido');
 });
 
-it('la entrada avisa el precio sugerido mientras se registra', function (): void {
-    categoriaConGanancia('20');
+it('al registrar, lo que tiene ganancia % actualiza su precio solo, y queda en la bitácora', function (): void {
     $aceite = comprado('40.00', precio: '50.00');
 
-    $pantalla = Livewire::test(CreateEntrada::class)->call('agregarVariante', $aceite->id);
-    $clave = array_key_first($pantalla->get('data.lineas'));
+    Livewire::test(CreateEntrada::class)
+        ->fillForm([
+            'fecha_operacion' => Carbon::today()->toDateString(),
+            'lineas'          => [['variante_id' => $aceite->id, 'cantidad' => '12', 'costo_unitario' => '60.00']],
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
 
-    $pantalla->set("data.lineas.{$clave}.costo_unitario", '44.00')
-        ->assertSee('precio sugerido L 61.00');
+    expect((string) $aceite->refresh()->precio_venta)->toBe('69.00')
+        ->and(Activity::query()->where('log_name', 'precios')->count())->toBe(1);
 });
 
-it('la ganancia se fija en la categoría', function (): void {
-    $categoria = categoriaConGanancia(null);
+it('sin ganancia % el precio no se toca: se cambia a mano', function (): void {
+    $aceite = comprado('40.00', precio: '50.00', gananciaPropia: null);
+
+    Livewire::test(CreateEntrada::class)
+        ->fillForm([
+            'fecha_operacion' => Carbon::today()->toDateString(),
+            'lineas'          => [['variante_id' => $aceite->id, 'cantidad' => '12', 'costo_unitario' => '60.00']],
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect((string) $aceite->refresh()->precio_venta)->toBe('50.00');
+});
+
+it('al registrar también ponen su precio la arroba y el quintal, cada uno con su ganancia', function (): void {
+    $libra = comprado('40.00', precio: '45.00', tasa: '0.0000');
+    $quintal = presentacionConGanancia($libra, 'Quintal', '100', precio: '4500.00', ganancia: '15');
+    $soloCompra = presentacionConGanancia($libra, 'Saco', '50', precio: '0');
+
+    // 12 a L 40 + 12 a L 60 = L 50 la libra → libra 60.00, quintal 5,750.00.
+    Livewire::test(CreateEntrada::class)
+        ->fillForm([
+            'fecha_operacion' => Carbon::today()->toDateString(),
+            'lineas'          => [['variante_id' => $libra->id, 'cantidad' => '12', 'costo_unitario' => '60.00']],
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect((string) $libra->refresh()->precio_venta)->toBe('60.00')
+        ->and((string) $quintal->refresh()->precio_venta)->toBe('5750.00')
+        // El saco solo se compra (precio cero): no se le inventa un precio.
+        ->and((string) $soloCompra->refresh()->precio_venta)->toBe('0.00')
+        ->and(Activity::query()->where('log_name', 'precios')->count())->toBe(2);
+});
+
+it('Existencias propone también el de las presentaciones, y deja quieta la que solo se compra', function (): void {
+    $libra = comprado('40.00', precio: '45.00', tasa: '0.0000');
+    $quintal = presentacionConGanancia($libra, 'Quintal', '100', precio: '4500.00', ganancia: '15');
+    presentacionConGanancia($libra, 'Saco', '50', precio: '0');
+
+    $propuestas = app(PrecioSugeridoService::class)->propuestas(existenciaSugerida($libra));
+
+    expect(array_map(fn (array $p): array => [$p['variante']->id, $p['antes'], $p['precio']], $propuestas))->toBe([
+        [$libra->id, '45.00', '48.00'],
+        [$quintal->id, '4500.00', '4600.00'],
+    ]);
+
+    // Con la base ya en su precio, el botón sigue apareciendo por el quintal.
+    $libra->update(['precio_venta' => '48.00']);
+
+    Livewire::test(ListExistencias::class)
+        ->assertTableActionVisible('aplicar_sugerido', existenciaSugerida($libra));
+});
+
+it('la categoría ya no tiene ganancia: es del producto (5-dic-2026)', function (): void {
+    expect(Schema::hasColumn('categorias', 'ganancia'))->toBeFalse()
+        ->and(Schema::hasColumn('variantes', 'ganancia'))->toBeTrue();
 
     Livewire::test(ManageCategorias::class)
-        ->callTableAction('edit', $categoria, ['ganancia' => '25'])
-        ->assertHasNoTableActionErrors();
-
-    expect((string) $categoria->refresh()->ganancia)->toBe('25.00');
+        ->mountTableAction('edit', Categoria::where('slug', 'gaseosas')->firstOrFail())
+        ->assertDontSee('Ganancia sobre el costo');
 });
+
+it('la base no acepta una ganancia negativa en la presentación', function (): void {
+    $libra = comprado('40.00');
+
+    expect(fn () => DB::table('variantes')->where('id', $libra->id)->update(['ganancia' => -1]))
+        ->toThrow(QueryException::class);
+});
+
+/**
+ * Un empaque de la variante dada: la arroba, el quintal, la caja.
+ */
+function presentacionConGanancia(Variante $base, string $nombre, string $factor, string $precio, ?string $ganancia = null): Variante
+{
+    return Variante::create([
+        'producto_id'         => $base->producto_id,
+        'sku'                 => Str::upper(Str::random(8)),
+        'clave_atributos'     => Str::lower($nombre).'-'.Str::lower(Str::random(4)),
+        'nombre_variante'     => $nombre,
+        'precio_venta'        => $precio,
+        'costo'               => '0',
+        'tasa_isv'            => $base->tasa_isv,
+        'controla_existencia' => true,
+        'activo'              => true,
+        'variante_base_id'    => $base->id,
+        'factor_base'         => $factor,
+        'ganancia'            => $ganancia,
+    ]);
+}

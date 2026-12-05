@@ -49,10 +49,13 @@ return [
     |--------------------------------------------------------------------------
     */
     'sar' => [
-        'cai_dias_validez'  => (int) env('SAR_CAI_DIAS_VALIDEZ', 365),
-        'rtn_longitud'      => 14,
-        'rtn_regex'         => '/^\d{14}$/',
-        'factura_serie_max' => 11,
+        'cai_dias_validez' => (int) env('SAR_CAI_DIAS_VALIDEZ', 365),
+        'rtn_longitud'     => 14,
+        // 5-dic-2026: de este monto para arriba la factura no sale a
+        // consumidor final: lleva RTN o identidad (DNI) de quien compra.
+        'factura_identificacion_desde' => env('SAR_FACTURA_IDENTIFICACION_DESDE', '10000.00'),
+        'rtn_regex'                    => '/^\d{14}$/',
+        'factura_serie_max'            => 11,
     ],
 
     /*

@@ -61,6 +61,13 @@ class PerfilAbarroteriaSeeder extends Seeder
             'Litro'     => ['L', true],
             'Paquete'   => ['paq', false],
             'Docena'    => ['doc', false],
+            // 5-dic-2026: "debe poder venderse todo lo de un supermercado".
+            // El cloro y el gas por galón, la tela y el lazo por yarda o por
+            // metro, las especias por onza: todo se parte.
+            'Galón' => ['gal', true],
+            'Onza'  => ['oz', true],
+            'Yarda' => ['yd', true],
+            'Metro' => ['m', true],
         ] as $nombre => [$abreviatura, $fraccion]) {
             $unidad = Unidad::firstOrCreate(['nombre' => $nombre], ['abreviatura' => $abreviatura]);
 
@@ -81,6 +88,9 @@ class PerfilAbarroteriaSeeder extends Seeder
             'abarrote' => 'Abarrote por presentación',
             'granel'   => 'Granel por peso',
             'articulo' => 'Artículo simple',
+            // Tela, lazo, manguera, cadena: por yarda o metro, y el rollo
+            // entero como empaque (5-dic-2026).
+            'medida' => 'Por medida (yarda, metro)',
         ] as $slug => $nombre) {
             $tipos[$slug] = TipoProducto::updateOrCreate(
                 ['slug' => $slug],
@@ -107,14 +117,21 @@ class PerfilAbarroteriaSeeder extends Seeder
     {
         $definicion = [
             'abarrote' => [
+                // De la más chica a la más grande (5-dic-2026: se sumaron la
+                // bolsa de leche o de harina y el bulto de alimento o cemento).
                 ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
-                    'Unidad', 'Paquete', 'Six pack', 'Docena', 'Fardo', 'Caja', 'Cartón',
+                    'Unidad', 'Bolsa', 'Paquete', 'Six pack', 'Docena', 'Cartón', 'Fardo', 'Caja', 'Bulto',
                 ]],
             ],
             'granel' => [
                 // Las medidas con que se compra y se vende el grano en el país.
                 ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
                     'Libra', 'Arroba', 'Quintal',
+                ]],
+            ],
+            'medida' => [
+                ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
+                    'Yarda', 'Metro', 'Rollo',
                 ]],
             ],
         ];
@@ -147,6 +164,17 @@ class PerfilAbarroteriaSeeder extends Seeder
             'Granos básicos' => [
                 'Frijoles', 'Arroz', 'Maíz y harinas', 'Azúcar y sal',
             ],
+            // 5-dic-2026: los departamentos de un supermercado (La Colonia)
+            // que no tenía la abarrotería. Se venden por libra o por unidad.
+            'Carnes' => [
+                'Res', 'Cerdo', 'Pollo', 'Mariscos',
+            ],
+            'Frutas y verduras' => [
+                'Frutas', 'Verduras',
+            ],
+            'Congelados' => [
+                'Helados', 'Comidas congeladas',
+            ],
             'Abarrotes' => [
                 'Aceites y mantecas', 'Enlatados', 'Pastas y sopas', 'Café y bebidas en polvo', 'Condimentos y salsas',
             ],
@@ -164,6 +192,9 @@ class PerfilAbarroteriaSeeder extends Seeder
             ],
             'Cuidado personal' => [
                 'Jabón y champú', 'Higiene bucal', 'Pañales y toallas',
+            ],
+            'Mascotas' => [
+                'Alimento para mascotas',
             ],
             // En Honduras van al 18 % de ISV: la tasa se pone en el producto.
             'Licores y cigarros' => [

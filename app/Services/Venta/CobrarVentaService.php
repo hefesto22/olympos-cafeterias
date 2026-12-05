@@ -82,6 +82,8 @@ final class CobrarVentaService
         string $descuentoGlobal = '0',
         ?Cliente $cliente = null,
         ?bool $emitirFactura = null,
+        ?string $nombreCliente = null,
+        ?string $dniCliente = null,
     ): Venta {
         if ($lineas === []) {
             throw VentaException::sinLineas();
@@ -98,7 +100,7 @@ final class CobrarVentaService
         $this->validarPagos($calculada->total, $pagos);
 
         try {
-            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente, $emitirFactura): Venta {
+            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente, $emitirFactura, $nombreCliente, $dniCliente): Venta {
                 $sesion->refresh();
 
                 if (! $sesion->estaAbierta()) {
@@ -107,6 +109,19 @@ final class CobrarVentaService
 
                 /** @var Tienda $tienda */
                 $tienda = $sesion->tienda;
+
+                /*
+                 * 5-dic-2026: de L 10,000 para arriba la factura no sale a
+                 * consumidor final. Se valida antes de tomar ningún número.
+                 */
+                $desde = (string) config('honduras.sar.factura_identificacion_desde', '10000.00');
+
+                if (self::emiteFactura($tienda, $emitirFactura)
+                    && Dinero::comparar($calculada->total, $desde) > 0
+                    && ($cliente === null || $cliente->rtn === null)
+                    && $dniCliente === null) {
+                    throw VentaException::facturaSinIdentificacion($desde);
+                }
 
                 /*
                  * La fecha de la venta es el día REAL del cobro, no el de la
@@ -162,8 +177,9 @@ final class CobrarVentaService
                      * existió. `cliente_id` queda solo para buscar el histórico.
                      */
                     'cliente_id'     => $cliente?->id,
-                    'cliente_nombre' => $cliente?->nombre,
+                    'cliente_nombre' => $cliente instanceof Cliente ? $cliente->nombre : $nombreCliente,
                     'cliente_rtn'    => $cliente?->rtn,
+                    'cliente_dni'    => $cliente?->rtn === null ? $dniCliente : null,
 
                     // Snapshot fiscal: el ticket se arma con estas columnas y
                     // no con la relación, para que una reimpresión de dentro

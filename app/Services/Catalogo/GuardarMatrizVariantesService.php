@@ -52,6 +52,7 @@ final class GuardarMatrizVariantesService
      */
     private function guardarEnTransaccion(Producto $producto, array $matriz): void
     {
+        $matriz = $this->compartirCodigoConLaPrincipal($matriz);
         $this->rechazarCodigosRepetidos($matriz);
 
         $clavesVigentes = [];
@@ -123,6 +124,41 @@ final class GuardarMatrizVariantesService
     }
 
     /**
+     * Un empaque con el MISMO código que su principal no es un error: es la
+     * arroba que usa el código de la libra (5-dic-2026, "es un solo producto
+     * con sus presentaciones, no hay necesidad de un código para cada una").
+     * Se guarda sin código propio, y la caja pregunta la presentación.
+     *
+     * @param array<int, mixed> $matriz
+     *
+     * @return array<int, mixed>
+     */
+    private function compartirCodigoConLaPrincipal(array $matriz): array
+    {
+        $codigoPorClave = [];
+
+        foreach ($matriz as $fila) {
+            if (is_array($fila) && isset($fila['clave']) && is_string($fila['codigo'] ?? null)) {
+                $codigoPorClave[(string) $fila['clave']] = CodigoBarras::normalizar($fila['codigo']);
+            }
+        }
+
+        foreach ($matriz as $indice => $fila) {
+            if (! is_array($fila) || ! is_string($fila['codigo'] ?? null) || ! is_scalar($fila['base'] ?? null) || (string) $fila['base'] === '') {
+                continue;
+            }
+
+            $propio = CodigoBarras::normalizar($fila['codigo']);
+
+            if ($propio !== '' && $propio === ($codigoPorClave[(string) $fila['base']] ?? null)) {
+                $matriz[$indice]['codigo'] = '';
+            }
+        }
+
+        return $matriz;
+    }
+
+    /**
      * Dos filas del mismo producto con el mismo código: se rechaza antes de
      * escribir nada. La base también lo impediría, pero con un error que no
      * dice qué fila.
@@ -166,6 +202,12 @@ final class GuardarMatrizVariantesService
             'controla_existencia' => (bool) ($fila['controla_existencia'] ?? false),
             'activo'              => (bool) ($fila['activo'] ?? true),
         ];
+
+        // La ganancia de esta presentación (5-dic-2026). Solo si la fila la
+        // trae: una matriz de antes no borra la que ya tenía.
+        if (array_key_exists('ganancia', $fila)) {
+            $datos['ganancia'] = is_numeric($fila['ganancia']) ? (string) $fila['ganancia'] : null;
+        }
 
         // Un SKU vacío deja que el generador lo construya; uno escrito a mano
         // manda, porque la dueña puede estar copiando el de su proveedor.

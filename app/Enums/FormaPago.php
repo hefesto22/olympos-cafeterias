@@ -14,6 +14,8 @@ enum FormaPago: string
 {
     case Efectivo = 'efectivo';
     case Tarjeta = 'tarjeta';
+    // 5-dic-2026: tarjeta o celular acercado a la terminal (NFC).
+    case SinContacto = 'sin_contacto';
     case Transferencia = 'transferencia';
     case Otro = 'otro';
 
@@ -22,6 +24,7 @@ enum FormaPago: string
         return match ($this) {
             self::Efectivo      => 'Efectivo',
             self::Tarjeta       => 'Tarjeta',
+            self::SinContacto   => 'Sin contacto',
             self::Transferencia => 'Transferencia',
             self::Otro          => 'Otro',
         };

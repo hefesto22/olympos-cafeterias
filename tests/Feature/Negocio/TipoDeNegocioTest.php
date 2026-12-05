@@ -72,7 +72,7 @@ it('pos:instalar deja la abarrotería lista: perfil sembrado y tienda configurad
     expect(TipoProducto::where('slug', 'granel')->exists())->toBeTrue()
         ->and(Categoria::where('slug', 'granos-basicos')->exists())->toBeTrue()
         ->and($tienda->modo_venta)->toBe(ModoVenta::Escaner)
-        ->and($tienda->permitir_existencia_negativa)->toBeTrue()
+        ->and($tienda->permitir_existencia_negativa)->toBeFalse() // 5-dic-2026
         ->and($tienda->factura_a_pedido)->toBeTrue()
         ->and($tienda->catalogo_activo)->toBeFalse();
 });

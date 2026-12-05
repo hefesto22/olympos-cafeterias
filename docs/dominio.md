@@ -286,6 +286,8 @@ Cualquier descuento, del monto que sea, exige que alguien con el permiso
 ✅ **RESPONDIDA de hecho (15-ago-2026):** con C1(a), el conteo solo aplica a lo que controla existencia — el retail empacado. Es un universo chico: **sucursal completa**.
 
 ### 8. ¿Cuántas cajas simultáneas por sucursal?
+🔄 **CAMBIÓ (5-dic-2026): varias cajas, cada una con su corte.** Mauricio: *"cada caja tiene su propio corte… un usuario cajero puede abrir caja y él es responsable de cerrarla y cuadrarla"*. Hoy la abarrotería tiene una sola («Caja 1»); cuando crezca se agregan en Configuración → Cajas. Un turno es de una caja y de una persona; nadie cobra en el turno de otra. Lo cierra quien lo abrió o el administrador; cada cajera ve solo sus ventas. Al cerrar ve con cuánto abrió y cuánto debe haber (el cierre dejó de ser a ciegas por decisión de Mauricio). Lo de abajo es la decisión original del 15-ago, que esto reemplaza.
+
 ✅ **RESPONDIDA (15-ago-2026): UNA sola caja, y es la de la computadora.**
 
 Mauricio: *"una caja que es la de la computadora"*.
@@ -343,7 +345,8 @@ Primera instalación: abarrotería en Cololaca, sábado 5-dic-2026.
 
 - **Dónde corre:** en la PC de la caja (Windows), sin Docker. PostgreSQL, Apache y la cola como servicios de Windows; el kit vive en `instalacion/windows/` y se arma con `instalacion/empaquetar.sh`. Celulares por la red local (`http://IP`). Ver §9.H #41–#43 y #46.
 - **Arquitectura decidida: "tienda principal, VPS recibe".** La tienda vende sin internet; el VPS recibe los respaldos (y después la sincronización). Hasta que llegue la sincronización, el respaldo diario sube por `scp` si hay internet.
-- **Precio sugerido:** ganancia **sobre el costo** (markup: «le gano el 20 % a lo que me costó»), por categoría con excepción por producto. **Se sugiere y se aplica con un clic**, nunca solo: el precio del estante no cambia a espaldas de la dueña. Redondeo hacia arriba a L 0.50. Cada cambio queda en la bitácora `precios`.
+- **Precio sugerido:** ganancia **sobre el costo** (markup: «le gano el 20 % a lo que me costó»), **por producto, y cada presentación puede llevar la suya** (5-dic-2026: la arroba al 18 %, el quintal al 15 %). Ya no hay ganancia por categoría. El costo de la arroba y el quintal sale de la libra × lo que traen.
+- **Código de barras:** uno por producto (5-dic-2026). La libra, la arroba y el quintal lo comparten; al escanearlo la caja pregunta cuál, con la libra marcada. **Se sugiere y se aplica con un clic**, nunca solo: el precio del estante no cambia a espaldas de la dueña. Redondeo hacia arriba a L 0.50. Cada cambio queda en la bitácora `precios`.
 - **Existencia mínima** por variante base; alertas en Existencias y en el escritorio (agotados y por agotarse).
 - **Proveedores** como catálogo; la entrada guarda además el nombre congelado (§8.4).
 - **Reportes:** descuentos dados, anuladas (quién cobró, quién anuló, por qué), por cajera y lo más vendido por ganancia.
@@ -358,6 +361,11 @@ Primera instalación: abarrotería en Cololaca, sábado 5-dic-2026.
   - En el VPS corre **en Docker propio** (PG 18 en :5450, app en :8450, más un vhost nuevo en Nginx). No toca Hozana ni Altoque.
   - La copia es de **solo consulta**: la cajera no entra, y la base solo le da SELECT a la app.
   - Se rehace con cada actualización (`instalacion/nube/espejo.sh`).
+- **La caja se cierra sola a las 11:59 p. m. (4-dic-2026)** y queda **"Pendiente de revisión"**, por si la cajera olvidó cerrarla.
+  - Se congelan los totales del turno. El efectivo **no** se da por contado.
+  - El que lo revisa (la cajera de ese turno o quien tenga `Revisar:CajaSesion`, la dueña) entra a Cortes de caja → **Contar y cerrar**, digita lo que hay en el cajón y el sistema calcula la diferencia.
+  - Al día siguiente se puede abrir la caja nueva sin esperar la revisión; la pantalla de venta y el escritorio avisan que hay un turno por contar.
+- **Lector de código en la caja:** si la pantalla de venta está abierta, lo que se escanea se agrega aunque el cursor no esté en el buscador.
 - **Pendiente:**
   - Las imágenes no viajan a la copia.
   - Con HTTPS en la copia, la cámara podría escanear desde el celular (§9.F7), pero la copia es de solo consulta.

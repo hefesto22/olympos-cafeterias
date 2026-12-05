@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Support\Cantidad;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -34,6 +35,7 @@ use Illuminate\Support\Carbon;
  * @property bool $controla_existencia
  * @property int|null $variante_base_id Presentación que lleva la existencia (13-oct-2026)
  * @property string $factor_base Cuántas de la base trae esta presentación
+ * @property string|null $ganancia % sobre el costo de esta presentación; null = la del producto (5-dic-2026)
  * @property string|null $existencia_minima Debajo de esto avisa por agotarse; null = sin aviso (3-dic-2026)
  * @property bool $activo
  * @property-read Variante|null $base
@@ -60,6 +62,7 @@ class Variante extends Model
         'variante_base_id',
         'factor_base',
         'existencia_minima',
+        'ganancia',
         'activo',
     ];
 
@@ -88,6 +91,7 @@ class Variante extends Model
             'controla_existencia' => 'boolean',
             'factor_base'         => 'decimal:3',
             'existencia_minima'   => 'decimal:3',
+            'ganancia'            => 'decimal:2',
             'activo'              => 'boolean',
         ];
     }
@@ -133,6 +137,31 @@ class Variante extends Model
     public function presentaciones(): HasMany
     {
         return $this->hasMany(Variante::class, 'variante_base_id');
+    }
+
+    /**
+     * Los empaques activos que usan el código de barras de esta (5-dic-2026):
+     * "es un solo producto con sus presentaciones, no hay necesidad de un
+     * código para cada una". La arroba y el quintal sin código propio. Al
+     * escanear el código de la libra, la caja y la entrada preguntan cuál.
+     *
+     * Vacío si esta es un empaque, o si cada empaque trae el suyo (el fardo
+     * con su código de fábrica entra directo).
+     *
+     * @return Collection<int, Variante>
+     */
+    public function empaquesSinCodigoPropio(): Collection
+    {
+        if ($this->variante_base_id !== null) {
+            return new Collection;
+        }
+
+        return self::query()
+            ->activas()
+            ->where('variante_base_id', $this->id)
+            ->whereDoesntHave('codigoPrincipal')
+            ->orderBy('factor_base')
+            ->get();
     }
 
     /**

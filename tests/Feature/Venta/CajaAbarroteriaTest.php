@@ -433,20 +433,34 @@ it('avisa en la línea que el sistema no tiene suficiente, antes de cobrar', fun
         ->assertSee('El sistema dice que hay 2 unidades: se vende igual');
 });
 
-it('si la tienda no vende sin existencia, el aviso dice que no alcanza', function (): void {
+it('si la tienda no vende sin existencia, lo que no alcanza no entra al carrito (5-dic-2026)', function (): void {
     turnoAbierto();
     laTienda()->update(['permitir_existencia_negativa' => false]);
     $aceite = unAbarrote('Aceite Clover 750 ml', '68.00', codigo: '7421000112233');
     $aceite->update(['controla_existencia' => true]);
     app(RegistrarEntradaService::class)->registrar(laTienda(), elCajero(), Carbon::today(), [new LineaDeEntrada($aceite->id, '2', '50.00')]);
 
-    $caja = laCajaDeAbarroteria()->call('buscar', '3*7421000112233')->assertSee('No alcanza: hay 2 unidades');
+    // Pide 3 y hay 2: no se agrega y se avisa cuánto hay.
+    $caja = laCajaDeAbarroteria()
+        ->call('buscar', '3*7421000112233')
+        ->assertCount('lineas', 0)
+        ->assertNotified();
 
-    expect(laPaginaDeAbarroteria($caja)->avisosDeExistencia())->toHaveKey(0);
+    // Con lo que hay, entra; y de ahí no sube.
+    $caja->call('buscar', '2*7421000112233')
+        ->assertSet('lineas.0.cantidad', '2.000')
+        ->call('sumarCantidad', 0, 1)
+        ->assertSet('lineas.0.cantidad', '2.000')
+        ->call('fijarCantidad', 0, '5')
+        ->assertSet('lineas.0.cantidad', '2.000')
+        ->call('buscar', '7421000112233')
+        ->assertSet('lineas.0.cantidad', '2.000');
 
-    // Con lo que hay, no hay aviso.
-    $caja->call('fijarCantidad', 0, '2');
     expect(laPaginaDeAbarroteria($caja)->avisosDeExistencia())->toBe([]);
+});
+
+it('la abarrotería nace sin vender lo que el sistema dice que no hay', function (): void {
+    expect(config('pos.negocios.abarroteria.tienda.permitir_existencia_negativa'))->toBeFalse();
 });
 
 it('sugiere con qué billete paga: exacto y los redondeos de arriba', function (): void {
@@ -476,7 +490,7 @@ it('con un total redondo no repite el monto: después del exacto van los billete
 it('con la caja abierta, el encabezado lo dice', function (): void {
     turnoAbierto();
 
-    laCajaDeAbarroteria()->assertSee('Caja abierta');
+    laCajaDeAbarroteria()->assertSee('Caja 1 abierta');
 });
 
 it('muestra a lo sumo doce: la lista es para elegir, no para recorrer el inventario', function (): void {

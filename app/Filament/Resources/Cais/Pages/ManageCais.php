@@ -15,7 +15,10 @@ class ManageCais extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
-            CreateAction::make()->label('Registrar CAI'),
+            CreateAction::make()
+                ->label('Registrar CAI')
+                ->modalHeading('Registrar CAI')
+                ->modalWidth('3xl'),
         ];
     }
 }

@@ -96,7 +96,7 @@
                 x-ref="campo"
                 autocomplete="off"
                 spellcheck="false"
-                placeholder="Escaneá el empaque o escribí el nombre del producto"
+                placeholder="Escaneá o escribí el producto"
                 x-on:input="escribir($event.target.value)"
                 x-on:keydown.enter.prevent.stop="enviar()"
                 x-on:keydown.arrow-down.prevent="mover(1)"

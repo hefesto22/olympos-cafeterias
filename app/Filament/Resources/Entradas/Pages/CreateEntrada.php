@@ -9,10 +9,14 @@ use App\Domain\Inventario\LineaDeEntrada;
 use App\Domain\ValueObjects\CodigoBarras;
 use App\Filament\Resources\Entradas\EntradaResource;
 use App\Filament\Resources\Entradas\Schemas\EntradaForm;
+use App\Models\Entrada;
+use App\Models\EntradaLinea;
+use App\Models\Existencia;
 use App\Models\Tienda;
 use App\Models\Unidad;
 use App\Models\User;
 use App\Models\Variante;
+use App\Services\Catalogo\PrecioSugeridoService;
 use App\Services\Inventario\RegistrarEntradaService;
 use App\Support\Cantidad;
 use App\Support\Dinero;
@@ -47,7 +51,7 @@ class CreateEntrada extends CreateRecord
         $lineas = $data['lineas'] ?? [];
 
         try {
-            return app(RegistrarEntradaService::class)->registrar(
+            $entrada = app(RegistrarEntradaService::class)->registrar(
                 tienda: Tienda::query()->activas()->firstOrFail(),
                 usuario: $usuario,
                 fecha: Carbon::parse((string) $data['fecha_operacion']),
@@ -66,6 +70,40 @@ class CreateEntrada extends CreateRecord
             Notification::make()->title($e->getMessage())->danger()->send();
 
             $this->halt();
+        }
+
+        // 5-dic-2026: lo que tiene ganancia % queda en su precio nuevo, sin
+        // preguntar; lo que no tiene se cambia a mano en Productos.
+        $this->ponerPreciosSugeridos($entrada, $usuario);
+
+        return $entrada;
+    }
+
+    /**
+     * Aplica el precio sugerido a lo que entró —la base y sus presentaciones,
+     * cada una con su ganancia—, con el costo promedio que ya dejó la entrada.
+     * Mismo servicio y misma bitácora que el botón de Existencias.
+     */
+    private function ponerPreciosSugeridos(Entrada $entrada, User $usuario): void
+    {
+        $bases = $entrada->lineas()->with('variante:id,variante_base_id')->get()
+            ->map(fn (EntradaLinea $linea): int => $linea->variante->variante_base_id ?? $linea->variante_id)
+            ->unique()
+            ->all();
+
+        $filas = Existencia::query()
+            ->with(['variante.producto', 'variante.presentaciones'])
+            ->where('tienda_id', $entrada->tienda_id)
+            ->whereIn('variante_id', $bases)
+            ->get();
+
+        $cambiados = app(PrecioSugeridoService::class)->aplicar($filas, $usuario);
+
+        if ($cambiados > 0) {
+            Notification::make()
+                ->title($cambiados === 1 ? '1 precio actualizado por su ganancia' : "{$cambiados} precios actualizados por su ganancia")
+                ->success()
+                ->send();
         }
     }
 
@@ -87,7 +125,11 @@ class CreateEntrada extends CreateRecord
         $porCodigo = EntradaForm::porCodigo($buscado);
 
         if ($porCodigo !== null) {
-            return $this->agregarLinea($porCodigo, $cantidad);
+            $opciones = $this->presentacionesDelCodigo($porCodigo);
+
+            return $opciones === []
+                ? $this->agregarLinea($porCodigo, $cantidad)
+                : ['estado' => 'varios', 'opciones' => $opciones];
         }
 
         if (CodigoBarras::pareceCodigo($buscado)) {
@@ -115,6 +157,36 @@ class CreateEntrada extends CreateRecord
         }
 
         return ['estado' => 'varios', 'opciones' => $lista];
+    }
+
+    /**
+     * Un solo código para la libra, la arroba y el quintal (5-dic-2026): al
+     * escanearlo se elige cuál entró. Vacío si el código es de una sola
+     * presentación.
+     *
+     * @return list<array{id: int, etiqueta: string}>
+     */
+    private function presentacionesDelCodigo(int $varianteId): array
+    {
+        $principal = Variante::query()->find($varianteId);
+
+        if (! $principal instanceof Variante) {
+            return [];
+        }
+
+        $empaques = $principal->empaquesSinCodigoPropio();
+
+        if ($empaques->isEmpty()) {
+            return [];
+        }
+
+        $lista = [];
+
+        foreach ([$principal, ...$empaques->all()] as $variante) {
+            $lista[] = ['id' => (int) $variante->id, 'etiqueta' => EntradaForm::etiquetaDe((int) $variante->id) ?? (string) $variante->nombre_variante];
+        }
+
+        return $lista;
     }
 
     /**

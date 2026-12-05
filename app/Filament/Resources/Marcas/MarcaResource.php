@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Marcas;
 
 use App\Filament\Resources\Marcas\Pages\ManageMarcas;
 use App\Models\Marca;
+use App\Support\Negocio;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -43,6 +44,19 @@ class MarcaResource extends Resource
     protected static ?string $pluralModelLabel = 'Marcas';
 
     protected static ?int $navigationSort = 3;
+
+    /**
+     * El súper no usa marcas (5-dic-2026): ni en el menú ni por URL.
+     */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return Negocio::actual()->usa('marcas') && parent::shouldRegisterNavigation();
+    }
+
+    public static function canAccess(): bool
+    {
+        return Negocio::actual()->usa('marcas') && parent::canAccess();
+    }
 
     public static function getNavigationGroup(): ?string
     {

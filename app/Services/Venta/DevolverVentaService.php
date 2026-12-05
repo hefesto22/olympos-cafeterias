@@ -100,14 +100,26 @@ final class DevolverVentaService
                 /** @var Tienda $tienda */
                 $tienda = $venta->tienda;
 
-                $caja = CajaSesion::query()
+                /*
+                 * 5-dic-2026: el efectivo sale del cajón de quien devuelve, en
+                 * SU turno. Si no tiene turno (la dueña) y hay UNA sola caja
+                 * abierta, sale de esa: es el único cajón posible. Con varias,
+                 * no se adivina: la hace quien tiene la caja.
+                 */
+                $abiertas = CajaSesion::query()
                     ->where('tienda_id', $tienda->id)
                     ->abiertas()
+                    ->orderByRaw('usuario_id = ? DESC', [$usuario->id])
                     ->lockForUpdate()
-                    ->first();
+                    ->get();
+
+                $caja = $abiertas->first(fn (CajaSesion $s): bool => $s->usuario_id === $usuario->id)
+                    ?? ($abiertas->count() === 1 ? $abiertas->first() : null);
 
                 if (! $caja instanceof CajaSesion) {
-                    throw CajaException::noHayCajaAbierta($tienda->nombre);
+                    throw $abiertas->isEmpty()
+                        ? CajaException::noHayCajaAbierta($tienda->nombre)
+                        : CajaException::sinTurnoPropio();
                 }
 
                 $hoy = DiaDeCaja::hoy();

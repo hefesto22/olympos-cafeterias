@@ -37,7 +37,7 @@ final class ArmarCorteService
      */
     public function paraSesion(CajaSesion $sesion): array
     {
-        $sesion->loadMissing(['tienda', 'usuario', 'cerradaPor']);
+        $sesion->loadMissing(['tienda', 'caja', 'usuario', 'cerradaPor']);
 
         $ancho = (int) ($sesion->tienda->ancho_ticket ?? 80);
 
@@ -67,6 +67,7 @@ final class ArmarCorteService
             'formas' => [
                 FormaPago::Efectivo->value      => Dinero::redondear($sesion->total_efectivo),
                 FormaPago::Tarjeta->value       => Dinero::redondear($sesion->total_tarjeta),
+                FormaPago::SinContacto->value   => Dinero::redondear($sesion->total_sin_contacto),
                 FormaPago::Transferencia->value => Dinero::redondear($sesion->total_transferencia),
                 FormaPago::Otro->value          => Dinero::redondear($sesion->total_otro),
             ],

@@ -8,6 +8,7 @@ use App\Filament\Resources\Devoluciones\Pages\ManageDevoluciones;
 use App\Filament\Resources\Ventas\VentaResource;
 use App\Models\Devolucion;
 use App\Support\Dinero;
+use App\Support\Permisos;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Resources\Resource;
@@ -51,10 +52,18 @@ class DevolucionResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with([
-            'venta:id,numero,numero_fiscal',
-            'usuario:id,name',
-        ]);
+        $usuario = auth()->user();
+
+        return parent::getEloquentQuery()
+            ->with([
+                'venta:id,numero,numero_fiscal',
+                'usuario:id,name',
+            ])
+            // 5-dic-2026: la cajera ve las devoluciones que hizo ella.
+            ->when(
+                $usuario !== null && ! $usuario->can(Permisos::revisarCaja()),
+                fn (Builder $q) => $q->where('usuario_id', $usuario?->id),
+            );
     }
 
     public static function table(Table $table): Table

@@ -112,9 +112,21 @@ function laTienda(): Tienda
  * setenta tests que no hablan de permisos, y que uno de permisos pasara en
  * verde por accidente.
  */
+/**
+ * La misma persona durante todo el test (5-dic-2026): desde que cada quien
+ * cobra en SU turno, quien abre la caja y quien usa la pantalla tienen que ser
+ * la misma. Se busca en la base y no en una variable estática: con
+ * RefreshDatabase cada test arranca sin nadie (§9.C8).
+ */
 function elCajero(): User
 {
-    $usuario = User::factory()->create();
+    $existente = User::query()->where('email', 'cajero.de.prueba@olympo.test')->first();
+
+    if ($existente instanceof User) {
+        return $existente;
+    }
+
+    $usuario = User::factory()->create(['email' => 'cajero.de.prueba@olympo.test']);
     $usuario->assignRole(rolDeSuperAdmin());
 
     return $usuario;

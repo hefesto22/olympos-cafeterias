@@ -6,7 +6,6 @@ namespace App\Filament\Resources\Categorias;
 
 use App\Filament\Resources\Categorias\Pages\ManageCategorias;
 use App\Models\Categoria;
-use App\Support\Negocio;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -107,20 +106,6 @@ class CategoriaResource extends Resource
                 ->minValue(0)
                 ->required()
                 ->helperText('Menor primero. Es el orden en que la clienta las ve.'),
-
-            /*
-             * Ganancia sobre el costo para sugerir el precio (3-dic-2026). Solo
-             * donde hay inventario: sin costo de compra no hay qué sugerir.
-             */
-            TextInput::make('ganancia')
-                ->label('Ganancia sobre el costo')
-                ->numeric()
-                ->minValue(0)
-                ->maxValue(1000)
-                ->suffix('%')
-                ->placeholder('Sin sugerencia')
-                ->helperText('20 % → costo L 100, precio L 120 más ISV. Sugiere el precio de todos sus productos.')
-                ->visible(fn (): bool => Negocio::actual()->usa('inventario')),
 
             Toggle::make('activa')
                 ->label('Categoría activa')

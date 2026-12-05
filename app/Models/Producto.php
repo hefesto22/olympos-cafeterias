@@ -31,7 +31,7 @@ use Illuminate\Support\Carbon;
  * @property bool $activo
  * @property bool $publicar_en_catalogo
  * @property int $orden_menu
- * @property string|null $ganancia % sobre el costo; manda sobre la de la categoría (3-dic-2026)
+ * @property string|null $ganancia % sobre el costo, la general del producto (5-dic-2026: ya no hay de categoría)
  * @property bool $controla_vencimiento Lleva lotes con fecha de vencimiento (4-dic-2026)
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at

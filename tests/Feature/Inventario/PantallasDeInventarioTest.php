@@ -137,7 +137,8 @@ it('la presentación se dice con palabras: «Fardo de 24 unidades», no «×24»
             'lineas' => [['variante_id' => $fardo->id, 'cantidad' => '10', 'costo_unitario' => '300.00']],
         ])
         ->assertSee('L 3,000.00')
-        ->assertSee('entran 240 unidades · L 12.50 por unidad')
+        // 5-dic-2026: corto. Lo que sale cada unidad del fardo.
+        ->assertSee('L 12.50/u')
         ->assertSee('1 producto · Total de la entrada');
 });
 

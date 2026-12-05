@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\CajaSesiones\Pages;
 
+use App\Enums\EstadoCajaSesion;
+use App\Filament\Resources\CajaSesiones\Actions\CerrarTurnoAction;
+use App\Filament\Resources\CajaSesiones\Actions\RevisarCajaAction;
 use App\Filament\Resources\CajaSesiones\CajaSesionResource;
 use App\Models\CajaSesion;
 use Filament\Actions\Action;
@@ -24,11 +27,15 @@ class ViewCajaSesion extends ViewRecord
                     /** @var CajaSesion $sesion */
                     $sesion = $this->getRecord();
 
-                    return ! $sesion->estaAbierta();
+                    return $sesion->estado === EstadoCajaSesion::Cerrada;
                 })
                 ->dispatch('imprimir-documento', fn (): array => [
                     'url' => route('caja.corte', $this->getRecord()),
                 ]),
+
+            // Se cerró solo a las 11:59 p. m. (4-dic-2026).
+            RevisarCajaAction::make(),
+            CerrarTurnoAction::make(),
         ];
     }
 }

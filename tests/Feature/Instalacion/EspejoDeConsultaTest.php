@@ -70,10 +70,14 @@ it('en la copia la dueña ve pero no cambia; en la tienda, todo igual', function
         ->and($duena->can(Permisos::anularVenta()))->toBeTrue();
 });
 
-it('la cajera no entra a la copia; la dueña sí', function (): void {
+it('la cajera y el administrador no entran a la copia; la dueña sí', function (): void {
     $cajera = User::factory()->create(['is_active' => true]);
     $cajera->assignRole(Role::findOrCreate(Rol::Cajera->value, 'web'));
     $cajera->assignRole(Role::findOrCreate('panel_user', 'web'));
+
+    $administrador = User::factory()->create(['is_active' => true]);
+    $administrador->assignRole(Role::findOrCreate(Rol::Administrador->value, 'web'));
+    $administrador->assignRole(Role::findOrCreate('panel_user', 'web'));
 
     $duena = duenaDeLaCopia();
     $duena->update(['is_active' => true]);
@@ -84,11 +88,13 @@ it('la cajera no entra a la copia; la dueña sí', function (): void {
     config(['pos.espejo' => true]);
 
     expect($cajera->canAccessPanel($panel))->toBeFalse()
+        ->and($administrador->canAccessPanel($panel))->toBeFalse()
         ->and($duena->canAccessPanel($panel))->toBeTrue();
 
     config(['pos.espejo' => false]);
 
-    expect($cajera->canAccessPanel($panel))->toBeTrue();
+    expect($cajera->canAccessPanel($panel))->toBeTrue()
+        ->and($administrador->canAccessPanel($panel))->toBeTrue();
 });
 
 it('arriba del panel dice que es una copia', function (): void {

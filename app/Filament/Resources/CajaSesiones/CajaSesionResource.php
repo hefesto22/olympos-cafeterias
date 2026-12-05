@@ -10,6 +10,7 @@ use App\Filament\Resources\CajaSesiones\RelationManagers\VentasRelationManager;
 use App\Filament\Resources\CajaSesiones\Schemas\CajaSesionInfolist;
 use App\Filament\Resources\CajaSesiones\Tables\CajaSesionesTable;
 use App\Models\CajaSesion;
+use App\Support\Permisos;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -72,10 +73,23 @@ class CajaSesionResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with([
-            'usuario:id,name',
-            'cerradaPor:id,name',
-        ]);
+        /*
+         * 5-dic-2026: la cajera ve SUS turnos; quien revisa cierres (la dueña)
+         * ve los de todas las cajas. Misma regla en el aviso del escritorio
+         * (§9.E6).
+         */
+        $usuario = auth()->user();
+
+        return parent::getEloquentQuery()
+            ->with([
+                'caja:id,nombre',
+                'usuario:id,name',
+                'cerradaPor:id,name',
+            ])
+            ->when(
+                $usuario !== null && ! $usuario->can(Permisos::revisarCaja()),
+                fn (Builder $q) => $q->where('usuario_id', $usuario?->id),
+            );
     }
 
     public static function getPages(): array

@@ -36,9 +36,14 @@ function tienda(): Tienda
     return Tienda::query()->firstOrFail();
 }
 
+/**
+ * La misma persona en todo el test (5-dic-2026): el turno es de quien lo abre,
+ * y lo cierra ella.
+ */
 function cajera(): User
 {
-    return User::factory()->create();
+    return User::query()->where('email', 'cajera.de.caja@olympo.test')->first()
+        ?? User::factory()->create(['email' => 'cajera.de.caja@olympo.test']);
 }
 
 beforeEach(function (): void {

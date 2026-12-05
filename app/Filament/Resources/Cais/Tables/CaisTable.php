@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Cais\Tables;
 
 use App\Filament\Resources\Cais\Schemas\CaiForm;
 use App\Models\Cai;
+use App\Models\Tienda;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -18,10 +19,18 @@ class CaisTable
     {
         return $table
             ->columns([
+                // Facturas y notas de crédito tienen cada una su CAI (5-dic-2026).
+                TextColumn::make('uso')
+                    ->label('Documento')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => CaiForm::USOS[$state ?? 'factura'] ?? 'Factura')
+                    ->color(fn (?string $state): string => $state === 'nota_credito' ? 'warning' : 'primary')
+                    ->icon(fn (?string $state): string => $state === 'nota_credito' ? 'heroicon-m-arrow-uturn-left' : 'heroicon-m-receipt-percent'),
                 TextColumn::make('tienda.nombre')
                     ->label('Tienda')
                     ->sortable()
-                    ->weight('medium'),
+                    ->weight('medium')
+                    ->toggleable(isToggledHiddenByDefault: fn (): bool => Tienda::query()->count() <= 1),
                 TextColumn::make('codigo')
                     ->label('CAI')
                     ->searchable()
@@ -62,7 +71,7 @@ class CaisTable
                 TernaryFilter::make('activo')->label('Activo'),
             ])
             ->recordActions([
-                EditAction::make(),
+                EditAction::make()->modalWidth('3xl'),
             ])
             // Sin borrado: las facturas emitidas apuntan al CAI que las
             // autorizó, y ese vínculo tiene que sobrevivir a la auditoría.

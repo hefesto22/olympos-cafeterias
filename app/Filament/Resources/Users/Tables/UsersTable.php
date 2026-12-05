@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Users\Tables;
 
+use App\Enums\Rol;
 use Exception;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -24,6 +25,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Spatie\Permission\Models\Role;
 
 class UsersTable
 {
@@ -55,6 +57,7 @@ class UsersTable
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('roles.name')
                     ->label('Roles')
+                    ->formatStateUsing(fn (string $state): string => Rol::etiquetaDe($state))
                     ->badge()
                     ->color('primary')
                     ->separator(',')
@@ -94,6 +97,7 @@ class UsersTable
                 SelectFilter::make('roles')
                     ->label('Filtrar por rol')
                     ->relationship('roles', 'name')
+                    ->getOptionLabelFromRecordUsing(fn (Role $record): string => Rol::etiquetaDe($record->name))
                     ->multiple()
                     ->preload(),
                 TernaryFilter::make('is_active')

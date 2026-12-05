@@ -97,6 +97,7 @@ return [
                 'modificadores' => true,
                 'inventario'    => false,
                 'gastos'        => false,
+                'marcas'        => true,
             ],
 
             'textos' => [
@@ -133,12 +134,11 @@ return [
                 'catalogo_publicar_por_defecto' => false,
 
                 /*
-                 * 13-oct-2026: "deja vender y avisa". Mientras se cargan las
-                 * entradas, el sistema va a decir 0 de cosas que están en el
-                 * estante: trabar la fila por eso no sirve. La venta pasa y el
-                 * producto queda marcado para revisar (§8.3 #6).
+                 * 5-dic-2026 (cambia lo del 13-oct): NO se vende lo que el
+                 * sistema dice que no hay. "Solo hay X disponibles": para
+                 * vender más, primero se ajusta el inventario.
                  */
-                'permitir_existencia_negativa' => true,
+                'permitir_existencia_negativa' => false,
 
                 // 13-oct-2026: "factura con CAI o solo recibo", venta por venta.
                 'factura_a_pedido' => true,
@@ -151,6 +151,9 @@ return [
                 'modificadores' => false,
                 'inventario'    => true,
                 'gastos'        => true,
+                // 5-dic-2026: "marcas no es necesario para el súper, no se
+                // muestra". La columna sigue: se puede encender sin migrar.
+                'marcas' => false,
             ],
 
             'textos' => [

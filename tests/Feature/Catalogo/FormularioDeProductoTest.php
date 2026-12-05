@@ -65,7 +65,9 @@ it('en la abarrotería la matriz sí trae presentaciones e inventario', function
     Livewire::test(EditProducto::class, ['record' => $variante->producto->getRouteKey()])
         ->assertOk()
         ->assertSee('Es empaque de')
-        ->assertSee('Inventario');
+        // 5-dic-2026: el inventario es del producto, arriba de la tabla.
+        ->assertSee('Lleva inventario')
+        ->assertSee('Ganancia %');
 });
 
 it('los ejemplos del formulario son del negocio, no de la cafetería', function (): void {
@@ -75,6 +77,16 @@ it('los ejemplos del formulario son del negocio, no de la cafetería', function 
         ->assertOk()
         ->assertSee('Ej: Coca-Cola 600 ml')
         ->assertDontSee('Ej: Latte');
+});
+
+it('el súper no pide marca; la cafetería sí (5-dic-2026)', function (): void {
+    Livewire::test(CreateProducto::class)
+        ->assertFormFieldVisible('marca_id');
+
+    config(['pos.negocio' => 'abarroteria']);
+
+    Livewire::test(CreateProducto::class)
+        ->assertFormFieldHidden('marca_id');
 });
 
 it('todos los negocios definen los mismos textos: agregar uno no rompe un formulario', function (): void {
@@ -190,7 +202,8 @@ it('se guarda un producto completo desde la página única', function (): void {
     $clave = array_key_first($pantalla->get('data.matriz'));
 
     $pantalla->set("data.matriz.{$clave}.precio_venta", '68.00')
-        ->set("data.matriz.{$clave}.codigo", '7421000112233')
+        // Con inventario el código es uno, del producto (5-dic-2026).
+        ->set('data.codigo_producto', '7421000112233')
         ->call('create')
         ->assertHasNoFormErrors();
 

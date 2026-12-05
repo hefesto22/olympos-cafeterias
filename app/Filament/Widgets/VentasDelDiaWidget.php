@@ -11,9 +11,11 @@ use App\Models\PagoVenta;
 use App\Models\Venta;
 use App\Support\DiaDeCaja;
 use App\Support\Dinero;
+use App\Support\Permisos;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -49,7 +51,7 @@ class VentasDelDiaWidget extends StatsOverviewWidget
     {
         $dia = $this->diaDeCaja();
 
-        $cobradas = Venta::query()
+        $cobradas = $this->ventas()
             ->whereDate('fecha_operacion', $dia)
             ->where('estado', EstadoVenta::Cobrada->value);
 
@@ -62,7 +64,7 @@ class VentasDelDiaWidget extends StatsOverviewWidget
             ? Dinero::redondear(Dinero::dividir($total, (string) $cantidad))
             : Dinero::redondear(0);
 
-        $anuladas = Venta::query()
+        $anuladas = $this->ventas()
             ->whereDate('fecha_operacion', $dia)
             ->where('estado', EstadoVenta::Anulada->value)
             ->count();
@@ -70,7 +72,9 @@ class VentasDelDiaWidget extends StatsOverviewWidget
         $ayer = $this->totalDelDia(Carbon::parse($dia)->subDay()->toDateString());
 
         // Lo devuelto en efectivo hoy salió de la caja (4-dic-2026).
-        $devuelto = Dinero::redondear((string) Devolucion::query()->whereDate('fecha_operacion', $dia)->sum('total'));
+        $devuelto = Dinero::redondear((string) Devolucion::query()->whereDate('fecha_operacion', $dia)
+            ->when($this->soloLoSuyo(), fn ($q) => $q->where('usuario_id', auth()->id()))
+            ->sum('total'));
         $efectivo = Dinero::redondear(Dinero::restar($porForma[FormaPago::Efectivo->value], $devuelto));
 
         return [
@@ -93,7 +97,7 @@ class VentasDelDiaWidget extends StatsOverviewWidget
                     : 'Ya restados '.Dinero::formatear($devuelto).' devueltos; más el fondo')
                 ->descriptionIcon('heroicon-m-banknotes'),
 
-            Stat::make('Tarjeta', Dinero::formatear($porForma[FormaPago::Tarjeta->value]))
+            Stat::make('Tarjeta y sin contacto', Dinero::formatear(Dinero::sumar($porForma[FormaPago::Tarjeta->value], $porForma[FormaPago::SinContacto->value])))
                 ->description('No entra al arqueo de efectivo')
                 ->descriptionIcon('heroicon-m-credit-card'),
 
@@ -161,7 +165,7 @@ class VentasDelDiaWidget extends StatsOverviewWidget
     private function totalDelDia(string $dia): string
     {
         return Dinero::redondear(
-            Venta::query()
+            $this->ventas()
                 ->whereDate('fecha_operacion', $dia)
                 ->where('estado', EstadoVenta::Cobrada->value)
                 ->sum('total')
@@ -170,10 +174,28 @@ class VentasDelDiaWidget extends StatsOverviewWidget
 
     private function cantidadDelDia(string $dia): int
     {
-        return Venta::query()
+        return $this->ventas()
             ->whereDate('fecha_operacion', $dia)
             ->where('estado', EstadoVenta::Cobrada->value)
             ->count();
+    }
+
+    /**
+     * 5-dic-2026: la cajera ve SUS ventas; el administrador, las de todas
+     * las cajas. Misma regla que el listado de abajo (§9.E6).
+     *
+     * @return Builder<Venta>
+     */
+    private function ventas(): Builder
+    {
+        return Venta::query()->when($this->soloLoSuyo(), fn (Builder $q) => $q->where('cajero_id', auth()->id()));
+    }
+
+    private function soloLoSuyo(): bool
+    {
+        $usuario = auth()->user();
+
+        return $usuario !== null && ! $usuario->can(Permisos::revisarCaja());
     }
 
     /**
@@ -196,6 +218,7 @@ class VentasDelDiaWidget extends StatsOverviewWidget
             ->join('ventas', 'ventas.id', '=', 'pagos_venta.venta_id')
             ->whereDate('ventas.fecha_operacion', $dia)
             ->where('ventas.estado', EstadoVenta::Cobrada->value)
+            ->when($this->soloLoSuyo(), fn ($q) => $q->where('ventas.cajero_id', auth()->id()))
             ->groupBy('pagos_venta.forma_pago')
             ->selectRaw('pagos_venta.forma_pago, SUM(pagos_venta.monto) AS total')
             ->pluck('total', 'forma_pago');

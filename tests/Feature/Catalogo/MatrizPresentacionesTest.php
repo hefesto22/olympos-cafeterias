@@ -240,7 +240,10 @@ it('el formulario del producto abre con códigos y presentaciones, y guarda sin 
 
     $fardo = varianteDe($producto, 'Fardo');
 
+    // 5-dic-2026: con inventario el código es uno, del producto. El del
+    // fardo baja a secundario: sigue escaneando como fardo.
     expect($fardo->variante_base_id)->toBe(varianteDe($producto, 'Unidad')->id)
         ->and($fardo->factor_base)->toBe('24.000')
-        ->and($fardo->codigoPrincipal()->value('codigo'))->toBe('17421001234567');
+        ->and(varianteDe($producto, 'Unidad')->codigoPrincipal()->value('codigo'))->toBe('7421001234560')
+        ->and(CodigoBarra::query()->where('codigo', '17421001234567')->value('variante_id'))->toBe($fardo->id);
 });

@@ -15,11 +15,28 @@ enum EstadoCajaSesion: string
     case Abierta = 'abierta';
     case Cerrada = 'cerrada';
 
+    /**
+     * La cerró el sistema a las 11:59 p. m. porque nadie la cerró
+     * (4-dic-2026). Tiene los totales congelados pero falta contar el
+     * efectivo: el conteo a ciegas lo hace quien la revisa.
+     */
+    case PorRevisar = 'por_revisar';
+
     public function etiqueta(): string
     {
         return match ($this) {
-            self::Abierta => 'Abierta',
-            self::Cerrada => 'Cerrada',
+            self::Abierta    => 'Abierta',
+            self::Cerrada    => 'Cerrada',
+            self::PorRevisar => 'Pendiente de revisión',
+        };
+    }
+
+    public function color(): string
+    {
+        return match ($this) {
+            self::Abierta    => 'warning',
+            self::Cerrada    => 'gray',
+            self::PorRevisar => 'danger',
         };
     }
 

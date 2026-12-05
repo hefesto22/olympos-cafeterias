@@ -23,7 +23,8 @@ class CorteDeCajaController extends Controller
 
     public function mostrar(CajaSesion $sesion): View
     {
-        if ($sesion->estaAbierta()) {
+        // Abierto o cerrado solo y sin contar (4-dic-2026): todavía no hay arqueo.
+        if ($sesion->estaAbierta() || $sesion->estaPorRevisar()) {
             throw new NotFoundHttpException;
         }
 

@@ -25,8 +25,8 @@ it('siembra el andamio del rubro', function (): void {
         ->where('nombre', 'Presentación')
         ->firstOrFail();
 
-    expect(TipoProducto::count())->toBe(3)
-        ->and(Categoria::whereNull('parent_id')->count())->toBe(8)
+    expect(TipoProducto::count())->toBe(4)
+        ->and(Categoria::whereNull('parent_id')->count())->toBe(12)
         ->and($presentacion->genera_variante)->toBeTrue()
         ->and($presentacion->valores()->pluck('valor')->all())->toContain('Unidad', 'Fardo', 'Caja');
 });
@@ -68,8 +68,8 @@ it('convive con la cafetería sin pisarle ni un tipo ni una categoría', functio
     ksort($padresDespues);
     ksort($cafeteria['padres']);
 
-    expect(TipoProducto::count())->toBe($cafeteria['tipos'] + 3)
-        ->and(Categoria::count())->toBe($cafeteria['categorias'] + 8 + 29)
+    expect(TipoProducto::count())->toBe($cafeteria['tipos'] + 4)
+        ->and(Categoria::count())->toBe($cafeteria['categorias'] + 12 + 38)
         ->and($padresDespues)->toBe($cafeteria['padres'])
         // La libra de la cafetería queda fraccionable: se parte, la venda quien la venda.
         ->and(Unidad::where('nombre', 'Libra')->count())->toBe(1)

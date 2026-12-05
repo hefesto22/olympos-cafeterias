@@ -125,6 +125,16 @@ final class Permisos
     }
 
     /**
+     * Administrar todas las cajas (4 y 5-dic-2026): ver las ventas y los
+     * cortes de todas, contar los turnos que se cerraron solos y cerrar el
+     * turno de otra persona. Sin él, cada cajera ve y cierra solo lo suyo.
+     */
+    public static function revisarCaja(): string
+    {
+        return self::clave('revisar', 'CajaSesion');
+    }
+
+    /**
      * Anular una entrada de mercadería (13-oct-2026): saca del inventario lo
      * que había entrado. Igual que anular una venta, no es "editar".
      */

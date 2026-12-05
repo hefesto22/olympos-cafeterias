@@ -9,6 +9,7 @@ use App\Filament\Resources\Ventas\Pages\ViewVenta;
 use App\Filament\Resources\Ventas\Schemas\VentaInfolist;
 use App\Filament\Resources\Ventas\Tables\VentasTable;
 use App\Models\Venta;
+use App\Support\Permisos;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -77,10 +78,18 @@ class VentaResource extends Resource
      */
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with([
-            'cajero:id,name',
-            'pagos:id,venta_id,forma_pago,monto',
-        ]);
+        // 5-dic-2026: cada cajera ve lo que ELLA vendió; el administrador, todo.
+        $usuario = auth()->user();
+
+        return parent::getEloquentQuery()
+            ->with([
+                'cajero:id,name',
+                'pagos:id,venta_id,forma_pago,monto',
+            ])
+            ->when(
+                $usuario !== null && ! $usuario->can(Permisos::revisarCaja()),
+                fn (Builder $q) => $q->where('cajero_id', $usuario?->id),
+            );
     }
 
     public static function getPages(): array

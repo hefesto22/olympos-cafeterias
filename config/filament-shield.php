@@ -277,6 +277,10 @@ return [
         // Devolver parte de una venta (4-dic-2026): saca efectivo de la caja
         // y, con factura, emite nota de crédito. Es de la dueña.
         'Devolver:Venta' => 'Devolver productos de una venta',
+
+        // Contar un turno que se cerró solo a las 11:59 p. m. (4-dic-2026).
+        // Quien lo abrió puede contarlo siempre; con esto, también la dueña.
+        'Revisar:CajaSesion' => 'Administrar todas las cajas: ver sus ventas y cortes, contar y cerrar turnos ajenos',
     ],
 
     /*

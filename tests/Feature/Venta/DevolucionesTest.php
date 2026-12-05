@@ -126,11 +126,12 @@ function existenciaDevolvible(Variante $variante): Existencia
 function caiDe(string $uso, array $atributos = []): Cai
 {
     return Cai::create([
-        'tienda_id'            => laTienda()->id,
-        'codigo'               => $uso === 'factura' ? 'A1B2C3-D4E5F6-A1B2C3-D4E5F6-A1B2C3-01' : 'B1B2C3-D4E5F6-A1B2C3-D4E5F6-A1B2C3-02',
-        'establecimiento'      => '000',
-        'punto_emision'        => '001',
-        'tipo_documento'       => $uso === 'factura' ? '01' : '03',
+        'tienda_id'       => laTienda()->id,
+        'codigo'          => $uso === 'factura' ? 'A1B2C3-D4E5F6-A1B2C3-D4E5F6-A1B2C3-01' : 'B1B2C3-D4E5F6-A1B2C3-D4E5F6-A1B2C3-02',
+        'establecimiento' => '000',
+        'punto_emision'   => '001',
+        // Acuerdo 481-2017 del SAR: factura 01, nota de crédito 07.
+        'tipo_documento'       => $uso === 'factura' ? '01' : '07',
         'uso'                  => $uso,
         'rango_desde'          => 1,
         'rango_hasta'          => 100,
@@ -243,7 +244,7 @@ it('venta con factura y CAI de notas de crédito: sale NOTA DE CRÉDITO de su pr
 
     expect($venta->numero_fiscal)->toBe('000-001-01-00000001')
         ->and($devolucion->esNotaDeCredito())->toBeTrue()
-        ->and($devolucion->numero_fiscal)->toBe('000-001-03-00000001')
+        ->and($devolucion->numero_fiscal)->toBe('000-001-07-00000001')
         ->and($devolucion->cai_codigo)->toBe('B1B2C3-D4E5F6-A1B2C3-D4E5F6-A1B2C3-02');
 });
 

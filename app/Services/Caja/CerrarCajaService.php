@@ -13,6 +13,7 @@ use App\Models\Devolucion;
 use App\Models\PagoVenta;
 use App\Models\User;
 use App\Support\Dinero;
+use App\Support\Permisos;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -45,6 +46,11 @@ final class CerrarCajaService
             throw CajaException::yaEstaCerrada();
         }
 
+        // 5-dic-2026: la cierra quien la abrió o el administrador.
+        if (! self::puedeCerrar($sesion, $usuario)) {
+            throw CajaException::noEsTuTurno($sesion->usuario->name);
+        }
+
         if (Dinero::esNegativo($montoContado)) {
             throw CajaException::montoNegativo();
         }
@@ -57,9 +63,7 @@ final class CerrarCajaService
             }
 
             $totales = $this->totalesPorFormaDePago($sesion);
-
-            // Lo que salió en efectivo por devoluciones (4-dic-2026).
-            $devuelto = Dinero::redondear((string) Devolucion::query()->where('caja_sesion_id', $sesion->id)->sum('total'));
+            $devuelto = $this->devueltoDe($sesion);
 
             $esperado = Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value]), $devuelto);
             $diferencia = Dinero::redondear(Dinero::restar($montoContado, $esperado));
@@ -67,6 +71,7 @@ final class CerrarCajaService
             $sesion->update([
                 'total_efectivo'      => $totales[FormaPago::Efectivo->value],
                 'total_tarjeta'       => $totales[FormaPago::Tarjeta->value],
+                'total_sin_contacto'  => $totales[FormaPago::SinContacto->value],
                 'total_transferencia' => $totales[FormaPago::Transferencia->value],
                 'total_otro'          => $totales[FormaPago::Otro->value],
                 'total_devuelto'      => $devuelto,
@@ -82,6 +87,127 @@ final class CerrarCajaService
 
             return $sesion->refresh();
         });
+    }
+
+    /**
+     * El cierre de las 11:59 p. m. (4-dic-2026): el turno que nadie cerró.
+     *
+     * Congela los totales igual que un cierre normal, pero SIN contado ni
+     * diferencia: el sistema no puede contar billetes. Queda "pendiente de
+     * revisión" hasta que alguien cuente a ciegas (revisar()). La hora del
+     * cierre es la de la noche en que se olvidó, no la de la mañana en que la
+     * PC volvió a prender.
+     */
+    public function cerrarAutomaticamente(CajaSesion $sesion, Carbon $cuando): CajaSesion
+    {
+        return DB::transaction(function () use ($sesion, $cuando): CajaSesion {
+            /** @var CajaSesion $sesion */
+            $sesion = CajaSesion::query()->lockForUpdate()->findOrFail($sesion->id);
+
+            if (! $sesion->estaAbierta()) {
+                return $sesion;
+            }
+
+            $totales = $this->totalesPorFormaDePago($sesion);
+
+            $sesion->update([
+                'total_efectivo'          => $totales[FormaPago::Efectivo->value],
+                'total_tarjeta'           => $totales[FormaPago::Tarjeta->value],
+                'total_sin_contacto'      => $totales[FormaPago::SinContacto->value],
+                'total_transferencia'     => $totales[FormaPago::Transferencia->value],
+                'total_otro'              => $totales[FormaPago::Otro->value],
+                'total_devuelto'          => $this->devueltoDe($sesion),
+                'monto_contado'           => null,
+                'diferencia'              => null,
+                'estado'                  => EstadoCajaSesion::PorRevisar,
+                'cerrada_en'              => $cuando,
+                'cerrada_por'             => null,
+                'cerrada_automaticamente' => true,
+                'notas_cierre'            => 'Cerrada sola a las '.$cuando->format('h:i a').' del '.$cuando->format('d/m/Y').': nadie la cerró. Falta contar el efectivo.',
+            ]);
+
+            return $sesion->refresh();
+        });
+    }
+
+    /**
+     * Contar a ciegas un turno que cerró el sistema (4-dic-2026). Los totales
+     * ya quedaron congelados a las 11:59: acá solo entra lo contado y sale la
+     * diferencia, igual que en un cierre normal.
+     */
+    public function revisar(CajaSesion $sesion, User $usuario, string $montoContado, ?string $notas = null): CajaSesion
+    {
+        if (! self::puedeCerrar($sesion, $usuario)) {
+            throw CajaException::noEsTuTurno($sesion->usuario->name);
+        }
+
+        if (Dinero::esNegativo($montoContado)) {
+            throw CajaException::montoNegativo();
+        }
+
+        return DB::transaction(function () use ($sesion, $usuario, $montoContado, $notas): CajaSesion {
+            /** @var CajaSesion $sesion */
+            $sesion = CajaSesion::query()->lockForUpdate()->findOrFail($sesion->id);
+
+            if (! $sesion->estaPorRevisar()) {
+                throw CajaException::noEstaPorRevisar();
+            }
+
+            $contado = Dinero::redondear($montoContado);
+            $nota = trim((string) $notas);
+
+            $sesion->update([
+                'monto_contado' => $contado,
+                'diferencia'    => Dinero::redondear(Dinero::restar($contado, $sesion->efectivoEsperado())),
+                'estado'        => EstadoCajaSesion::Cerrada,
+                'cerrada_por'   => $usuario->id,
+                'notas_cierre'  => trim(($sesion->notas_cierre ?? '').' Contada por '.$usuario->name.' el '.Carbon::now()->format('d/m/Y h:i a').'.'.($nota === '' ? '' : ' '.$nota)),
+            ]);
+
+            return $sesion->refresh();
+        });
+    }
+
+    /**
+     * ¿Puede esta persona cerrar (o contar) este turno? (5-dic-2026)
+     *
+     * Quien lo abrió responde por su cajón; el administrador
+     * (`Revisar:CajaSesion`) puede cerrar el de cualquiera.
+     */
+    public static function puedeCerrar(CajaSesion $sesion, User $usuario): bool
+    {
+        return $sesion->usuario_id === $usuario->id || $usuario->can(Permisos::revisarCaja());
+    }
+
+    /**
+     * Cómo va el turno: con cuánto abrió, cuánto entró por cada forma y cuánto
+     * DEBE haber en el cajón (5-dic-2026: se muestra antes de contar, por
+     * decisión de Mauricio; la diferencia se guarda igual).
+     *
+     * @return array{fondo: string, efectivo: string, tarjeta: string, sin_contacto: string, transferencia: string, devuelto: string, esperado: string}
+     */
+    public function resumen(CajaSesion $sesion): array
+    {
+        $totales = $this->totalesPorFormaDePago($sesion);
+        $devuelto = $this->devueltoDe($sesion);
+
+        return [
+            'fondo'         => Dinero::redondear($sesion->monto_apertura),
+            'efectivo'      => $totales[FormaPago::Efectivo->value],
+            'tarjeta'       => $totales[FormaPago::Tarjeta->value],
+            'sin_contacto'  => $totales[FormaPago::SinContacto->value],
+            'transferencia' => $totales[FormaPago::Transferencia->value],
+            'devuelto'      => $devuelto,
+            'esperado'      => Dinero::redondear(Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value]), $devuelto)),
+        ];
+    }
+
+    /**
+     * Lo que salió en efectivo por devoluciones (4-dic-2026).
+     */
+    private function devueltoDe(CajaSesion $sesion): string
+    {
+        return Dinero::redondear((string) Devolucion::query()->where('caja_sesion_id', $sesion->id)->sum('total'));
     }
 
     /**

@@ -151,7 +151,17 @@ class DemoAbarroteriaSeeder extends Seeder
                 'activo'              => true,
             ])->firstOrFail();
 
-            $this->codigos->asignarPrincipal($variante, $this->codigoInterno());
+            /*
+             * El grano a granel lleva UN código, el de la libra: la arroba y
+             * el quintal lo comparten y la caja pregunta cuál (5-dic-2026). Lo
+             * empacado sí trae el suyo de fábrica (el fardo, el cartón).
+             */
+            $esEmpaque = ($presentaciones[$valor][2] ?? null) !== null;
+
+            if (! $esEmpaque || $tipoSlug !== 'granel') {
+                $this->codigos->asignarPrincipal($variante, $this->codigoInterno());
+            }
+
             $variantes[$valor] = $variante;
         }
 

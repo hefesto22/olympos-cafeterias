@@ -41,8 +41,9 @@ class EditProducto extends EditRecord
         /** @var Producto $producto */
         $producto = $this->record;
 
+        // Con el código del producto puesto en la principal (5-dic-2026).
         /** @var array<int, mixed> $matriz */
-        $matriz = $this->data['matriz'] ?? [];
+        $matriz = ProductoForm::matrizParaGuardar((array) $this->data);
 
         app(GuardarMatrizVariantesService::class)->guardar($producto, $matriz);
 

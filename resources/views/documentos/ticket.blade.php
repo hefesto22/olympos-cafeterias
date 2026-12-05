@@ -128,6 +128,8 @@
         <div>Cliente: {{ Ticket::recortar($venta->cliente_nombre ?? '', $columnas - 9) }}</div>
         @if ($venta->cliente_rtn)
             <div>RTN: {{ $venta->cliente_rtn }}</div>
+        @elseif ($venta->cliente_dni)
+            <div>Identidad: {{ substr($venta->cliente_dni, 0, 4) }}-{{ substr($venta->cliente_dni, 4, 4) }}-{{ substr($venta->cliente_dni, 8) }}</div>
         @endif
     @elseif ($venta->esFiscal())
         {{-- Una FACTURA siempre sale a nombre de alguien. Sin RTN, ese alguien

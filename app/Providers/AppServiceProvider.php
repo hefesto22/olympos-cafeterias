@@ -13,6 +13,7 @@ use App\Models\Producto;
 use App\Models\Tienda;
 use App\Models\Variante;
 use App\Observers\CatalogoObserver;
+use App\Policies\ActivityPolicy;
 use App\Support\EspejoDeConsulta;
 use App\Support\NegocioGuardado;
 use Carbon\Carbon;
@@ -23,6 +24,7 @@ use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Spatie\Activitylog\Models\Activity;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -75,6 +77,13 @@ class AppServiceProvider extends ServiceProvider
 
             return EspejoDeConsulta::permite($habilidad) ? null : false;
         });
+
+        // ─── La bitácora tiene dueña (5-dic-2026) ───────────────────────
+        // Activity es de Spatie: Laravel no descubre App\Policies\ActivityPolicy
+        // solo (busca la policy junto al modelo). Sin registrarla, "Registros
+        // de actividad" quedaba abierto a cualquier usuario del panel —con
+        // los cambios de precio y de costo adentro—.
+        Gate::policy(Activity::class, ActivityPolicy::class);
 
         // ─── Cache del menú público ─────────────────────────────────────
         // §9.G.6: invalidación por evento, no por TTL ciego. Un menú con

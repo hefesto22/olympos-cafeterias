@@ -147,6 +147,35 @@ it('abre la caja con el fondo que se digita', function (): void {
         ->and((string) CajaSesion::query()->firstOrFail()->monto_apertura)->toBe('750.00');
 });
 
+it('no abre la caja sin escribir el fondo, y acepta lo que se copia del conteo (5-dic-2026)', function (): void {
+    laPantalla()
+        ->assertSet('montoApertura', '')
+        ->call('abrirCaja')
+        ->assertHasErrors(['montoApertura' => 'required'])
+        ->set('montoApertura', 'quinientos')
+        ->call('abrirCaja')
+        ->assertHasErrors(['montoApertura' => 'regex'])
+        ->set('montoApertura', '-5')
+        ->call('abrirCaja')
+        ->assertHasErrors(['montoApertura' => 'regex']);
+
+    expect(CajaSesion::query()->count())->toBe(0);
+
+    laPantalla()
+        ->set('montoApertura', 'L 1,250.5')
+        ->call('abrirCaja')
+        ->assertHasNoErrors()
+        ->assertSet('montoApertura', '');
+
+    expect((string) CajaSesion::query()->firstOrFail()->monto_apertura)->toBe('1250.50');
+});
+
+it('cero vale si se escribe', function (): void {
+    laPantalla()->set('montoApertura', '0')->call('abrirCaja')->assertHasNoErrors();
+
+    expect((string) CajaSesion::query()->firstOrFail()->monto_apertura)->toBe('0.00');
+});
+
 // ── Cuadrícula del menú ───────────────────────────────────────────────────
 
 it('muestra el menú completo agrupado por categoría sin buscar nada', function (): void {
@@ -560,11 +589,96 @@ it('marca el faltante con signo negativo', function (): void {
         ->and($pantalla->get('sesionId'))->toBeNull();
 });
 
+it('al cobrar abre la impresión del ticket sola (5-dic-2026)', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('80.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('cobrar')
+        ->assertDispatched('imprimir-documento', url: route('venta.ticket', Venta::query()->firstOrFail()));
+});
+
+it('si la tienda apagó la impresión al cobrar, no se dispara', function (): void {
+    turnoAbierto();
+    laTienda()->update(['imprimir_al_cobrar' => false]);
+    $variante = unaVariante('80.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('cobrar')
+        ->assertNotDispatched('imprimir-documento');
+});
+
+it('escanear el mismo producto otra vez suma uno a su línea', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('80.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('agregar', $variante->id)
+        ->call('agregar', $variante->id)
+        ->assertCount('lineas', 1)
+        ->assertSet('lineas.0.cantidad', '3.000');
+});
+
+it('el cierre muestra cuánto debe haber, pide lo contado y no deja confirmar en blanco (5-dic-2026)', function (): void {
+    turnoAbierto();
+
+    $pantalla = laPantalla()
+        ->call('abrirCierre')
+        ->assertSet('cerrando', true)
+        ->assertSee('Abrió con')
+        ->assertSee('Debe haber en el cajón')
+        ->call('confirmarCierre')
+        ->assertHasErrors(['montoContado' => 'required'])
+        ->assertSet('cerrando', true)
+        ->set('montoContado', 'L 1,480')
+        ->set('notasCierre', 'Un vuelto de 20 mal dado')
+        ->call('confirmarCierre')
+        ->assertHasNoErrors()
+        ->assertSet('cerrando', false)
+        ->assertSet('sesionId', null);
+
+    expect($pantalla->get('cierre')['contado'])->toBe('1480.00')
+        ->and(CajaSesion::query()->firstOrFail()->notas_cierre)->toContain('vuelto de 20');
+});
+
+it('con una venta a medio armar el cierre avisa y no cierra', function (): void {
+    turnoAbierto();
+    $variante = unaVariante();
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCierre')
+        ->assertSee('Hay una venta a medio armar')
+        ->set('montoContado', '500')
+        ->call('confirmarCierre')
+        ->assertSet('cerrando', true)
+        ->assertNotified();
+
+    expect(CajaSesion::query()->firstOrFail()->estaAbierta())->toBeTrue();
+});
+
+it('Esc cierra la pantalla de cierre sin cerrar la caja', function (): void {
+    turnoAbierto();
+
+    laPantalla()
+        ->call('abrirCierre')
+        ->call('escapar')
+        ->assertSet('cerrando', false);
+
+    expect(CajaSesion::query()->firstOrFail()->estaAbierta())->toBeTrue();
+});
+
 it('abrir el siguiente turno borra el arqueo del anterior', function (): void {
     turnoAbierto();
 
     laPantalla()
         ->call('cerrarCaja', '500.00')
+        ->set('montoApertura', '500.00')
         ->call('abrirCaja')
         ->assertSet('cierre', []);
 });
@@ -619,7 +733,7 @@ it('cambiar de forma limpia la anterior, para no cobrar el doble', function (): 
         ->assertSet('efectivo', '100.00');
 });
 
-it('mixto deja los tres campos en cero para que la cajera reparta', function (): void {
+it('mixto arranca sin formas elegidas y sin montos: la cajera elige con qué paga', function (): void {
     turnoAbierto();
     $variante = unaVariante('100.00');
 
@@ -627,12 +741,17 @@ it('mixto deja los tres campos en cero para que la cajera reparta', function ():
         ->call('agregar', $variante->id)
         ->call('abrirCobro')
         ->call('elegirFormaPago', 'mixto')
+        ->assertSet('mixtas', [])
         ->assertSet('efectivo', '')
         ->assertSet('tarjeta', '')
-        ->assertSet('transferencia', '');
+        ->assertSet('sinContacto', '')
+        ->assertSet('transferencia', '')
+        ->assertSee('¿Con qué paga?')
+        ->assertDontSee('Últimos 4 dígitos')
+        ->assertDontSee('Número de transferencia');
 });
 
-it('cobra con transferencia y guarda su referencia', function (): void {
+it('cobra con transferencia por el monto exacto, sin referencia', function (): void {
     turnoAbierto();
     $variante = unaVariante('250.00');
 
@@ -640,7 +759,6 @@ it('cobra con transferencia y guarda su referencia', function (): void {
         ->call('agregar', $variante->id)
         ->call('abrirCobro')
         ->call('elegirFormaPago', 'transferencia')
-        ->set('referenciaTransferencia', 'BAC-889231')
         ->call('cobrar')
         ->assertCount('lineas', 0);
 
@@ -648,10 +766,31 @@ it('cobra con transferencia y guarda su referencia', function (): void {
 
     expect($pago->forma_pago)->toBe(FormaPago::Transferencia)
         ->and((string) $pago->monto)->toBe('250.00')
-        ->and($pago->referencia)->toBe('BAC-889231');
+        ->and($pago->referencia)->toBeNull();
 });
 
-it('cobra mixto repartido entre las tres formas', function (): void {
+it('cobra sin contacto y el corte lo suma aparte del efectivo (5-dic-2026)', function (): void {
+    $turno = turnoAbierto();
+    $variante = unaVariante('180.00');
+
+    laPantalla()
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirFormaPago', 'sin_contacto')
+        ->assertSet('sinContacto', '180.00')
+        ->call('cobrar')
+        ->assertCount('lineas', 0);
+
+    expect(Venta::query()->firstOrFail()->pagos()->firstOrFail()->forma_pago)->toBe(FormaPago::SinContacto);
+
+    $cerrada = app(CerrarCajaService::class)->cerrar($turno, elCajero(), '500.00');
+
+    expect((string) $cerrada->total_sin_contacto)->toBe('180.00')
+        ->and((string) $cerrada->total_efectivo)->toBe('0.00')
+        ->and((string) $cerrada->diferencia)->toBe('0.00');
+});
+
+it('cobra mixto con las formas que se eligieron, y «lo que falta» completa', function (): void {
     turnoAbierto();
     $variante = unaVariante('300.00');
 
@@ -659,9 +798,14 @@ it('cobra mixto repartido entre las tres formas', function (): void {
         ->call('agregar', $variante->id)
         ->call('abrirCobro')
         ->call('elegirFormaPago', 'mixto')
+        ->call('alternarMixta', 'efectivo')
+        ->call('alternarMixta', 'sin_contacto')
+        ->call('alternarMixta', 'transferencia')
+        ->assertSet('mixtas', ['efectivo', 'sin_contacto', 'transferencia'])
         ->set('efectivo', '100.00')
-        ->set('tarjeta', '150.00')
         ->set('transferencia', '50.00')
+        ->call('completarCon', 'sin_contacto')
+        ->assertSet('sinContacto', '150.00')
         ->call('cobrar')
         ->assertCount('lineas', 0);
 
@@ -671,18 +815,19 @@ it('cobra mixto repartido entre las tres formas', function (): void {
         ->and((string) $venta->total)->toBe('300.00');
 });
 
-it('una referencia en blanco se guarda como null, no como cadena vacía', function (): void {
+it('quitar una forma del mixto borra su monto', function (): void {
     turnoAbierto();
-    $variante = unaVariante('80.00');
+    $variante = unaVariante('300.00');
 
     laPantalla()
         ->call('agregar', $variante->id)
         ->call('abrirCobro')
-        ->call('elegirFormaPago', 'tarjeta')
-        ->set('referenciaTarjeta', '   ')
-        ->call('cobrar');
-
-    expect(Venta::query()->firstOrFail()->pagos()->firstOrFail()->referencia)->toBeNull();
+        ->call('elegirFormaPago', 'mixto')
+        ->call('alternarMixta', 'tarjeta')
+        ->set('tarjeta', '200.00')
+        ->call('alternarMixta', 'tarjeta')
+        ->assertSet('mixtas', [])
+        ->assertSet('tarjeta', '');
 });
 
 it('ignora una forma de pago inventada', function (): void {

@@ -59,7 +59,7 @@ it('cambiar siembra el perfil y deja la tienda con los valores del negocio', fun
     expect(TipoProducto::where('slug', 'granel')->exists())->toBeTrue()
         ->and($tienda->modo_venta)->toBe(ModoVenta::Escaner)
         ->and($tienda->factura_a_pedido)->toBeTrue()
-        ->and($tienda->permitir_existencia_negativa)->toBeTrue();
+        ->and($tienda->permitir_existencia_negativa)->toBeFalse(); // 5-dic-2026: no vende lo que no hay
 });
 
 it('sin configurar tiendas, respeta lo que la dueña ajustó a mano', function (): void {

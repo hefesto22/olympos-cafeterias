@@ -103,11 +103,11 @@ class User extends Authenticatable implements FilamentUser
         }
 
         /*
-         * En la copia de consulta (4-dic-2026) la cajera no entra: no tiene
-         * nada que consultar desde fuera de la tienda.
+         * La copia de consulta (4-dic-2026) es de la dueña: la cajera y el
+         * administrador (5-dic-2026) no tienen nada que consultar desde fuera
+         * de la tienda —los reportes no son suyos—.
          */
         if (config('pos.espejo')
-            && $this->hasRole(Rol::Cajera->value)
             && ! $this->hasRole(Rol::Duena->value)
             && ! $this->hasRole(ShieldUtils::getSuperAdminName())) {
             return false;

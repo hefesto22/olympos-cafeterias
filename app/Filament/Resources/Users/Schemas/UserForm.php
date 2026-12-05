@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Users\Schemas;
 
+use App\Enums\Rol;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
@@ -13,6 +14,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
+use Spatie\Permission\Models\Role;
 
 class UserForm
 {
@@ -91,6 +93,7 @@ class UserForm
                         Select::make('roles')
                             ->label('Roles')
                             ->relationship('roles', 'name')
+                            ->getOptionLabelFromRecordUsing(fn (Role $record): string => Rol::etiquetaDe($record->name))
                             ->multiple()
                             ->preload()
                             ->searchable()

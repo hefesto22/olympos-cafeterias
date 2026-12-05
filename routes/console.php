@@ -79,6 +79,17 @@ if (! config('pos.servidor_local')) {
         ->name('horizon-snapshot');
 }
 
+// ─── Caja ───────────────────────────────────────────────────────────────
+// A las 11:59 p. m. se cierran solos los turnos que nadie cerró y quedan
+// pendientes de revisión (4-dic-2026). Cada minuto y no `dailyAt('23:59')`:
+// si la PC de la tienda estaba apagada a esa hora, el primer minuto en que
+// prende cierra el turno de la noche anterior. Corre también en la tienda.
+Schedule::command('pos:cerrar-cajas')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->name('cerrar-cajas-olvidadas');
+
 // ─── Mantenimiento de modelos ──────────────────────────────────────────
 // Borra registros soft-deleted que cumplan la política de retención
 // (cada modelo define su prunable() — opcional).

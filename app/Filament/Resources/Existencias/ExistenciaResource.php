@@ -110,12 +110,12 @@ class ExistenciaResource extends Resource
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()->with([
-            'variante:id,producto_id,nombre_variante,sku,precio_venta,tasa_isv,existencia_minima',
+            'variante:id,producto_id,variante_base_id,nombre_variante,sku,precio_venta,tasa_isv,ganancia,existencia_minima',
             'variante.producto:id,nombre,unidad_id,categoria_id,ganancia',
-            'variante.producto.categoria:id,ganancia',
             'variante.producto.unidad:id,nombre,abreviatura',
             // El fardo no tiene fila propia: vive en la de la unidad (§8.2).
-            'variante.presentaciones:id,variante_base_id,nombre_variante,factor_base,precio_venta',
+            // Con su ganancia: el precio sugerido también lo propone (5-dic-2026).
+            'variante.presentaciones:id,producto_id,variante_base_id,nombre_variante,factor_base,precio_venta,tasa_isv,ganancia,activo',
         ]);
     }
 
@@ -248,12 +248,11 @@ class ExistenciaResource extends Resource
                     ->icon('heroicon-o-sparkles')
                     ->color('primary')
                     ->visible(fn (Existencia $record): bool => self::puedeConfigurarProducto()
-                        && app(PrecioSugeridoService::class)->propuesta($record) !== null)
+                        && app(PrecioSugeridoService::class)->propuestas($record) !== [])
                     ->requiresConfirmation()
                     ->modalHeading(fn (Existencia $record): string => 'Precio de «'.$record->variante->producto->nombre.'»')
-                    ->modalDescription(fn (Existencia $record): string => 'Pasa de '.Dinero::formatear($record->variante->precio_venta)
-                        .' a '.Dinero::formatear(app(PrecioSugeridoService::class)->propuesta($record) ?? $record->variante->precio_venta)
-                        .', por la ganancia sobre el costo. Acordate de cambiar la etiqueta del estante.')
+                    ->modalDescription(fn (Existencia $record): string => self::cambiosDePrecio($record)
+                        .'. Por la ganancia sobre el costo. Acordate de cambiar la etiqueta del estante.')
                     ->modalSubmitActionLabel('Cambiar el precio')
                     ->action(function (Existencia $record): void {
                         /** @var User $usuario */
@@ -294,7 +293,7 @@ class ExistenciaResource extends Resource
                     ->visible(fn (): bool => self::puedeConfigurarProducto())
                     ->requiresConfirmation()
                     ->modalHeading('Aplicar el precio sugerido a los marcados')
-                    ->modalDescription('Cada uno pasa al precio que da su ganancia sobre el costo. Los que no tienen ganancia configurada o ya están en su precio no cambian. Acordate de cambiar las etiquetas.')
+                    ->modalDescription('Cada uno pasa al precio que da su ganancia sobre el costo, con sus presentaciones (arroba, quintal, fardo). Los que no tienen ganancia o ya están en su precio no cambian. Acordate de cambiar las etiquetas.')
                     ->modalSubmitActionLabel('Cambiar los precios')
                     ->deselectRecordsAfterCompletion()
                     ->action(function (Collection $records): void {
@@ -416,6 +415,21 @@ class ExistenciaResource extends Resource
     }
 
     /**
+     * "Libra L 18.00 → L 19.00 · Arroba L 425.00 → L 450.00": lo que va a
+     * cambiar, para que la dueña lo vea antes de aceptar.
+     */
+    private static function cambiosDePrecio(Existencia $record): string
+    {
+        $partes = [];
+
+        foreach (app(PrecioSugeridoService::class)->propuestas($record) as $cambio) {
+            $partes[] = trim(($cambio['variante']->nombre_variante ?? 'Precio').' '.Dinero::formatear($cambio['antes']).' → '.Dinero::formatear($cambio['precio']));
+        }
+
+        return implode(' · ', $partes);
+    }
+
+    /**
      * Las filas cuyo precio quedó debajo de lo que da su ganancia: la compra
      * llegó más cara y el precio del estante se quedó en el de antes.
      */
@@ -424,10 +438,9 @@ class ExistenciaResource extends Resource
         return DB::table('existencias as e')
             ->join('variantes as v', 'v.id', '=', 'e.variante_id')
             ->join('productos as p', 'p.id', '=', 'v.producto_id')
-            ->leftJoin('categorias as c', 'c.id', '=', 'p.categoria_id')
-            ->whereRaw('coalesce(p.ganancia, c.ganancia) IS NOT NULL')
+            ->whereRaw('coalesce(v.ganancia, p.ganancia) IS NOT NULL')
             ->where('e.costo_promedio', '>', 0)
-            ->whereRaw('v.precio_venta < e.costo_promedio * (1 + coalesce(p.ganancia, c.ganancia) / 100) * (1 + v.tasa_isv)')
+            ->whereRaw('v.precio_venta < e.costo_promedio * (1 + coalesce(v.ganancia, p.ganancia) / 100) * (1 + v.tasa_isv)')
             ->select('e.id');
     }
 

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Filament\Widgets;
 
 use App\Enums\ModoVenta;
+use App\Filament\Resources\Cais\CaiResource;
+use App\Filament\Resources\CajaSesiones\CajaSesionResource;
 use App\Filament\Resources\Existencias\ExistenciaResource;
 use App\Filament\Resources\Lotes\LoteResource;
 use App\Models\Cai;
@@ -16,6 +18,7 @@ use App\Models\Tienda;
 use App\Models\Variante;
 use App\Support\DiaDeCaja;
 use App\Support\Negocio;
+use App\Support\Permisos;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -49,7 +52,10 @@ class AvisosWidget extends StatsOverviewWidget
     {
         $avisos = [
             $this->turno(),
-            $this->cai(),
+            ...$this->porRevisar(),
+            // La facturación es de la dueña (5-dic-2026): el administrador y
+            // la cajera no ven el CAI, ni siquiera como aviso.
+            ...(CaiResource::canViewAny() ? [$this->cai()] : []),
             $this->hayCajaDeTarjetas() ? $this->fotos() : $this->codigos(),
         ];
 
@@ -88,7 +94,7 @@ class AvisosWidget extends StatsOverviewWidget
             ->description($descripcion)
             ->descriptionIcon('heroicon-m-calendar-days')
             ->color($vencidos > 0 ? 'danger' : 'warning')
-            ->url(LoteResource::getUrl('index'));
+            ->url(LoteResource::canViewAny() ? LoteResource::getUrl('index') : null);
     }
 
     /**
@@ -134,9 +140,10 @@ class AvisosWidget extends StatsOverviewWidget
             ->description($descripcion)
             ->descriptionIcon($principal === 'por_agotarse' ? 'heroicon-m-bell-alert' : 'heroicon-m-exclamation-triangle')
             ->color($principal === 'por_agotarse' ? 'warning' : 'danger')
-            ->url(ExistenciaResource::getUrl('index', [
+            // La cajera ve el aviso pero no Existencias: sin enlace, no un 403.
+            ->url(ExistenciaResource::canViewAny() ? ExistenciaResource::getUrl('index', [
                 'filters' => [$principal === 'revisar' ? 'por_revisar' : $principal => ['isActive' => true]],
-            ]));
+            ]) : null);
     }
 
     private static function cuantos(int $n, string $uno, string $varios): string
@@ -146,9 +153,21 @@ class AvisosWidget extends StatsOverviewWidget
 
     private function turno(): Stat
     {
-        $abierta = CajaSesion::query()->with('usuario:id,name')->abiertas()->first();
+        // 5-dic-2026: cada caja tiene su turno. Primero el de quien mira.
+        $abierta = CajaSesion::query()->with(['usuario:id,name', 'caja:id,nombre'])->abiertas()
+            ->where('usuario_id', auth()->id())
+            ->first();
 
         if (! $abierta instanceof CajaSesion) {
+            $otras = CajaSesion::query()->with(['usuario:id,name', 'caja:id,nombre'])->abiertas()->get();
+
+            if ($otras->isNotEmpty()) {
+                return Stat::make('Cajas', $otras->count() === 1 ? '1 abierta' : $otras->count().' abiertas')
+                    ->description($otras->map(fn (CajaSesion $s): string => $s->caja->nombre.': '.$s->usuario->name)->implode(' · '))
+                    ->descriptionIcon('heroicon-m-lock-open')
+                    ->color('success');
+            }
+
             // Sin turno no se cobra (§8.4). Es lo primero de la mañana.
             return Stat::make('Caja', 'Cerrada')
                 ->description('Abrí el turno para empezar a cobrar')
@@ -168,10 +187,40 @@ class AvisosWidget extends StatsOverviewWidget
                 ->color('warning');
         }
 
-        return Stat::make('Caja', 'Abierta')
+        return Stat::make($abierta->caja->nombre, 'Abierta')
             ->description($abierta->usuario->name.' · desde las '.$abierta->abierta_en->format('H:i'))
             ->descriptionIcon('heroicon-m-lock-open')
             ->color('success');
+    }
+
+    /**
+     * Los turnos que se cerraron solos a las 11:59 p. m. y falta contar
+     * (4-dic-2026). Solo aparece si hay alguno.
+     *
+     * @return array<int, Stat>
+     */
+    private function porRevisar(): array
+    {
+        // Mismo alcance que Cortes de caja (§9.E6): la cajera cuenta los suyos.
+        $usuario = auth()->user();
+        $cuantos = CajaSesion::query()
+            ->porRevisar()
+            ->when($usuario !== null && ! $usuario->can(Permisos::revisarCaja()), fn ($q) => $q->where('usuario_id', $usuario?->id))
+            ->count();
+
+        if ($cuantos === 0) {
+            return [];
+        }
+
+        return [
+            Stat::make('Cierres por revisar', (string) $cuantos)
+                ->description($cuantos === 1
+                    ? 'Un turno se cerró solo a las 11:59 p. m.: falta contarlo'
+                    : "{$cuantos} turnos se cerraron solos: falta contarlos")
+                ->descriptionIcon('heroicon-m-exclamation-triangle')
+                ->color('danger')
+                ->url(CajaSesionResource::getUrl('index', ['filters' => ['estado' => ['value' => 'por_revisar']]])),
+        ];
     }
 
     private function cai(): Stat

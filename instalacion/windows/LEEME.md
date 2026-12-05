@@ -80,7 +80,9 @@ Pide elegir la impresora térmica de una lista. Deja el acceso **Olympo Caja** e
 
 ## Día a día
 
-No hay que hacer nada: prender la PC y vender. Si llaman diciendo que "no abre", PowerShell como administrador:
+No hay que hacer nada: prender la PC y vender. Si la cajera no cerró la caja, a las 11:59 p. m. se cierra sola y queda **Pendiente de revisión** en Cortes de caja: al otro día se cuenta el efectivo con **Contar y cerrar**. Necesita la tarea `Olympo - Programador` corriendo; si la PC estaba apagada, se cierra al prenderla.
+
+Si llaman diciendo que "no abre", PowerShell como administrador:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\olympo\kit\salud.ps1 -Reparar

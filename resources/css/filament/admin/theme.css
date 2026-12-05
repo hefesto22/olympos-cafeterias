@@ -179,3 +179,40 @@
 .olympo-marca-producto {
     @apply text-xs font-medium text-gray-400 dark:text-gray-500;
 }
+
+/* ── Matriz de presentaciones del producto (5-dic-2026) ─────────────────
+   "No se ve estético": cada cifra a la derecha, como se lee; el sugerido
+   debajo del precio y alineado con él; los encabezados en el mismo lado
+   que su dato; filas sin aire de más. */
+.olympo-matriz {
+    & th {
+        @apply whitespace-nowrap;
+    }
+
+    /* Filas bajas: un renglón por presentación. */
+    & td {
+        @apply py-2 align-middle;
+    }
+
+    /* El texto de ayuda de un campo (el sugerido debajo del precio) es un
+       schema en línea: se alinea a la derecha con su número. */
+    & .fi-fo-field-content-col > .fi-sc {
+        @apply justify-end text-end;
+    }
+
+    /* Sin las flechitas del campo numérico: corrían la cifra hacia el
+       centro y no se usan (se escribe el número). */
+    & input[type='number'] {
+        appearance: textfield;
+    }
+
+    & input[type='number']::-webkit-inner-spin-button,
+    & input[type='number']::-webkit-outer-spin-button {
+        appearance: none;
+        margin: 0;
+    }
+
+    & .fi-sc-text {
+        @apply block;
+    }
+}

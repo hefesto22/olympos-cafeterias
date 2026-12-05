@@ -32,24 +32,24 @@ class CajaSesionInfolist
                         ->date('d/m/Y')
                         // §7.5: el día que abrió el turno, no el del reloj.
                         ->helperText('Día de operación, no fecha del sistema'),
+                    TextEntry::make('caja.nombre')->label('Caja'),
                     TextEntry::make('usuario.name')->label('Abrió'),
                     TextEntry::make('abierta_en')->label('Apertura')->dateTime('d/m/Y H:i'),
                     TextEntry::make('estado')
                         ->label('Estado')
                         ->badge()
                         ->formatStateUsing(fn (EstadoCajaSesion $state): string => $state->etiqueta())
-                        ->color(fn (EstadoCajaSesion $state): string => $state === EstadoCajaSesion::Abierta
-                            ? 'warning'
-                            : 'gray'),
-                    TextEntry::make('cerradaPor.name')->label('Cerró')->placeholder('—'),
+                        ->color(fn (EstadoCajaSesion $state): string => $state->color()),
+                    TextEntry::make('cerradaPor.name')->label('Cerró')
+                        ->placeholder(fn (CajaSesion $record): string => $record->estaPorRevisar() ? 'Se cerró solo' : '—'),
                     TextEntry::make('cerrada_en')->label('Cierre')->dateTime('d/m/Y H:i')->placeholder('—'),
                 ]),
 
             Section::make('Lo que entró')
                 ->icon('heroicon-o-banknotes')
                 ->description('Suma de los pagos de las ventas COBRADAS del turno. Las anuladas quedan fuera: ese dinero se devolvió.')
-                ->columns(4)
-                ->visible(fn (CajaSesion $record): bool => ! $record->estaAbierta())
+                ->columns(5)
+                ->visible(fn (CajaSesion $record): bool => $record->estado === EstadoCajaSesion::Cerrada)
                 ->schema([
                     TextEntry::make('total_efectivo')
                         ->label('Efectivo')
@@ -57,6 +57,9 @@ class CajaSesionInfolist
                         ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
                     TextEntry::make('total_tarjeta')
                         ->label('Tarjeta')
+                        ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
+                    TextEntry::make('total_sin_contacto')
+                        ->label('Sin contacto')
                         ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
                     TextEntry::make('total_transferencia')
                         ->label('Transferencia')
@@ -70,7 +73,7 @@ class CajaSesionInfolist
                 ->icon('heroicon-o-calculator')
                 ->description('La cajera contó ANTES de ver el esperado (§8.4). Un cierre que muestra el número primero no detecta faltantes: la persona ajusta lo que escribe a lo que ve.')
                 ->columns(4)
-                ->visible(fn (CajaSesion $record): bool => ! $record->estaAbierta())
+                ->visible(fn (CajaSesion $record): bool => $record->estado === EstadoCajaSesion::Cerrada)
                 ->schema([
                     TextEntry::make('monto_apertura')
                         ->label('Fondo inicial')
@@ -106,6 +109,24 @@ class CajaSesionInfolist
                     TextEntry::make('notas_cierre')
                         ->label('Notas del cierre')
                         ->placeholder('Sin notas')
+                        ->columnSpanFull(),
+                ]),
+
+            /*
+             * Se cerró solo a las 11:59 p. m. (4-dic-2026). Los totales existen
+             * pero no se muestran: verlos antes de contar arruina el arqueo a
+             * ciegas. Se cuenta con "Contar y cerrar".
+             */
+            Section::make('Pendiente de revisión')
+                ->icon('heroicon-o-exclamation-triangle')
+                ->visible(fn (CajaSesion $record): bool => $record->estaPorRevisar())
+                ->schema([
+                    TextEntry::make('notas_cierre')
+                        ->label('')
+                        ->columnSpanFull(),
+                    TextEntry::make('como_se_revisa')
+                        ->label('')
+                        ->state('Contá el efectivo que quedó en esa caja y usá «Contar y cerrar». El esperado y la diferencia aparecen después de escribir lo contado.')
                         ->columnSpanFull(),
                 ]),
 

@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $cliente_id
  * @property string|null $cliente_nombre
  * @property string|null $cliente_rtn
+ * @property string|null $cliente_dni Identidad (13 dígitos) cuando no hay RTN (5-dic-2026)
  * @property string|null $numero
  * @property int|null $cai_id
  * @property string|null $numero_fiscal
@@ -52,7 +53,7 @@ class Venta extends Model
     protected $fillable = [
         'tienda_id', 'caja_sesion_id', 'cajero_id', 'numero', 'fecha_operacion',
         // §8.5: a nombre de quién se emitió, congelado igual que el CAI.
-        'cliente_id', 'cliente_nombre', 'cliente_rtn',
+        'cliente_id', 'cliente_nombre', 'cliente_rtn', 'cliente_dni',
         'subtotal', 'descuento', 'base_imponible', 'isv', 'total', 'estado',
         'idempotency_key', 'cobrada_en', 'anulada_en', 'anulada_por', 'motivo_anulacion',
         // §8.5: el número fiscal y su respaldo, copiados al cobrar. `cai_id`

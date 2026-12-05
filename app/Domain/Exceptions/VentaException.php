@@ -38,6 +38,14 @@ final class VentaException extends GrupoOlympoException
         );
     }
 
+    public static function facturaSinIdentificacion(string $desde): self
+    {
+        return new self(
+            'Una factura de más de '.Dinero::formatear($desde).' no puede salir a consumidor final: '
+            .'escribí el RTN o la identidad (DNI) y el nombre de quien compra.'
+        );
+    }
+
     public static function yaNoEsEditable(): self
     {
         return new self('Esta venta ya fue cobrada. Para corregirla hay que anularla.');

@@ -9,20 +9,33 @@ use App\Filament\Pages\DeclaracionIsvPage;
 use App\Filament\Pages\MenuDigitalPage;
 use App\Filament\Pages\PuntoDeVentaPage;
 use App\Filament\Pages\ReportesPage;
+use App\Filament\Resources\ActivityLogResource;
 use App\Filament\Resources\Cais\CaiResource;
+use App\Filament\Resources\Cajas\CajaResource;
+use App\Filament\Resources\Categorias\CategoriaResource;
+use App\Filament\Resources\Clientes\ClienteResource;
+use App\Filament\Resources\Devoluciones\DevolucionResource;
 use App\Filament\Resources\Entradas\EntradaResource;
 use App\Filament\Resources\Existencias\ExistenciaResource;
 use App\Filament\Resources\Gastos\GastoResource;
 use App\Filament\Resources\Kardex\KardexResource;
+use App\Filament\Resources\Marcas\MarcaResource;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Filament\Resources\Proveedores\ProveedorResource;
 use App\Filament\Resources\Tiendas\TiendaResource;
+use App\Filament\Resources\TiposProducto\TipoProductoResource;
+use App\Filament\Resources\Unidades\UnidadResource;
+use App\Filament\Resources\Users\UserResource;
 use App\Filament\Resources\Ventas\Pages\ListVentas;
 use App\Filament\Resources\Ventas\Pages\ViewVenta;
 use App\Filament\Resources\Ventas\VentaResource;
+use App\Filament\Widgets\AvisosWidget;
+use App\Filament\Widgets\MasVendidosDeLaSemanaWidget;
 use App\Filament\Widgets\VentasDelDiaWidget;
 use App\Models\User;
+use App\Services\Caja\AbrirCajaService;
 use App\Support\Permisos;
+use Database\Seeders\CaiDemoSeeder;
 use Database\Seeders\PerfilCafeteriaSeeder;
 use Database\Seeders\RolesDeCafeteriaSeeder;
 use Database\Seeders\TiendaSeeder;
@@ -56,7 +69,12 @@ function generarPermisos(): void
         Permisos::dePagina(DeclaracionIsvPage::class),
         Permisos::dePagina(MenuDigitalPage::class),
         Permisos::deWidget(VentasDelDiaWidget::class),
+        Permisos::deWidget(AvisosWidget::class),
+        Permisos::deWidget(MasVendidosDeLaSemanaWidget::class),
         Permisos::anularVenta(),
+        Permisos::devolverVenta(),
+        ...Permisos::gestionTotal('Devolucion'),
+        ...Permisos::gestionTotal('Lote'),
         ...Permisos::gestionTotal('Venta'),
         ...Permisos::gestionTotal('CajaSesion'),
         ...Permisos::gestionTotal('Producto'),
@@ -76,7 +94,11 @@ function generarPermisos(): void
         ...Permisos::gestionTotal('Proveedor'),
         Permisos::anularEntrada(),
         Permisos::ajustarExistencia(),
+        // 5-dic-2026: administrar todas las cajas y sus ventas.
+        Permisos::revisarCaja(),
+        ...Permisos::gestionTotal('Caja'),
         Permisos::anularGasto(),
+        ...Permisos::gestionTotal('Activity'),
     ];
 
     foreach (array_unique($claves) as $clave) {
@@ -161,15 +183,18 @@ it('la cajera NO puede anular una venta', function (): void {
 });
 
 it('la cajera NO ve el botón de anular, ni en el listado ni en el detalle', function (): void {
+    // 5-dic-2026: la cajera solo ve lo que vendió ELLA, así que la venta es suya.
+    $cajera = unUsuarioCon(Rol::Cajera);
+
     $venta = cobrador()->cobrar(
-        sesion: turnoAbierto(),
-        cajero: elCajero(),
+        sesion: app(AbrirCajaService::class)->abrir(laTienda(), $cajera, '500.00'),
+        cajero: $cajera,
         lineas: [lineaDe(unaVariante('55.00'))],
         pagos: [new PagoDeVenta(FormaPago::Efectivo, '55.00')],
         idempotencyKey: Str::uuid()->toString(),
     );
 
-    $this->actingAs(unUsuarioCon(Rol::Cajera));
+    $this->actingAs($cajera);
 
     // El botón tiene que no EXISTIR para ella, no existir y fallar al tocarlo.
     Livewire::test(ListVentas::class)
@@ -194,11 +219,21 @@ it('la dueña ve el botón de anular en el detalle', function (): void {
         ->assertActionVisible('anular');
 });
 
-it('la cajera NO ve el inventario: las existencias muestran el costo (§9.E7)', function (): void {
+it('la cajera registra la mercadería que llega, pero no la anula (5-dic-2026)', function (): void {
+    $cajera = unUsuarioCon(Rol::Cajera);
+    $this->actingAs($cajera);
+
+    // "Administradores y cajeros registran inventario": recibe el camión.
+    expect(EntradaResource::canViewAny())->toBeTrue()
+        ->and(EntradaResource::canCreate())->toBeTrue()
+        ->and($cajera->can(Permisos::anularEntrada()))->toBeFalse()
+        ->and($cajera->can(Permisos::clave('create', 'Proveedor')))->toBeFalse();
+});
+
+it('la cajera NO ve existencias ni kardex: ahí está el costo de todo (§9.E7)', function (): void {
     $this->actingAs(unUsuarioCon(Rol::Cajera));
 
     expect(ExistenciaResource::canViewAny())->toBeFalse()
-        ->and(EntradaResource::canViewAny())->toBeFalse()
         ->and(KardexResource::canViewAny())->toBeFalse()
         ->and(unUsuarioCon(Rol::Cajera)->can(Permisos::ajustarExistencia()))->toBeFalse();
 });
@@ -208,6 +243,115 @@ it('la cajera ve las ventas pero no las borra', function (): void {
 
     expect($cajera->can(Permisos::clave('viewAny', 'Venta')))->toBeTrue()
         ->and($cajera->can(Permisos::clave('delete', 'Venta')))->toBeFalse();
+});
+
+// ── El administrador (5-dic-2026, supermercado) ──────────────────────────
+
+it('el administrador vende, anula, devuelve y cierra el turno de otra cajera', function (): void {
+    $administrador = unUsuarioCon(Rol::Administrador);
+    $this->actingAs($administrador);
+
+    expect(PuntoDeVentaPage::canAccess())->toBeTrue()
+        ->and(VentaResource::canViewAny())->toBeTrue()
+        ->and(DevolucionResource::canViewAny())->toBeTrue()
+        ->and($administrador->can(Permisos::anularVenta()))->toBeTrue()
+        ->and($administrador->can(Permisos::devolverVenta()))->toBeTrue()
+        ->and($administrador->can(Permisos::revisarCaja()))->toBeTrue();
+});
+
+it('el administrador lleva el catálogo y el inventario completo', function (): void {
+    $administrador = unUsuarioCon(Rol::Administrador);
+    $this->actingAs($administrador);
+
+    expect(ProductoResource::canCreate())->toBeTrue()
+        ->and(CategoriaResource::canCreate())->toBeTrue()
+        ->and(UnidadResource::canCreate())->toBeTrue()
+        ->and(TipoProductoResource::canCreate())->toBeTrue()
+        ->and(EntradaResource::canCreate())->toBeTrue()
+        ->and(ProveedorResource::canCreate())->toBeTrue()
+        ->and(ExistenciaResource::canViewAny())->toBeTrue()
+        ->and(KardexResource::canViewAny())->toBeTrue()
+        ->and($administrador->can(Permisos::anularEntrada()))->toBeTrue()
+        ->and($administrador->can(Permisos::ajustarExistencia()))->toBeTrue()
+        // Un producto vendido no se borra: se desactiva (igual que la dueña).
+        ->and($administrador->can(Permisos::clave('delete', 'Producto')))->toBeFalse();
+});
+
+it('el administrador registra gastos, pero anularlos es de la dueña', function (): void {
+    $administrador = unUsuarioCon(Rol::Administrador);
+    $this->actingAs($administrador);
+
+    expect(GastoResource::canCreate())->toBeTrue()
+        ->and($administrador->can(Permisos::anularGasto()))->toBeFalse();
+});
+
+it('el administrador NO ve reportes, facturación, marcas, cajas ni usuarios', function (): void {
+    $this->actingAs(unUsuarioCon(Rol::Administrador));
+
+    // "No van a ver reportes, facturación, marcas ni cajas" (5-dic-2026).
+    expect(ReportesPage::canAccess())->toBeFalse()
+        ->and(DeclaracionIsvPage::canAccess())->toBeFalse()
+        ->and(MasVendidosDeLaSemanaWidget::canView())->toBeFalse()
+        ->and(CaiResource::canViewAny())->toBeFalse()
+        ->and(MarcaResource::canViewAny())->toBeFalse()
+        ->and(CajaResource::canViewAny())->toBeFalse()
+        ->and(UserResource::canViewAny())->toBeFalse()
+        ->and(TiendaResource::canViewAny())->toBeFalse()
+        ->and(ClienteResource::canViewAny())->toBeFalse()
+        ->and(MenuDigitalPage::canAccess())->toBeFalse();
+});
+
+it('el aviso del CAI es de la dueña: el administrador no lo ve en el escritorio', function (): void {
+    $this->seed(CaiDemoSeeder::class);
+
+    $this->actingAs(unUsuarioCon(Rol::Administrador));
+
+    Livewire::test(AvisosWidget::class)
+        ->assertOk()
+        ->assertDontSee('500 facturas');
+
+    $this->actingAs(unUsuarioCon(Rol::Duena));
+
+    Livewire::test(AvisosWidget::class)
+        ->assertOk()
+        ->assertSee('500 facturas');
+});
+
+it('en el súper las marcas no aparecen, ni para la dueña', function (): void {
+    $this->actingAs(unUsuarioCon(Rol::Duena));
+
+    expect(MarcaResource::canAccess())->toBeTrue()
+        ->and(MarcaResource::shouldRegisterNavigation())->toBeTrue();
+
+    // "Marcas no es necesario para el súper, no se muestra" (5-dic-2026).
+    config(['pos.negocio' => 'abarroteria']);
+
+    expect(MarcaResource::canAccess())->toBeFalse()
+        ->and(MarcaResource::shouldRegisterNavigation())->toBeFalse();
+});
+
+it('la bitácora es de la dueña: ni el administrador ni la cajera la ven', function (): void {
+    /*
+     * 5-dic-2026: la policy de Activity no estaba registrada (el modelo es de
+     * Spatie y Laravel no la descubre solo) y "Registros de actividad"
+     * aparecía en el menú de la cajera, con los cambios de precio adentro.
+     */
+    $this->actingAs(unUsuarioCon(Rol::Cajera));
+    expect(ActivityLogResource::canViewAny())->toBeFalse();
+
+    $this->actingAs(unUsuarioCon(Rol::Administrador));
+    expect(ActivityLogResource::canViewAny())->toBeFalse();
+
+    $this->actingAs(unUsuarioCon(Rol::Duena));
+    expect(ActivityLogResource::canViewAny())->toBeTrue();
+});
+
+it('la cajera tampoco ve marcas ni cajas', function (): void {
+    $this->actingAs(unUsuarioCon(Rol::Cajera));
+
+    expect(MarcaResource::canViewAny())->toBeFalse()
+        ->and(CajaResource::canViewAny())->toBeFalse()
+        ->and(MasVendidosDeLaSemanaWidget::canView())->toBeFalse();
 });
 
 // ── La dueña ──────────────────────────────────────────────────────────────
@@ -316,7 +460,8 @@ it('el seeder es idempotente', function (): void {
     $this->seed(RolesDeCafeteriaSeeder::class);
     $this->seed(RolesDeCafeteriaSeeder::class);
 
-    expect(Role::where('name', Rol::Cajera->value)->count())->toBe(1);
+    expect(Role::where('name', Rol::Cajera->value)->count())->toBe(1)
+        ->and(Role::where('name', Rol::Administrador->value)->count())->toBe(1);
 });
 
 it('no revienta si Shield todavía no generó un permiso', function (): void {

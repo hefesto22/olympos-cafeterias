@@ -18,113 +18,255 @@
 <x-filament-panels::page>
 
 {{--
-    Arqueo del turno recién cerrado. Aparece DESPUÉS de contar y no antes:
-    ese es todo el punto del cierre a ciegas (§8.4). Se queda en pantalla
-    hasta que se abra el siguiente turno, porque es el número que la dueña
-    anota o fotografía.
+    SIN CAJA ABIERTA (rediseño 5-dic-2026): una columna centrada con, en orden,
+    el arqueo del turno recién cerrado (aparece DESPUÉS de contar, §8.4), los
+    turnos que se cerraron solos y falta contar, y abrir la caja con el fondo
+    OBLIGATORIO: sin valor precargado, se escribe lo que se contó.
 --}}
-@if ($cierre !== [])
-    {{--
-        Bloque abierto y cerrado, NUNCA la forma corta de una sola línea.
-
-        Blade extrae los bloques de PHP con un regex perezoso ANTES de compilar
-        nada: arranca en la primera apertura del archivo y termina en el primer
-        cierre que encuentre. Con una forma corta suelta acá arriba y un bloque
-        cerrado cien líneas más abajo, ese regex se come todo lo del medio y lo
-        convierte en PHP crudo. El error que sale —"unexpected token @"— apunta
-        a una línea que no tiene nada de malo.
-
-        (Y ojo: tampoco se puede escribir ese regex literal en un comentario
-        como este. Blade lo extrae igual: los comentarios se limpian DESPUÉS.)
-    --}}
-    @php
-        $diferencia = $cierre['diferencia'];
-        $cuadro = \App\Support\Dinero::esCero($diferencia);
-        $faltante = \App\Support\Dinero::esNegativo($diferencia);
-    @endphp
-
-    <x-filament::section>
-        <x-slot name="heading">Turno cerrado · {{ $cierre['fecha'] }}</x-slot>
-        <x-slot name="description">
-            Este es el resultado del arqueo. Anotalo antes de abrir el siguiente turno.
-        </x-slot>
-
-        <div class="grid gap-4 sm:grid-cols-3">
-            <div>
-                <p class="text-xs font-medium text-gray-400">Efectivo esperado</p>
-                <p class="text-2xl font-bold tabular-nums">
-                    {{ \App\Support\Dinero::formatear($cierre['esperado']) }}
-                </p>
-                <p class="mt-1 text-xs text-gray-500">
-                    Fondo {{ \App\Support\Dinero::formatear($cierre['apertura']) }}
-                    + ventas {{ \App\Support\Dinero::formatear($cierre['efectivo']) }}
-                </p>
-            </div>
-
-            <div>
-                <p class="text-xs font-medium text-gray-400">Contado</p>
-                <p class="text-2xl font-bold tabular-nums">
-                    {{ \App\Support\Dinero::formatear($cierre['contado']) }}
-                </p>
-                <p class="mt-1 text-xs text-gray-500">
-                    Tarjeta del turno: {{ \App\Support\Dinero::formatear($cierre['tarjeta']) }}
-                </p>
-            </div>
-
-            {{-- Un sobrante importa tanto como un faltante: casi siempre es un
-                 cobro que no se registró. Por eso ninguno de los dos se pinta
-                 de verde. --}}
-            <div @class([
-                'rounded-xl p-4',
-                'bg-success-50 dark:bg-success-500/10' => $cuadro,
-                'bg-danger-50 dark:bg-danger-500/10' => ! $cuadro && $faltante,
-                'bg-warning-50 dark:bg-warning-500/10' => ! $cuadro && ! $faltante,
-            ])>
-                <p @class([
-                    'text-xs font-medium',
-                    'text-success-700 dark:text-success-400' => $cuadro,
-                    'text-danger-700 dark:text-danger-400' => ! $cuadro && $faltante,
-                    'text-warning-700 dark:text-warning-400' => ! $cuadro && ! $faltante,
-                ])>
-                    @if ($cuadro) Cuadró @elseif ($faltante) Faltante @else Sobrante @endif
-                </p>
-                <p @class([
-                    'text-2xl font-bold tabular-nums',
-                    'text-success-700 dark:text-success-400' => $cuadro,
-                    'text-danger-700 dark:text-danger-400' => ! $cuadro && $faltante,
-                    'text-warning-700 dark:text-warning-400' => ! $cuadro && ! $faltante,
-                ])>
-                    {{ \App\Support\Dinero::formatear($diferencia) }}
-                </p>
-            </div>
-        </div>
-    </x-filament::section>
-@endif
-
 @if ($this->sesion() === null)
-    {{-- Sin caja abierta no se cobra (§8.4). Estado vacío que guía al primer
-         paso, no un mensaje de error. --}}
-    <x-filament::section>
-        <x-slot name="heading">Abrí la caja para empezar</x-slot>
-        <x-slot name="description">
-            Sin un turno abierto no se puede cobrar. Escribí el fondo con el que arrancás
-            el día: es contra ese número que se hace el arqueo al cerrar.
-        </x-slot>
+    <div class="mx-auto w-full max-w-2xl space-y-5">
+        @if ($cierre !== [])
+            {{-- Bloque abierto y cerrado, nunca la forma corta (ver lección de Blade). --}}
+            @php
+                $diferencia = $cierre['diferencia'];
+                $cuadro = \App\Support\Dinero::esCero($diferencia);
+                $faltante = \App\Support\Dinero::esNegativo($diferencia);
+                $devuelto = $cierre['devuelto'] ?? '0.00';
+                $monto = \App\Support\Dinero::formatear(ltrim($diferencia, '-'));
+            @endphp
 
-        <div class="flex flex-wrap items-end gap-4">
-            <div>
-                <label for="apertura" class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Fondo inicial
-                </label>
-                <input id="apertura" type="text" inputmode="decimal" wire:model="montoApertura"
-                       class="mt-1 w-40 rounded-lg border-gray-300 text-lg tabular-nums dark:border-gray-600 dark:bg-gray-900">
+            <div class="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-6 py-4 dark:border-white/5">
+                    <div>
+                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                            Turno #{{ $cierre['numero'] }} cerrado · {{ $cierre['fecha'] }}
+                        </p>
+                        <p class="text-base font-semibold text-gray-950 dark:text-white">Resultado del arqueo</p>
+                    </div>
+                    <x-filament::button color="gray" icon="heroicon-o-printer" size="sm"
+                        x-on:click="$dispatch('imprimir-documento', { url: '{{ route('caja.corte', (int) $cierre['numero']) }}' })">
+                        Imprimir corte
+                    </x-filament::button>
+                </div>
+
+                {{-- Un sobrante importa tanto como un faltante: ninguno va en verde. --}}
+                <div @class([
+                    'flex items-center gap-4 px-6 py-5',
+                    'bg-success-50 dark:bg-success-500/10' => $cuadro,
+                    'bg-danger-50 dark:bg-danger-500/10' => ! $cuadro && $faltante,
+                    'bg-warning-50 dark:bg-warning-500/10' => ! $cuadro && ! $faltante,
+                ])>
+                    <div @class([
+                        'flex size-12 shrink-0 items-center justify-center rounded-full',
+                        'bg-success-100 text-success-700 dark:bg-success-500/20 dark:text-success-400' => $cuadro,
+                        'bg-danger-100 text-danger-700 dark:bg-danger-500/20 dark:text-danger-400' => ! $cuadro && $faltante,
+                        'bg-warning-100 text-warning-700 dark:bg-warning-500/20 dark:text-warning-400' => ! $cuadro && ! $faltante,
+                    ])>
+                        <x-filament::icon :icon="$cuadro ? 'heroicon-o-check-circle' : 'heroicon-o-exclamation-triangle'" class="size-7" />
+                    </div>
+                    <div>
+                        <p @class([
+                            'text-3xl font-bold tabular-nums',
+                            'text-success-700 dark:text-success-400' => $cuadro,
+                            'text-danger-700 dark:text-danger-400' => ! $cuadro && $faltante,
+                            'text-warning-700 dark:text-warning-400' => ! $cuadro && ! $faltante,
+                        ])>
+                            @if ($cuadro) Cuadró exacto @elseif ($faltante) Faltan {{ $monto }} @else Sobran {{ $monto }} @endif
+                        </p>
+                        <p class="text-sm text-gray-600 dark:text-gray-300">
+                            @if ($cuadro)
+                                El efectivo del cajón es el que el sistema esperaba.
+                            @else
+                                Anotalo o imprimí el corte antes de abrir el siguiente turno.
+                            @endif
+                        </p>
+                    </div>
+                </div>
+
+                <dl class="grid grid-cols-1 divide-y divide-gray-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-white/5">
+                    <div class="px-6 py-4">
+                        <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">Efectivo esperado</dt>
+                        <dd class="mt-1 text-xl font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($cierre['esperado']) }}</dd>
+                        <dd class="mt-1 text-xs text-gray-500">
+                            Fondo {{ \App\Support\Dinero::formatear($cierre['apertura']) }}
+                            + ventas {{ \App\Support\Dinero::formatear($cierre['efectivo']) }}
+                            @if (! \App\Support\Dinero::esCero($devuelto))
+                                − devoluciones {{ \App\Support\Dinero::formatear($devuelto) }}
+                            @endif
+                        </dd>
+                    </div>
+                    <div class="px-6 py-4">
+                        <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">Contado</dt>
+                        <dd class="mt-1 text-xl font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($cierre['contado']) }}</dd>
+                    </div>
+                    <div class="px-6 py-4">
+                        <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">Tarjeta del turno</dt>
+                        <dd class="mt-1 text-xl font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($cierre['tarjeta']) }}</dd>
+                    </div>
+                </dl>
+            </div>
+        @endif
+
+        {{-- Turnos que se cerraron solos a las 11:59 p. m. (4-dic-2026). --}}
+        @foreach ($this->turnosPorRevisar() as $pendiente)
+            <div class="flex flex-wrap items-center gap-4 rounded-2xl bg-white px-5 py-4 shadow-sm ring-1 ring-danger-200 dark:bg-gray-900 dark:ring-danger-500/30">
+                <div class="flex size-10 shrink-0 items-center justify-center rounded-full bg-danger-50 text-danger-600 dark:bg-danger-500/10 dark:text-danger-400">
+                    <x-filament::icon icon="heroicon-o-clock" class="size-6" />
+                </div>
+                <div class="min-w-0 flex-1">
+                    <p class="text-sm font-semibold text-gray-950 dark:text-white">
+                        {{ $pendiente['caja'] }} · turno #{{ $pendiente['id'] }} del {{ $pendiente['dia'] }}: pendiente de revisión
+                    </p>
+                    <p class="text-sm text-gray-600 dark:text-gray-400">
+                        Se cerró solo a las 11:59 p. m. y falta contar ese efectivo.
+                    </p>
+                </div>
+                <x-filament::button tag="a" color="danger" size="sm" icon="heroicon-o-calculator"
+                    :href="\App\Filament\Resources\CajaSesiones\CajaSesionResource::getUrl('view', ['record' => $pendiente['id']])">
+                    Contarlo
+                </x-filament::button>
+            </div>
+        @endforeach
+
+        {{-- Abrir la caja: el fondo es obligatorio y no viene precargado. --}}
+        <div class="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-950/5 sm:p-8 dark:bg-gray-900 dark:ring-white/10">
+            <div class="flex items-center gap-4">
+                <div class="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-50 text-primary-600 dark:bg-primary-500/10 dark:text-primary-400">
+                    <x-filament::icon icon="heroicon-o-lock-open" class="size-6" />
+                </div>
+                <div>
+                    <h2 class="text-xl font-bold text-gray-950 dark:text-white">Abrí la caja para empezar</h2>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                        {{ \Illuminate\Support\Str::ucfirst(now()->translatedFormat('l j \d\e F')) }} · {{ auth()->user()?->name }}
+                    </p>
+                </div>
             </div>
 
-            <x-filament::button wire:click="abrirCaja" icon="heroicon-o-lock-open" size="lg">
-                Abrir caja
-            </x-filament::button>
+            {{-- Varias cajas (5-dic-2026): cada una con su cajón y su corte.
+                 Quien la abre responde por ella hasta cerrarla y cuadrarla. --}}
+            @php
+                $cajas = $this->cajasDeLaTienda();
+                $hayLibre = collect($cajas)->contains(fn (array $c): bool => $c['ocupada'] === null);
+            @endphp
+
+            @if (count($cajas) > 1)
+                <div class="mt-5">
+                    <p class="mb-2 text-sm font-semibold text-gray-950 dark:text-white">¿Qué caja vas a abrir?</p>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                        @foreach ($cajas as $opcion)
+                            @php $libre = $opcion['ocupada'] === null; @endphp
+                            <button type="button" wire:key="caja-{{ $opcion['id'] }}" wire:click="elegirCaja({{ $opcion['id'] }})"
+                                    @disabled(! $libre)
+                                    @class([
+                                        'flex items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition',
+                                        'border-primary-500 bg-primary-50 dark:bg-primary-500/10' => $libre && $cajaId === $opcion['id'],
+                                        'border-gray-200 hover:border-gray-300 hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5' => $libre && $cajaId !== $opcion['id'],
+                                        'cursor-not-allowed border-gray-100 bg-gray-50 opacity-70 dark:border-white/5 dark:bg-white/5' => ! $libre,
+                                    ])>
+                                <x-filament::icon :icon="$libre ? 'heroicon-o-computer-desktop' : 'heroicon-o-lock-closed'"
+                                    :class="\Illuminate\Support\Arr::toCssClasses(['size-6 shrink-0', 'text-primary-600 dark:text-primary-400' => $libre && $cajaId === $opcion['id'], 'text-gray-400' => ! ($libre && $cajaId === $opcion['id'])])" />
+                                <span class="min-w-0">
+                                    <span class="block text-sm font-semibold text-gray-950 dark:text-white">{{ $opcion['nombre'] }}</span>
+                                    <span class="block truncate text-xs text-gray-500 dark:text-gray-400">
+                                        {{ $libre ? 'Libre' : 'Abierta por '.$opcion['ocupada'] }}
+                                    </span>
+                                </span>
+                            </button>
+                        @endforeach
+                    </div>
+                    @error('cajaId')
+                        <p class="mt-2 text-sm font-medium text-danger-600 dark:text-danger-400">{{ $message }}</p>
+                    @enderror
+                </div>
+            @endif
+
+            {{-- El administrador cierra el turno de otra persona (5-dic-2026). --}}
+            @if ($this->puedeAdministrarCajas())
+                @foreach (collect($cajas)->whereNotNull('turno') as $ocupada)
+                    <div wire:key="ocupada-{{ $ocupada['id'] }}" class="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-gray-50 px-4 py-2.5 text-sm dark:bg-white/5">
+                        <x-filament::icon icon="heroicon-o-lock-open" class="size-5 shrink-0 text-success-600" />
+                        <span class="min-w-0 flex-1 text-gray-700 dark:text-gray-300">
+                            {{ $ocupada['nombre'] }} abierta por {{ $ocupada['ocupada'] }}
+                        </span>
+                        <a href="{{ \App\Filament\Resources\CajaSesiones\CajaSesionResource::getUrl('view', ['record' => $ocupada['turno']]) }}"
+                           class="shrink-0 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-white/10 dark:text-gray-200 dark:ring-white/10">
+                            Cerrar ese turno
+                        </a>
+                    </div>
+                @endforeach
+            @endif
+
+            @if (! $hayLibre)
+                <div class="mt-5 flex items-start gap-3 rounded-xl bg-warning-50 px-4 py-3 ring-1 ring-warning-200 dark:bg-warning-500/10 dark:ring-warning-500/30">
+                    <x-filament::icon icon="heroicon-o-lock-closed" class="mt-0.5 size-5 shrink-0 text-warning-600 dark:text-warning-400" />
+                    <p class="text-sm text-warning-800 dark:text-warning-300">
+                        @if (count($cajas) === 1)
+                            La {{ $cajas[0]['nombre'] }} está abierta por {{ $cajas[0]['ocupada'] }}.
+                            Para vender acá, primero tiene que cerrarla con su conteo: cada quien responde por su turno.
+                        @elseif (count($cajas) === 0)
+                            Esta tienda no tiene cajas activas. La dueña las agrega en Configuración → Cajas.
+                        @else
+                            Todas las cajas están abiertas. Para vender, alguien tiene que cerrar la suya con su conteo.
+                        @endif
+                    </p>
+                </div>
+            @else
+            {{-- Lo que quedó contado en el último cierre (5-dic-2026): si nadie
+                 retiró el efectivo, es con lo que abre. Se toca y se llena. --}}
+            @php $ultimo = $this->ultimoContado(); @endphp
+            @if ($ultimo !== null && ! \App\Support\Dinero::esCero($ultimo['monto']))
+                <div class="mt-5 flex flex-wrap items-center gap-3 rounded-xl bg-primary-50 px-4 py-3 dark:bg-primary-500/10">
+                    <x-filament::icon icon="heroicon-o-banknotes" class="size-6 shrink-0 text-primary-600 dark:text-primary-400" />
+                    <p class="min-w-0 flex-1 text-sm text-gray-700 dark:text-gray-300">
+                        En el último cierre (turno #{{ $ultimo['turno'] }} · {{ $ultimo['dia'] }}) quedaron
+                        <strong class="tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($ultimo['monto']) }}</strong>
+                        en el cajón. Si nadie los retiró, abrí con ese monto.
+                    </p>
+                    <button type="button"
+                            wire:click="$set('montoApertura', '{{ $ultimo['monto'] }}')"
+                            x-on:click="$nextTick(() => document.getElementById('apertura')?.focus())"
+                            class="shrink-0 rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-primary-700 shadow-sm ring-1 ring-primary-200 hover:bg-primary-50 dark:bg-white/10 dark:text-primary-300 dark:ring-primary-500/30">
+                        Usar {{ \App\Support\Dinero::formatear($ultimo['monto']) }}
+                    </button>
+                </div>
+            @endif
+
+            <form wire:submit="abrirCaja" novalidate class="mt-6 space-y-4">
+                <div>
+                    <label for="apertura" class="block text-sm font-semibold text-gray-950 dark:text-white">
+                        ¿Con cuánto efectivo abrís la caja? <span class="text-danger-600">*</span>
+                    </label>
+                    <p class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
+                        Contá los billetes y monedas del cajón y escribí el total. Al cerrar, el arqueo se hace contra este número.
+                    </p>
+
+                    <div @class([
+                        'mt-3 flex items-center overflow-hidden rounded-xl bg-white ring-2 transition focus-within:ring-primary-500 dark:bg-gray-950',
+                        'ring-danger-500' => $errors->has('montoApertura'),
+                        'ring-gray-200 dark:ring-white/10' => ! $errors->has('montoApertura'),
+                    ])>
+                        <span class="pl-5 text-2xl font-semibold text-gray-400">L</span>
+                        <input id="apertura" type="text" inputmode="decimal" autocomplete="off"
+                               wire:model="montoApertura" placeholder="0.00"
+                               x-data x-init="$nextTick(() => $el.focus())"
+                               class="w-full border-0 bg-transparent px-3 py-4 text-3xl font-bold tabular-nums text-gray-950 shadow-none outline-none placeholder:text-gray-300 focus:border-0 focus:shadow-none focus:outline-none focus:ring-0 dark:text-white dark:placeholder:text-gray-600">
+                    </div>
+
+                    @error('montoApertura')
+                        <p class="mt-2 flex items-center gap-1.5 text-sm font-medium text-danger-600 dark:text-danger-400">
+                            <x-filament::icon icon="heroicon-m-exclamation-circle" class="size-4" />
+                            {{ $message }}
+                        </p>
+                    @enderror
+                </div>
+
+                <x-filament::button type="submit" size="xl" icon="heroicon-o-lock-open" class="w-full">
+                    Abrir caja
+                </x-filament::button>
+            </form>
+            @endif
         </div>
-    </x-filament::section>
+    </div>
 @else
     @php
         // Una sola llamada por render: catalogo() consulta la base, y la
@@ -158,7 +300,14 @@
             /* Fila marcada en la lista del modo escáner (−1 = ninguna). */
             sel: -1,
 
-            foco() { this.$refs.buscador?.focus(); this.$refs.buscador?.select(); },
+            /* Con el selector de presentación abierto el foco es suyo: si
+               volviera al buscador, el Enter de la cajera haría una búsqueda
+               en vez de elegir. */
+            foco() {
+                if (document.querySelector('[data-selector-presentacion]')) return;
+                this.$refs.buscador?.focus();
+                this.$refs.buscador?.select();
+            },
 
             /* El input se vacía desde el navegador porque NO está atado con
                wire:model: es diferido en Livewire 3+ y le peleaba al lector,
@@ -201,6 +350,71 @@
 
                 $wire.buscar(valor);
             },
+
+            /* ── La pistola, esté donde esté el cursor (4-dic-2026) ──────
+               «No importa si el cursor no está en el buscador: si se escanea
+               en esta ventana, lo agrega». El lector teclea muy rápido (menos
+               de 60 ms entre teclas) y termina con Enter:
+                 · cursor en un botón o en la página → la tecla se manda al
+                   buscador (sea la pistola o una persona escribiendo);
+                 · cursor en la cantidad de una línea → si llega una ráfaga
+                   con Enter, es la pistola: la cantidad vuelve a como estaba
+                   y el código va al buscador. Escribir 12 a mano sigue igual;
+                 · cualquier otro campo o un modal abierto (el cobro, el cierre)
+                   → no se toca nada. */
+            pistola: { texto: '', ultima: 0, campo: null, antes: '' },
+
+            soltarPistola() { this.pistola = { texto: '', ultima: 0, campo: null, antes: '' }; },
+
+            hayModal() { return document.querySelector('.fi-modal-open, [data-sin-lector]') !== null; },
+
+            tecla(e) {
+                const buscador = this.$refs.buscador;
+                if (!buscador || e.target === buscador || e.ctrlKey || e.metaKey || e.altKey || this.hayModal()) return;
+
+                const t = e.target;
+                const esCampo = t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+                if (esCampo && !t.hasAttribute('data-cantidad')) return;
+
+                const p = this.pistola;
+                const ahora = performance.now();
+
+                if (e.key === 'Enter') {
+                    if (p.campo && p.texto.length >= 4 && ahora - p.ultima < 100) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        const codigo = p.texto;
+                        p.campo.value = p.antes;
+                        this.soltarPistola();
+                        this.limpiar();
+                        $wire.buscar(codigo);
+                        return;
+                    }
+                    this.soltarPistola();
+                    return;
+                }
+
+                if (e.key.length !== 1) return;
+
+                if (!esCampo) {
+                    /* Nadie recibe la tecla (un botón, la página): se pasa el
+                       foco al buscador y la tecla cae ahí. La barra espaciadora
+                       sobre un botón lo sigue apretando. */
+                    if (e.key === ' ') return;
+                    buscador.focus();
+                    buscador.select();
+                    return;
+                }
+
+                /* En la cantidad: una tecla lenta es una persona; las rápidas
+                   seguidas son la pistola. Se guarda cómo estaba el campo
+                   antes de la primera, para devolverlo si era la pistola. */
+                if (p.campo !== t || ahora - p.ultima > 60) {
+                    this.pistola = { texto: '', ultima: 0, campo: t, antes: t.value };
+                }
+                this.pistola.texto += e.key;
+                this.pistola.ultima = ahora;
+            },
         }"
         {{-- Los atajos escuchan en window: §14 pide que la venta completa se
              haga sin tocar el mouse, así que no pueden depender de que un
@@ -208,6 +422,9 @@
         x-on:keydown.window.prevent.f2="$wire.abrirCobro()"
         x-on:keydown.window.prevent.f4="foco()"
         x-on:keydown.window.escape="$wire.escapar()"
+        {{-- En CAPTURA: corre antes que el Enter del campo de cantidad, que si
+             no confirmaría el código de barras como cantidad (4-dic-2026). --}}
+        x-on:keydown.window.capture="tecla($event)"
         x-on:buscador-limpio.window="limpiar()"
         {{-- $nextTick: sin esto el x-init corre antes de que el input exista
              en el DOM y la cajera tiene que hacer clic antes de escanear. --}}
@@ -278,7 +495,7 @@
                                         <span class="min-w-0">
                                             <span class="block truncate font-medium">{{ $resultado['nombre'] }}</span>
                                             <span class="block text-xs tabular-nums text-gray-500">
-                                                {{ $resultado['codigo'] ?? 'Sin código de barras' }}
+                                                {{ $resultado['codigo'] ?? ($resultado['empaque'] ? 'Usa el código del producto' : 'Sin código de barras') }}
                                                 @if ($resultado['fraccion'])
                                                     · se vende por {{ $resultado['unidad'] }}
                                                 @endif
@@ -324,16 +541,24 @@
                     cantidad, total. El aviso de existencia va debajo del
                     nombre, donde se mira, y no en una notificación que se
                     va sola (14-oct-2026).
+
+                    5-dic-2026: en la laptop del mostrador (≈1200 px, con el
+                    menú a la izquierda y el total a la derecha) las columnas
+                    se comían el nombre del producto. Ahí, y en el celular, el
+                    nombre va arriba a todo el ancho y debajo precio, cantidad
+                    y total. En una pantalla grande, todo en un renglón.
                 --}}
                 @php
                     $avisos = $this->avisosDeExistencia();
-                    $columnas = 'grid grid-cols-[minmax(0,1fr)_8.75rem_6rem_2.25rem] sm:grid-cols-[minmax(0,1fr)_6.5rem_9.5rem_7rem_2.5rem] items-center gap-x-3';
+                    // Clases escritas enteras: Tailwind solo compila las que ve literales.
+                    $columnas = 'grid grid-cols-[minmax(0,1fr)_8.75rem_6rem_2.25rem] sm:grid-cols-[minmax(0,1fr)_6.5rem_9.5rem_7rem_2.5rem] '
+                        .'lg:grid-cols-[minmax(0,1fr)_8.75rem_6rem_2.25rem] 2xl:grid-cols-[minmax(0,1fr)_6.5rem_9.5rem_7rem_2.5rem] items-center gap-x-3 gap-y-1';
                 @endphp
 
                 <div class="flex min-h-[22rem] flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-gray-200 lg:h-[calc(100dvh-16.5rem)] dark:bg-gray-900 dark:ring-white/[0.07]">
                     <div class="{{ $columnas }} border-b border-gray-200 bg-gray-50 px-5 py-2.5 text-xs font-semibold text-gray-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-gray-400">
                         <span>Producto</span>
-                        <span class="hidden text-right sm:block">Precio</span>
+                        <span class="hidden text-right sm:block lg:hidden 2xl:block">Precio</span>
                         <span class="text-center">Cantidad</span>
                         <span class="text-right">Total</span>
                         <span></span>
@@ -359,14 +584,11 @@
                                     <span class="absolute inset-y-0 start-0 w-1 bg-primary-500" aria-hidden="true"></span>
                                 @endif
 
-                                <div class="min-w-0">
+                                <div class="col-span-4 min-w-0 sm:col-span-1 lg:col-span-4 2xl:col-span-1">
                                     <p class="truncate text-[0.95rem] font-semibold text-gray-950 dark:text-white">{{ $linea['descripcion'] }}</p>
-                                    <p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                                        <span class="sm:hidden">{{ \App\Support\Dinero::formatear($this->precioDeLinea($i)) }} {{ $porPeso ? 'la '.$linea['unidad'] : 'c/u' }}</span>
-                                        @if (filled($linea['codigo'] ?? null))
-                                            <span>{{ $linea['codigo'] }}</span>
-                                        @endif
-                                    </p>
+                                    @if (filled($linea['codigo'] ?? null))
+                                        <p class="mt-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-400">{{ $linea['codigo'] }}</p>
+                                    @endif
                                     @isset($avisos[$i])
                                         <p @class([
                                             'mt-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium',
@@ -379,9 +601,9 @@
                                     @endisset
                                 </div>
 
-                                <div class="hidden text-right text-sm tabular-nums text-gray-600 sm:block dark:text-gray-300">
+                                <div class="text-sm tabular-nums text-gray-600 sm:text-right lg:text-left 2xl:text-right dark:text-gray-300">
                                     {{ \App\Support\Dinero::formatear($this->precioDeLinea($i)) }}
-                                    <span class="block text-xs text-gray-400">{{ $porPeso ? 'la '.$linea['unidad'] : 'c/u' }}</span>
+                                    <span class="text-xs text-gray-400 sm:block lg:inline 2xl:block">{{ $porPeso ? 'la '.$linea['unidad'] : 'c/u' }}</span>
                                 </div>
 
                                 {{-- Se escribe encima: 1.5 lb de frijol, o 12 Cocas sin
@@ -399,6 +621,7 @@
                                             value="{{ \App\Support\Cantidad::formatear($linea['cantidad']) }}"
                                             x-on:change="$wire.fijarCantidad({{ $i }}, $event.target.value)"
                                             x-on:keydown.enter.prevent="$event.target.blur()"
+                                            data-cantidad
                                             aria-label="Cantidad"
                                             class="w-11 border-0 border-x border-gray-200 bg-transparent px-0 py-1.5 text-center text-base font-bold tabular-nums text-gray-950 focus:ring-0 dark:border-white/10 dark:text-white"
                                         >
@@ -640,6 +863,7 @@
                                         value="{{ \App\Support\Cantidad::formatear($linea['cantidad']) }}"
                                         x-on:change="$wire.fijarCantidad({{ $i }}, $event.target.value)"
                                         x-on:keydown.enter.prevent="$event.target.blur()"
+                                        data-cantidad
                                         aria-label="Cantidad"
                                         class="w-12 rounded-md border-transparent bg-transparent px-1 py-0.5 text-center text-base font-semibold tabular-nums hover:border-gray-300 focus:border-primary-500 dark:hover:border-gray-600"
                                     >
@@ -715,243 +939,416 @@
         </div>
         @endif
 
-        {{-- ── Cobro: forma de pago, cliente y vuelto, todo junto ─────── --}}
-        @if ($cobrando)
+        {{-- ── Cobro (rediseño 5-dic-2026) ─────────────────────────────
+             Forma de pago → monto → documento → a nombre de quién → vuelto.
+             Sin referencias de tarjeta ni de transferencia: no se usaban.
+             Mixto pregunta primero CON QUÉ paga y solo esas piden monto. --}}
+        {{--
+            ── ¿Qué presentación? (5-dic-2026) ─────────────────────────────
+            Un solo código para la libra, la arroba y el quintal: al
+            escanearlo se pregunta cuál, con la principal marcada. Enter la
+            agrega; el número o ↑ ↓ eligen otra; Esc cancela.
+
+            Si la cajera escanea el siguiente producto sin elegir, se queda la
+            marcada y el código nuevo sigue su camino: ningún escaneo se
+            pierde. Y el doble disparo del lector (el mismo código enseguida)
+            no cuenta como elección.
+        --}}
+        @if ($presentaciones !== null)
+            @php
+                $opcionesPresentacion = $presentaciones['opciones'];
+            @endphp
             <div
-                class="fixed inset-0 z-50 flex items-end justify-center bg-gray-950/60 p-4 sm:items-center"
+                data-sin-lector
+                data-selector-presentacion
+                wire:key="presentaciones-{{ $presentaciones['codigo'] }}-{{ count($lineas) }}-{{ $toques }}"
+                class="fixed inset-0 z-50 flex items-end justify-center bg-gray-950/60 p-4 backdrop-blur-sm sm:items-center"
+                x-on:click.self="$wire.escapar()"
+                x-data="{
+                    sel: 0,
+                    total: {{ count($opcionesPresentacion) }},
+                    codigo: @js($presentaciones['codigo']),
+                    abierto: performance.now(),
+                    rafaga: '',
+                    ultima: 0,
+                    temporizador: null,
+                    enviado: false,
+
+                    elegir(indice, siguiente = '') {
+                        if (this.enviado) return;
+                        this.enviado = true;
+                        clearTimeout(this.temporizador);
+                        $wire.elegirPresentacion(indice, siguiente);
+                    },
+
+                    tecla(e) {
+                        if (e.ctrlKey || e.metaKey || e.altKey) return;
+                        const ahora = performance.now();
+
+                        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); this.sel = (this.sel + 1) % this.total; return; }
+                        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); this.sel = (this.sel - 1 + this.total) % this.total; return; }
+
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const rafaga = this.rafaga.length >= 4 && ahora - this.ultima < 100 ? this.rafaga : '';
+                            this.rafaga = '';
+                            if (rafaga !== '' && rafaga === this.codigo && ahora - this.abierto < 400) return;
+                            this.elegir(this.sel, rafaga);
+                            return;
+                        }
+
+                        if (e.key.length !== 1) return;
+                        e.preventDefault();
+
+                        /* Una tecla sola es una persona eligiendo el número;
+                           varias seguidas son el lector y esperan su Enter. */
+                        if (ahora - this.ultima > 60) this.rafaga = '';
+                        this.rafaga += e.key;
+                        this.ultima = ahora;
+                        clearTimeout(this.temporizador);
+                        this.temporizador = setTimeout(() => {
+                            const n = this.rafaga.length === 1 ? Number(this.rafaga) : 0;
+                            this.rafaga = '';
+                            if (n >= 1 && n <= this.total) this.elegir(n - 1);
+                        }, 150);
+                    },
+                }"
+                x-init="$nextTick(() => document.activeElement?.blur())"
+                x-on:keydown.window="tecla($event)"
+            >
+                <div class="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                    <div class="flex items-start justify-between gap-3 bg-gray-50 px-6 py-5 dark:bg-white/5">
+                        <div class="min-w-0">
+                            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">¿Qué presentación?</p>
+                            <p class="mt-1 truncate text-xl font-bold text-gray-950 dark:text-white">{{ $presentaciones['producto'] }}</p>
+                            @if ($cantidadPendiente !== null)
+                                <p class="mt-0.5 text-sm font-semibold text-primary-600 dark:text-primary-400">× {{ \App\Support\Cantidad::formatear($cantidadPendiente) }}</p>
+                            @endif
+                        </div>
+                        <button type="button" x-on:click="$wire.escapar()"
+                                class="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-200/60 hover:text-gray-600 dark:hover:bg-white/10"
+                                aria-label="Cancelar">
+                            <x-filament::icon icon="heroicon-m-x-mark" class="size-5" />
+                        </button>
+                    </div>
+
+                    <div class="divide-y divide-gray-100 dark:divide-white/5">
+                        @foreach ($opcionesPresentacion as $indice => $opcion)
+                            <button
+                                type="button"
+                                wire:key="presentacion-{{ $opcion['id'] }}"
+                                data-presentacion="{{ $opcion['id'] }}"
+                                x-on:click="elegir({{ $indice }})"
+                                x-on:mouseenter="sel = {{ $indice }}"
+                                x-bind:class="sel === {{ $indice }} ? 'bg-primary-50 ring-2 ring-inset ring-primary-500 dark:bg-primary-500/10' : ''"
+                                class="flex w-full items-center gap-4 px-6 py-4 text-left transition"
+                            >
+                                <kbd class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white font-sans text-base font-bold text-gray-600 shadow-xs dark:border-white/10 dark:bg-white/5 dark:text-gray-300">{{ $indice + 1 }}</kbd>
+                                <span class="min-w-0 flex-1">
+                                    <span class="block truncate text-lg font-semibold text-gray-950 dark:text-white">{{ $opcion['nombre'] }}</span>
+                                    <span class="block text-xs text-gray-500 dark:text-gray-400">
+                                        {{ $opcion['contenido'] !== null ? 'trae '.$opcion['contenido'] : 'la principal' }}
+                                    </span>
+                                </span>
+                                <span class="shrink-0 text-xl font-bold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($opcion['precio']) }}</span>
+                            </button>
+                        @endforeach
+                    </div>
+
+                    <p class="border-t border-gray-100 bg-gray-50 px-6 py-2.5 text-xs text-gray-500 dark:border-white/5 dark:bg-white/5 dark:text-gray-400">
+                        <strong>Enter</strong> agrega la marcada · <strong>1–{{ count($opcionesPresentacion) }}</strong> o <strong>↑ ↓</strong> eligen · <strong>Esc</strong> cancela
+                    </p>
+                </div>
+            </div>
+        @endif
+
+        @if ($cobrando)
+            @php
+                $campo = 'block w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base text-gray-950 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 dark:border-white/15 dark:bg-white/5 dark:text-white';
+                $iconos = [
+                    'efectivo' => 'heroicon-o-banknotes',
+                    'tarjeta' => 'heroicon-o-credit-card',
+                    'sin_contacto' => 'heroicon-o-wifi',
+                    'transferencia' => 'heroicon-o-arrows-right-left',
+                    'mixto' => 'heroicon-o-squares-plus',
+                ];
+                $exige = $this->exigeIdentificacion();
+                $emiteDocumento = $documento === 'factura' || ! $this->tienda()->eligeFacturaPorVenta();
+            @endphp
+            <div
+                data-sin-lector
+                class="fixed inset-0 z-50 flex items-end justify-center bg-gray-950/60 p-4 backdrop-blur-sm sm:items-center"
                 x-on:click.self="$wire.cancelarCobro()"
             >
                 <form wire:submit.prevent="cobrar"
-                      class="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                      class="flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
 
-                    <div class="flex items-start justify-between gap-3 border-b border-gray-100 px-6 py-5 dark:border-white/10">
+                    {{-- Encabezado --}}
+                    <div class="flex items-start justify-between gap-3 bg-gray-50 px-6 py-5 dark:bg-white/5">
                         <div>
-                            <p class="text-sm font-medium text-gray-500 dark:text-gray-400">Total a cobrar</p>
-                            <p class="mt-0.5 text-4xl font-extrabold tracking-tight tabular-nums text-gray-950 dark:text-white">
+                            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Total a cobrar</p>
+                            <p class="mt-1 text-4xl font-extrabold tracking-tight tabular-nums text-gray-950 dark:text-white">
                                 {{ \App\Support\Dinero::formatear($totales['total']) }}
                             </p>
+                            <p class="mt-1 text-xs text-gray-500">
+                                {{ count($lineas) === 1 ? '1 producto' : count($lineas).' productos' }}
+                            </p>
                         </div>
-                        <x-filament::icon-button icon="heroicon-o-x-mark" color="gray"
+                        <x-filament::icon-button icon="heroicon-o-x-mark" color="gray" size="lg"
                             wire:click="cancelarCobro" label="Cancelar" />
                     </div>
 
-                    <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
-                        {{-- ── Cómo paga ─────────────────────────────────── --}}
-                        <div>
-                            <p class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">Forma de pago</p>
-                            <div class="grid grid-cols-4 gap-2">
+                    <div class="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+                        {{-- ── 1. Forma de pago ─────────────────────────── --}}
+                        <section>
+                            <p class="mb-2 text-sm font-semibold text-gray-950 dark:text-white">Forma de pago</p>
+                            <div class="grid grid-cols-3 gap-2 sm:grid-cols-5">
                                 @foreach (\App\Filament\Pages\PuntoDeVentaPage::FORMAS as $valor => $etiqueta)
                                     <button
                                         type="button"
                                         wire:key="forma-{{ $valor }}"
                                         wire:click="elegirFormaPago('{{ $valor }}')"
                                         @class([
-                                            'flex flex-col items-center gap-1 rounded-xl border px-1 py-3 text-sm font-semibold transition',
-                                            'border-primary-500 bg-primary-50 text-primary-700 ring-2 ring-primary-500/20 dark:bg-primary-500/10 dark:text-primary-300' => $formaPago === $valor,
-                                            'border-gray-200 text-gray-600 hover:border-gray-300 hover:bg-gray-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5' => $formaPago !== $valor,
+                                            'flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border-2 px-1 py-3 text-center text-xs font-semibold leading-tight transition',
+                                            'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300' => $formaPago === $valor,
+                                            'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-white/10 dark:bg-transparent dark:text-gray-300 dark:hover:bg-white/5' => $formaPago !== $valor,
                                         ])
                                     >
-                                        <x-filament::icon :icon="match ($valor) {
-                                            'efectivo' => 'heroicon-o-banknotes',
-                                            'tarjeta' => 'heroicon-o-credit-card',
-                                            'transferencia' => 'heroicon-o-arrows-right-left',
-                                            default => 'heroicon-o-squares-plus',
-                                        }" class="size-5" />
+                                        <x-filament::icon :icon="$iconos[$valor]" :class="\Illuminate\Support\Arr::toCssClasses(['size-6', 'rotate-90' => $valor === 'sin_contacto'])" />
                                         {{ $etiqueta }}
                                     </button>
                                 @endforeach
                             </div>
-                        </div>
+                        </section>
 
-                        @if (in_array($formaPago, ['efectivo', 'mixto'], true))
-                            <div class="space-y-2">
-                                <div class="flex items-center gap-3">
-                                    <label for="efectivo" class="w-28 shrink-0 text-sm font-medium text-gray-700 dark:text-gray-300">Recibe en efectivo</label>
-                                    <input id="efectivo" type="text" inputmode="decimal" wire:model.live="efectivo" autofocus
+                        {{-- ── 2. Monto ─────────────────────────────────── --}}
+                        @if ($formaPago === 'efectivo')
+                            <section>
+                                <label for="efectivo" class="mb-2 block text-sm font-semibold text-gray-950 dark:text-white">¿Con cuánto paga?</label>
+                                <div class="flex items-center overflow-hidden rounded-2xl border-2 border-gray-200 bg-white transition focus-within:border-primary-500 dark:border-white/10 dark:bg-white/5">
+                                    <span class="pl-5 text-2xl font-semibold text-gray-400">L</span>
+                                    <input id="efectivo" type="text" inputmode="decimal" autocomplete="off" wire:model.live.debounce.250ms="efectivo"
+                                           x-init="$nextTick(() => { $el.focus(); $el.select(); })"
                                            x-on:focus="$event.target.select()"
-                                           class="w-full rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-right text-2xl font-bold tabular-nums text-gray-950 focus:border-primary-500 focus:outline-none focus:ring-4 focus:ring-primary-500/15 dark:border-white/10 dark:bg-white/5 dark:text-white">
+                                           class="w-full border-0 bg-transparent px-3 py-3 text-right text-3xl font-bold tabular-nums text-gray-950 shadow-none outline-none focus:border-0 focus:shadow-none focus:outline-none focus:ring-0 dark:text-white">
                                 </div>
 
-                                {{-- Billetes de un toque (14-oct-2026): la clienta
-                                     paga con 100 o con 500; escribirlo es perder
-                                     tiempo con la fila enfrente. --}}
-                                @if ($formaPago === 'efectivo')
-                                    <div class="flex flex-wrap justify-end gap-1.5">
-                                        @foreach ($this->billetesSugeridos() as $billete)
-                                            <button type="button" wire:key="billete-{{ $billete }}"
-                                                    wire:click="$set('efectivo', '{{ $billete }}')"
-                                                    @class([
-                                                        'rounded-lg border px-3 py-1.5 text-sm font-semibold tabular-nums transition',
-                                                        'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300' => \App\Support\Dinero::comparar($efectivo, $billete) === 0,
-                                                        'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/5' => \App\Support\Dinero::comparar($efectivo, $billete) !== 0,
-                                                    ])>
-                                                {{ $loop->first ? 'Exacto' : \App\Support\Dinero::formatear($billete) }}
-                                            </button>
-                                        @endforeach
-                                    </div>
-                                @endif
-                            </div>
-                        @endif
-
-                        @if (in_array($formaPago, ['tarjeta', 'mixto'], true))
-                            <div class="space-y-1.5">
-                                <div class="flex items-center gap-2">
-                                    <label for="tarjeta" class="w-24 shrink-0 text-xs text-gray-500">Tarjeta</label>
-                                    <input id="tarjeta" type="text" inputmode="decimal" wire:model.live="tarjeta"
-                                           @if ($formaPago === 'tarjeta') autofocus @endif
-                                           class="w-full rounded-lg border-gray-300 py-2 text-right text-xl tabular-nums dark:border-gray-600 dark:bg-gray-900">
+                                {{-- Billetes de un toque (14-oct-2026). --}}
+                                <div class="mt-2 flex flex-wrap gap-1.5">
+                                    @foreach ($this->billetesSugeridos() as $billete)
+                                        <button type="button" wire:key="billete-{{ $billete }}"
+                                                wire:click="$set('efectivo', '{{ $billete }}')"
+                                                @class([
+                                                    'rounded-full border px-3.5 py-1.5 text-sm font-semibold tabular-nums transition',
+                                                    'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300' => \App\Support\Dinero::comparar($efectivo, $billete) === 0,
+                                                    'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-white/10 dark:bg-transparent dark:text-gray-200 dark:hover:bg-white/5' => \App\Support\Dinero::comparar($efectivo, $billete) !== 0,
+                                                ])>
+                                            {{ $loop->first ? 'Exacto' : \App\Support\Dinero::formatear($billete) }}
+                                        </button>
+                                    @endforeach
                                 </div>
-                                <input type="text" wire:model="referenciaTarjeta" maxlength="60"
-                                       placeholder="Últimos 4 dígitos (opcional)"
-                                       class="w-full rounded-lg border-gray-300 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900">
-                            </div>
-                        @endif
-
-                        @if (in_array($formaPago, ['transferencia', 'mixto'], true))
-                            <div class="space-y-1.5">
-                                <div class="flex items-center gap-2">
-                                    <label for="transferencia" class="w-24 shrink-0 text-xs text-gray-500">Transferencia</label>
-                                    <input id="transferencia" type="text" inputmode="decimal" wire:model.live="transferencia"
-                                           @if ($formaPago === 'transferencia') autofocus @endif
-                                           class="w-full rounded-lg border-gray-300 py-2 text-right text-xl tabular-nums dark:border-gray-600 dark:bg-gray-900">
-                                </div>
-                                <input type="text" wire:model="referenciaTransferencia" maxlength="60"
-                                       placeholder="Número de transferencia (opcional)"
-                                       class="w-full rounded-lg border-gray-300 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900">
-                            </div>
-                        @endif
-
-                        {{-- ── Factura o recibo (13-oct-2026) ─────────────── --}}
-                        @if ($this->tienda()->eligeFacturaPorVenta())
-                            <div class="border-t border-gray-100 pt-4 dark:border-white/10">
-                                <p class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">Documento</p>
-                                <div class="grid grid-cols-2 gap-1">
-                                    @foreach (['recibo' => 'Recibo', 'factura' => 'Factura con CAI'] as $valor => $etiqueta)
-                                        <button
-                                            type="button"
-                                            wire:key="documento-{{ $valor }}"
-                                            wire:click="elegirDocumento('{{ $valor }}')"
-                                            @class([
-                                                'rounded-xl border px-2 py-2.5 text-sm font-semibold transition',
-                                                'border-primary-500 bg-primary-50 text-primary-700 ring-2 ring-primary-500/20 dark:bg-primary-500/10 dark:text-primary-300' => $documento === $valor,
-                                                'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-400' => $documento !== $valor,
-                                            ])
-                                        >
+                            </section>
+                        @elseif ($formaPago === 'mixto')
+                            <section>
+                                <p class="text-sm font-semibold text-gray-950 dark:text-white">¿Con qué paga?</p>
+                                <p class="mb-2 text-xs text-gray-500">Tocá las formas que va a combinar.</p>
+                                <div class="grid grid-cols-2 gap-2">
+                                    @foreach (\App\Filament\Pages\PuntoDeVentaPage::COMBINABLES as $valor => $etiqueta)
+                                        @php $marcada = in_array($valor, $mixtas, true); @endphp
+                                        <button type="button" wire:key="mixta-{{ $valor }}" wire:click="alternarMixta('{{ $valor }}')"
+                                                @class([
+                                                    'flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition',
+                                                    'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300' => $marcada,
+                                                    'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5' => ! $marcada,
+                                                ])>
+                                            <x-filament::icon :icon="$marcada ? 'heroicon-s-check-circle' : $iconos[$valor]" :class="\Illuminate\Support\Arr::toCssClasses(['size-5 shrink-0', 'rotate-90' => $valor === 'sin_contacto' && ! $marcada])" />
                                             {{ $etiqueta }}
                                         </button>
                                     @endforeach
                                 </div>
-                            </div>
+
+                                @if ($mixtas !== [])
+                                    <div class="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-200 dark:divide-white/5 dark:border-white/10">
+                                        @foreach ($mixtas as $forma)
+                                            @php $modelo = $forma === 'sin_contacto' ? 'sinContacto' : $forma; @endphp
+                                            <div wire:key="monto-{{ $forma }}" class="flex items-center gap-3 bg-white px-4 py-3 dark:bg-transparent">
+                                                <x-filament::icon :icon="$iconos[$forma]" :class="\Illuminate\Support\Arr::toCssClasses(['size-5 shrink-0 text-gray-400', 'rotate-90' => $forma === 'sin_contacto'])" />
+                                                <label for="monto-{{ $forma }}" class="w-28 shrink-0 text-sm font-medium text-gray-700 dark:text-gray-300">
+                                                    {{ \App\Filament\Pages\PuntoDeVentaPage::COMBINABLES[$forma] }}
+                                                </label>
+                                                <div class="flex flex-1 items-center rounded-xl border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-4 focus-within:ring-primary-500/15 dark:border-white/15 dark:bg-white/5">
+                                                    <span class="pl-3 text-sm font-semibold text-gray-400">L</span>
+                                                    <input id="monto-{{ $forma }}" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"
+                                                           wire:model.live.debounce.250ms="{{ $modelo }}"
+                                                           x-init="$nextTick(() => $el.focus())"
+                                                           class="w-full border-0 bg-transparent px-2 py-2 text-right text-lg font-bold tabular-nums text-gray-950 shadow-none outline-none focus:border-0 focus:shadow-none focus:outline-none focus:ring-0 dark:text-white">
+                                                </div>
+                                                <button type="button" wire:click="completarCon('{{ $forma }}')"
+                                                        class="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-500/10">
+                                                    Lo que falta
+                                                </button>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @endif
+                            </section>
+                        @else
+                            {{-- Tarjeta, sin contacto o transferencia: monto EXACTO,
+                                 no hay vuelto sobre ellas (§8.4). --}}
+                            <section class="flex items-center gap-4 rounded-2xl bg-gray-50 px-5 py-4 dark:bg-white/5"
+                                     x-init="$nextTick(() => document.querySelector('[data-confirmar-cobro]')?.focus())">
+                                <div class="flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-primary-600 shadow-sm dark:bg-white/10 dark:text-primary-400">
+                                    <x-filament::icon :icon="$iconos[$formaPago]" :class="\Illuminate\Support\Arr::toCssClasses(['size-6', 'rotate-90' => $formaPago === 'sin_contacto'])" />
+                                </div>
+                                <div class="flex-1">
+                                    <p class="text-sm text-gray-600 dark:text-gray-300">
+                                        Se cobra con <strong class="text-gray-950 dark:text-white">{{ \App\Filament\Pages\PuntoDeVentaPage::COMBINABLES[$formaPago] ?? '' }}</strong>
+                                    </p>
+                                    <p class="text-xs text-gray-500">Por el monto exacto. Pasá la tarjeta o confirmá la transferencia antes de confirmar.</p>
+                                </div>
+                                <p class="text-xl font-bold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($totales['total']) }}</p>
+                            </section>
                         @endif
 
-                        {{-- ── A nombre de quién (§8.5) ──────────────────── --}}
-                        @if ($documento === 'factura' || ! $this->tienda()->eligeFacturaPorVenta())
-                        <div class="border-t border-gray-100 pt-4 dark:border-white/10">
-                            <p class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">A nombre de</p>
+                        {{-- ── 3. Factura o recibo (13-oct-2026) ─────────── --}}
+                        @if ($this->tienda()->eligeFacturaPorVenta())
+                            <section>
+                                <p class="mb-2 text-sm font-semibold text-gray-950 dark:text-white">Documento</p>
+                                <div class="grid grid-cols-2 gap-1 rounded-2xl bg-gray-100 p-1 dark:bg-white/5">
+                                    @foreach (['recibo' => 'Recibo', 'factura' => 'Factura con CAI'] as $valor => $etiqueta)
+                                        <button type="button" wire:key="documento-{{ $valor }}" wire:click="elegirDocumento('{{ $valor }}')"
+                                                @class([
+                                                    'rounded-xl px-2 py-2.5 text-sm font-semibold transition',
+                                                    'bg-white text-gray-950 shadow-sm dark:bg-gray-800 dark:text-white' => $documento === $valor,
+                                                    'text-gray-500 hover:text-gray-700 dark:text-gray-400' => $documento !== $valor,
+                                                ])>
+                                            {{ $etiqueta }}
+                                        </button>
+                                    @endforeach
+                                </div>
+                            </section>
+                        @endif
 
-                            {{-- Las dos únicas respuestas a la pregunta que la
-                                 cajera hace en voz alta. --}}
-                            <div class="grid grid-cols-2 gap-1">
-                                @foreach (['final' => 'Consumidor final', 'rtn' => 'Con RTN'] as $valor => $etiqueta)
-                                    <button
-                                        type="button"
-                                        wire:key="tipo-cliente-{{ $valor }}"
-                                        wire:click="elegirTipoCliente('{{ $valor }}')"
-                                        @class([
-                                            'rounded-xl border px-2 py-2.5 text-sm font-semibold transition',
-                                            'border-primary-500 bg-primary-50 text-primary-700 ring-2 ring-primary-500/20 dark:bg-primary-500/10 dark:text-primary-300' => $tipoCliente === $valor,
-                                            'border-gray-200 text-gray-600 hover:border-gray-300 dark:border-gray-700 dark:text-gray-400' => $tipoCliente !== $valor,
-                                        ])
-                                    >
-                                        {{ $etiqueta }}
-                                    </button>
-                                @endforeach
-                            </div>
+                        {{-- ── 4. A nombre de quién (§8.5) ───────────────── --}}
+                        @if ($emiteDocumento)
+                            <section>
+                                <p class="mb-2 text-sm font-semibold text-gray-950 dark:text-white">A nombre de</p>
+                                <div class="grid grid-cols-3 gap-1 rounded-2xl bg-gray-100 p-1 dark:bg-white/5">
+                                    @foreach (['final' => 'Consumidor final', 'rtn' => 'Con RTN', 'dni' => 'Con identidad'] as $valor => $etiqueta)
+                                        @php $bloqueado = $valor === 'final' && $exige; @endphp
+                                        <button type="button" wire:key="tipo-cliente-{{ $valor }}" wire:click="elegirTipoCliente('{{ $valor }}')"
+                                                @disabled($bloqueado)
+                                                @class([
+                                                    'rounded-xl px-2 py-2.5 text-sm font-semibold transition',
+                                                    'bg-white text-gray-950 shadow-sm dark:bg-gray-800 dark:text-white' => $tipoCliente === $valor,
+                                                    'text-gray-500 hover:text-gray-700 dark:text-gray-400' => $tipoCliente !== $valor && ! $bloqueado,
+                                                    'cursor-not-allowed text-gray-300 line-through dark:text-gray-600' => $bloqueado,
+                                                ])>
+                                            {{ $etiqueta }}
+                                        </button>
+                                    @endforeach
+                                </div>
 
-                            @if ($tipoCliente === 'rtn')
-                                {{-- Sin CAI encendido el documento sigue siendo un
-                                     ticket interno: llevar RTN no le da crédito
-                                     fiscal a nadie, y conviene decirlo antes de
-                                     pedir los datos (§8.5). --}}
-                                @unless ($this->tienda()->cai_activo)
-                                    <p class="mt-2 rounded-lg bg-warning-50 px-2.5 py-1.5 text-xs text-warning-700 dark:bg-warning-500/10 dark:text-warning-400">
-                                        El CAI está apagado: no da crédito fiscal aunque lleve RTN.
+                                @if ($exige)
+                                    <p class="mt-2 flex items-start gap-1.5 text-xs text-warning-700 dark:text-warning-400">
+                                        <x-filament::icon icon="heroicon-m-information-circle" class="mt-px size-4 shrink-0" />
+                                        Factura de más de {{ \App\Support\Dinero::formatear($this->umbralIdentificacion()) }}: lleva RTN o identidad de quien compra.
                                     </p>
-                                @endunless
+                                @endif
 
-                                <div class="mt-2 space-y-2">
-                                    <div class="relative">
-                                        <input type="text" wire:model="clienteRtn"
-                                               x-on:input.debounce.400ms="$wire.buscarCliente($event.target.value)"
-                                               placeholder="RTN o nombre del cliente"
-                                               class="w-full rounded-lg border-gray-300 py-2 text-sm tabular-nums dark:border-gray-600 dark:bg-gray-900">
+                                @if ($tipoCliente === 'rtn')
+                                    @unless ($this->tienda()->cai_activo)
+                                        <p class="mt-2 rounded-lg bg-warning-50 px-3 py-2 text-xs text-warning-700 dark:bg-warning-500/10 dark:text-warning-400">
+                                            El CAI está apagado: no da crédito fiscal aunque lleve RTN.
+                                        </p>
+                                    @endunless
 
-                                        @if ($clientesSugeridos !== [])
-                                            <ul class="absolute z-20 mt-1 w-full overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg dark:border-gray-700 dark:bg-gray-900">
-                                                @foreach ($clientesSugeridos as $sugerido)
-                                                    <li wire:key="cliente-{{ $sugerido['id'] }}">
-                                                        <button type="button" wire:click="elegirCliente({{ $sugerido['id'] }})"
-                                                                class="flex w-full flex-col px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-800">
-                                                            <span class="text-sm font-medium">{{ $sugerido['nombre'] }}</span>
-                                                            @if ($sugerido['rtn'])
-                                                                <span class="text-xs tabular-nums text-gray-500">{{ $sugerido['rtn'] }}</span>
-                                                            @endif
-                                                        </button>
-                                                    </li>
-                                                @endforeach
-                                            </ul>
+                                    <div class="mt-3 grid gap-3">
+                                        <div class="relative">
+                                            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">RTN</label>
+                                            <input type="text" wire:model="clienteRtn" inputmode="numeric" autocomplete="off"
+                                                   x-on:input.debounce.400ms="$wire.buscarCliente($event.target.value)"
+                                                   placeholder="14 dígitos, o buscá por nombre"
+                                                   class="{{ $campo }} tabular-nums">
+
+                                            @if ($clientesSugeridos !== [])
+                                                <ul class="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg dark:border-white/10 dark:bg-gray-900">
+                                                    @foreach ($clientesSugeridos as $sugerido)
+                                                        <li wire:key="cliente-{{ $sugerido['id'] }}">
+                                                            <button type="button" wire:click="elegirCliente({{ $sugerido['id'] }})"
+                                                                    class="flex w-full flex-col px-4 py-2.5 text-left hover:bg-gray-50 dark:hover:bg-white/5">
+                                                                <span class="text-sm font-medium">{{ $sugerido['nombre'] }}</span>
+                                                                @if ($sugerido['rtn'])
+                                                                    <span class="text-xs tabular-nums text-gray-500">{{ $sugerido['rtn'] }}</span>
+                                                                @endif
+                                                            </button>
+                                                        </li>
+                                                    @endforeach
+                                                </ul>
+                                            @endif
+                                        </div>
+
+                                        <div>
+                                            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Nombre o razón social</label>
+                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}">
+                                        </div>
+
+                                        @if ($clienteId !== null)
+                                            <p class="flex items-center gap-1.5 text-xs text-success-600 dark:text-success-400">
+                                                <x-filament::icon icon="heroicon-m-check-circle" class="size-4" />
+                                                Cliente ya registrado: se reutiliza
+                                            </p>
                                         @endif
                                     </div>
+                                @elseif ($tipoCliente === 'dni')
+                                    <div class="mt-3 grid gap-3 sm:grid-cols-5">
+                                        <div class="sm:col-span-2">
+                                            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Identidad (DNI)</label>
+                                            <input type="text" wire:model="clienteDni" inputmode="numeric" autocomplete="off" maxlength="15"
+                                                   placeholder="0801-1990-12345" class="{{ $campo }} tabular-nums">
+                                        </div>
+                                        <div class="sm:col-span-3">
+                                            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Nombre completo</label>
+                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}">
+                                        </div>
+                                    </div>
+                                @endif
 
-                                    <input type="text" wire:model="clienteNombre"
-                                           placeholder="Nombre o razón social"
-                                           class="w-full rounded-lg border-gray-300 py-2 text-sm dark:border-gray-600 dark:bg-gray-900">
-
-                                    @if ($clienteId !== null)
-                                        {{-- Ya estaba guardado: no se vuelve a crear
-                                             ni se le pisa el nombre por un dedazo. --}}
-                                        <p class="text-xs text-success-600 dark:text-success-400">
-                                            Cliente ya registrado · se reutiliza
-                                        </p>
-                                    @endif
-                                </div>
-                            @endif
-
-                            @if ($errorCliente !== '')
-                                <p class="mt-2 rounded-lg bg-danger-50 px-2.5 py-1.5 text-xs text-danger-700 dark:bg-danger-500/10 dark:text-danger-400">
-                                    {{ $errorCliente }}
-                                </p>
-                            @endif
-                        </div>
+                                @if ($errorCliente !== '')
+                                    <p class="mt-3 flex items-start gap-1.5 rounded-xl bg-danger-50 px-3 py-2 text-sm text-danger-700 dark:bg-danger-500/10 dark:text-danger-400">
+                                        <x-filament::icon icon="heroicon-m-exclamation-circle" class="mt-0.5 size-4 shrink-0" />
+                                        {{ $errorCliente }}
+                                    </p>
+                                @endif
+                            </section>
                         @endif
                     </div>
 
-                    {{-- Pie del modal: el vuelto y el botón nunca scrollean --}}
+                    {{-- Pie: el vuelto y el botón nunca scrollean (§14). --}}
                     <div class="space-y-3 border-t border-gray-100 px-6 py-5 dark:border-white/10">
-                        {{-- §14: el vuelto es el dato que la cajera lee de reojo
-                             con la clienta enfrente. --}}
                         @if (! \App\Support\Dinero::esCero($this->falta()))
-                            <div class="flex items-baseline justify-between rounded-lg bg-danger-50 px-3 py-2 dark:bg-danger-500/10">
-                                <span class="text-sm font-medium text-danger-700 dark:text-danger-400">Falta</span>
+                            <div class="flex items-center justify-between rounded-2xl bg-danger-50 px-4 py-3 dark:bg-danger-500/10">
+                                <span class="text-sm font-semibold text-danger-700 dark:text-danger-400">Falta</span>
                                 <span class="text-2xl font-bold tabular-nums text-danger-700 dark:text-danger-400">
                                     {{ \App\Support\Dinero::formatear($this->falta()) }}
                                 </span>
                             </div>
                         @elseif (\App\Support\Dinero::esCero($this->vuelto()))
-                            <div class="rounded-lg bg-success-50 px-3 py-2 text-center text-sm font-medium text-success-700 dark:bg-success-500/10 dark:text-success-400">
+                            <div class="flex items-center justify-center gap-2 rounded-2xl bg-success-50 px-4 py-3 text-sm font-semibold text-success-700 dark:bg-success-500/10 dark:text-success-400">
+                                <x-filament::icon icon="heroicon-m-check-circle" class="size-5" />
                                 Pago exacto
                             </div>
                         @else
-                            <div class="flex items-baseline justify-between rounded-lg bg-success-50 px-3 py-2 dark:bg-success-500/10">
-                                <span class="text-sm font-medium text-success-700 dark:text-success-400">Vuelto</span>
-                                <span class="text-3xl font-bold tabular-nums text-success-700 dark:text-success-400">
+                            <div class="flex items-center justify-between rounded-2xl bg-success-50 px-4 py-3 dark:bg-success-500/10">
+                                <span class="text-sm font-semibold text-success-700 dark:text-success-400">Vuelto</span>
+                                <span class="text-4xl font-extrabold tabular-nums text-success-700 dark:text-success-400">
                                     {{ \App\Support\Dinero::formatear($this->vuelto()) }}
                                 </span>
                             </div>
                         @endif
 
                         <div class="flex gap-2">
-                            <x-filament::button type="submit" size="xl" class="flex-1" icon="heroicon-o-check"
+                            <x-filament::button type="submit" size="xl" class="flex-1" icon="heroicon-o-check" data-confirmar-cobro
                                                 :disabled="! \App\Support\Dinero::esCero($this->falta())">
                                 Confirmar · Enter
                             </x-filament::button>
@@ -959,6 +1356,217 @@
                                 Esc
                             </x-filament::button>
                         </div>
+                    </div>
+                </form>
+            </div>
+        @endif
+
+        {{-- ── Cierre de caja (rediseño 5-dic-2026) ────────────────────
+             5-dic-2026: muestra con cuánto abrió y cuánto debe haber, y la
+             diferencia mientras escribe (antes era a ciegas, §8.4). El conteo por billete es opcional y suma solo, en el
+             navegador (en centavos enteros, sin decimales de punto flotante). --}}
+        @if ($cerrando)
+            @php
+                $turno = $this->sesion();
+                $resumenCierre = $this->resumenDelTurno();
+                $esperadoCentavos = (int) bcmul($resumenCierre['esperado'] ?? '0', '100', 0);
+                $campoCierre = 'block w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base text-gray-950 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 dark:border-white/15 dark:bg-white/5 dark:text-white';
+            @endphp
+            <div
+                data-sin-lector
+                class="fixed inset-0 z-50 flex items-end justify-center bg-gray-950/60 p-4 backdrop-blur-sm sm:items-center"
+                x-on:click.self="$wire.cancelarCierre()"
+            >
+                <form wire:submit.prevent="confirmarCierre"
+                      x-data="{
+                          billetes: [500, 200, 100, 50, 20, 10, 5, 2, 1],
+                          cant: {},
+                          monedas: '',
+                          porBillete: false,
+                          esperado: {{ $esperadoCentavos }},
+                          escrito: '',
+                          leer(t) {
+                              const limpio = String(t).replace(/^\s*L\.?\s*/i, '').replace(/[,\s]/g, '');
+                              const m = limpio.match(/^(\d+)(?:\.(\d{0,2}))?$/);
+                              return m ? parseInt(m[1], 10) * 100 + parseInt(((m[2] || '') + '00').slice(0, 2), 10) : null;
+                          },
+                          dif() { const c = this.leer(this.escrito); return c === null ? null : c - this.esperado; },
+                          centavos() {
+                              let total = 0;
+                              for (const b of this.billetes) { total += (parseInt(this.cant[b], 10) || 0) * b * 100; }
+                              const m = String(this.monedas).replace(',', '.').match(/^\d+(\.\d{0,2})?$/);
+                              if (m) { const [ent, dec = ''] = m[0].split('.'); total += parseInt(ent, 10) * 100 + parseInt((dec + '00').slice(0, 2), 10); }
+                              return total;
+                          },
+                          texto(c) { return 'L ' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+                          pasar() { this.escrito = (this.centavos() / 100).toFixed(2); $wire.montoContado = this.escrito; },
+                      }"
+                      class="flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+
+                    {{-- Encabezado --}}
+                    <div class="flex items-start justify-between gap-3 bg-gray-50 px-6 py-5 dark:bg-white/5">
+                        <div class="flex items-center gap-4">
+                            <div class="flex size-12 shrink-0 items-center justify-center rounded-full bg-white text-primary-600 shadow-sm dark:bg-white/10 dark:text-primary-400">
+                                <x-filament::icon icon="heroicon-o-lock-closed" class="size-6" />
+                            </div>
+                            <div>
+                                <p class="text-xl font-bold text-gray-950 dark:text-white">Cerrar caja</p>
+                                @if ($turno !== null)
+                                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                                        {{ $turno->caja->nombre }} · turno #{{ $turno->id }} · {{ $turno->usuario->name }} · desde {{ $turno->abierta_en->format('d/m H:i') }}
+                                    </p>
+                                @endif
+                            </div>
+                        </div>
+                        <x-filament::icon-button icon="heroicon-o-x-mark" color="gray" size="lg"
+                            wire:click="cancelarCierre" label="Cancelar" />
+                    </div>
+
+                    <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                        {{-- Un carrito armado es una venta que nadie cobró. --}}
+                        @if ($lineas !== [])
+                            <div class="flex flex-wrap items-center gap-3 rounded-2xl bg-warning-50 px-4 py-3 ring-1 ring-warning-200 dark:bg-warning-500/10 dark:ring-warning-500/30">
+                                <x-filament::icon icon="heroicon-o-exclamation-triangle" class="size-6 shrink-0 text-warning-600 dark:text-warning-400" />
+                                <p class="min-w-0 flex-1 text-sm text-warning-800 dark:text-warning-300">
+                                    Hay una venta a medio armar ({{ count($lineas) === 1 ? '1 producto' : count($lineas).' productos' }}).
+                                    Cobrala o vaciala antes de cerrar.
+                                </p>
+                                <button type="button" wire:click="vaciar"
+                                        class="shrink-0 rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-warning-700 shadow-sm ring-1 ring-warning-200 hover:bg-warning-50 dark:bg-white/10 dark:text-warning-300 dark:ring-warning-500/30">
+                                    Vaciar la venta
+                                </button>
+                            </div>
+                        @endif
+
+                        {{-- 5-dic-2026: la cajera ve con cuánto abrió y cuánto DEBE
+                             haber, para que le cuadre (decisión de Mauricio). La
+                             diferencia se guarda igual en el corte. --}}
+                        @if ($resumenCierre !== null)
+                            <div class="overflow-hidden rounded-2xl ring-1 ring-gray-200 dark:ring-white/10">
+                                <dl class="divide-y divide-gray-100 text-sm dark:divide-white/5">
+                                    <div class="flex items-center justify-between px-4 py-2.5">
+                                        <dt class="text-gray-600 dark:text-gray-300">Abrió con</dt>
+                                        <dd class="font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($resumenCierre['fondo']) }}</dd>
+                                    </div>
+                                    <div class="flex items-center justify-between px-4 py-2.5">
+                                        <dt class="text-gray-600 dark:text-gray-300">+ Ventas en efectivo</dt>
+                                        <dd class="font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($resumenCierre['efectivo']) }}</dd>
+                                    </div>
+                                    @if (! \App\Support\Dinero::esCero($resumenCierre['devuelto']))
+                                        <div class="flex items-center justify-between px-4 py-2.5">
+                                            <dt class="text-gray-600 dark:text-gray-300">− Devoluciones en efectivo</dt>
+                                            <dd class="font-semibold tabular-nums text-danger-600 dark:text-danger-400">{{ \App\Support\Dinero::formatear($resumenCierre['devuelto']) }}</dd>
+                                        </div>
+                                    @endif
+                                    <div class="flex items-center justify-between bg-primary-50 px-4 py-3 dark:bg-primary-500/10">
+                                        <dt class="font-semibold text-primary-800 dark:text-primary-300">Debe haber en el cajón</dt>
+                                        <dd class="text-2xl font-extrabold tabular-nums text-primary-800 dark:text-primary-300">{{ \App\Support\Dinero::formatear($resumenCierre['esperado']) }}</dd>
+                                    </div>
+                                </dl>
+                                @php
+                                    $fueraDelCajon = array_filter([
+                                        'Tarjeta' => $resumenCierre['tarjeta'],
+                                        'Sin contacto' => $resumenCierre['sin_contacto'],
+                                        'Transferencia' => $resumenCierre['transferencia'],
+                                    ], fn (string $monto): bool => ! \App\Support\Dinero::esCero($monto));
+                                @endphp
+                                @if ($fueraDelCajon !== [])
+                                    <p class="border-t border-gray-100 bg-gray-50 px-4 py-2 text-xs text-gray-500 dark:border-white/5 dark:bg-white/5 dark:text-gray-400">
+                                        No van en el cajón:
+                                        @foreach ($fueraDelCajon as $forma => $monto)
+                                            {{ $forma }} {{ \App\Support\Dinero::formatear($monto) }}@if (! $loop->last) · @endif
+                                        @endforeach
+                                    </p>
+                                @endif
+                            </div>
+                        @endif
+
+                        <section>
+                            <div class="mb-2 flex items-center justify-between gap-3">
+                                <label for="contado" class="text-sm font-semibold text-gray-950 dark:text-white">
+                                    ¿Cuánto efectivo hay en el cajón? <span class="text-danger-600">*</span>
+                                </label>
+                                <button type="button" x-on:click="porBillete = ! porBillete; if (porBillete) pasar()"
+                                        class="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-500/10"
+                                        x-text="porBillete ? 'Escribir el total' : 'Contar por billete'"></button>
+                            </div>
+
+                            <div @class([
+                                'flex items-center overflow-hidden rounded-2xl border-2 bg-white transition focus-within:border-primary-500 dark:bg-white/5',
+                                'border-danger-500' => $errors->has('montoContado'),
+                                'border-gray-200 dark:border-white/10' => ! $errors->has('montoContado'),
+                            ])>
+                                <span class="pl-5 text-2xl font-semibold text-gray-400">L</span>
+                                <input id="contado" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"
+                                       wire:model="montoContado"
+                                       x-on:input="escrito = $event.target.value"
+                                       x-bind:readonly="porBillete"
+                                       x-init="$nextTick(() => $el.focus())"
+                                       class="w-full border-0 bg-transparent px-3 py-3 text-right text-3xl font-bold tabular-nums text-gray-950 shadow-none outline-none placeholder:text-gray-300 focus:border-0 focus:shadow-none focus:outline-none focus:ring-0 dark:text-white dark:placeholder:text-gray-600">
+                            </div>
+
+                            {{-- Cómo va contra lo que debe haber, mientras escribe. --}}
+                            <template x-if="dif() !== null">
+                                <p class="mt-2 flex items-center justify-between rounded-xl px-4 py-2 text-sm font-semibold"
+                                   x-bind:class="dif() === 0 ? 'bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400' : (dif() < 0 ? 'bg-danger-50 text-danger-700 dark:bg-danger-500/10 dark:text-danger-400' : 'bg-warning-50 text-warning-700 dark:bg-warning-500/10 dark:text-warning-400')">
+                                    <span x-text="dif() === 0 ? 'Cuadra exacto' : (dif() < 0 ? 'Faltan' : 'Sobran')"></span>
+                                    <span class="tabular-nums" x-show="dif() !== 0" x-text="texto(Math.abs(dif()))"></span>
+                                </p>
+                            </template>
+
+                            @error('montoContado')
+                                <p class="mt-2 flex items-center gap-1.5 text-sm font-medium text-danger-600 dark:text-danger-400">
+                                    <x-filament::icon icon="heroicon-m-exclamation-circle" class="size-4" />
+                                    {{ $message }}
+                                </p>
+                            @enderror
+
+                            {{-- Conteo por billete: cuántos de cada uno. --}}
+                            <div x-show="porBillete" x-cloak class="mt-3 rounded-2xl border border-gray-200 p-3 dark:border-white/10">
+                                <div class="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+                                    <template x-for="b in billetes" :key="b">
+                                        <div class="flex items-center gap-2">
+                                            <span class="w-16 shrink-0 text-right text-sm font-semibold tabular-nums text-gray-700 dark:text-gray-300" x-text="'L ' + b"></span>
+                                            <span class="text-gray-400">×</span>
+                                            <input type="text" inputmode="numeric" autocomplete="off" placeholder="0"
+                                                   x-model="cant[b]" x-on:input="pasar()"
+                                                   class="w-20 rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 dark:border-white/15 dark:bg-white/5">
+                                            <span class="flex-1 text-right text-xs tabular-nums text-gray-500" x-text="texto((parseInt(cant[b], 10) || 0) * b * 100)"></span>
+                                        </div>
+                                    </template>
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-16 shrink-0 text-right text-sm font-semibold text-gray-700 dark:text-gray-300">Monedas</span>
+                                        <span class="text-gray-400">L</span>
+                                        <input type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"
+                                               x-model="monedas" x-on:input="pasar()"
+                                               class="w-20 rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 dark:border-white/15 dark:bg-white/5">
+                                    </div>
+                                </div>
+                                <div class="mt-3 flex items-center justify-between border-t border-gray-100 pt-3 text-sm dark:border-white/10">
+                                    <span class="font-medium text-gray-600 dark:text-gray-300">Total contado</span>
+                                    <span class="text-lg font-bold tabular-nums text-gray-950 dark:text-white" x-text="texto(centavos())"></span>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section>
+                            <label for="notas-cierre" class="mb-1 block text-sm font-semibold text-gray-950 dark:text-white">
+                                Notas <span class="font-normal text-gray-400">(opcional)</span>
+                            </label>
+                            <textarea id="notas-cierre" wire:model="notasCierre" rows="2" maxlength="500"
+                                      placeholder="Algo que explique una diferencia: un vuelto mal dado, un gasto pagado de la caja…"
+                                      class="{{ $campoCierre }} resize-none"></textarea>
+                        </section>
+                    </div>
+
+                    <div class="flex gap-2 border-t border-gray-100 px-6 py-5 dark:border-white/10">
+                        <x-filament::button type="submit" size="xl" class="flex-1" icon="heroicon-o-lock-closed"
+                                            :disabled="$lineas !== []">
+                            Cerrar el turno
+                        </x-filament::button>
+                        <x-filament::button wire:click="cancelarCierre" color="gray" size="xl">
+                            Cancelar
+                        </x-filament::button>
                     </div>
                 </form>
             </div>

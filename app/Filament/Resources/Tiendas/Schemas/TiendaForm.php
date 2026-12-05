@@ -142,6 +142,11 @@ class TiendaForm
                             ->native(false)
                             ->helperText('Medí el rollo, no la impresora. Con el ancho equivocado los nombres largos se parten y el ticket queda ilegible.'),
 
+                        Toggle::make('imprimir_al_cobrar')
+                            ->label('Imprimir el ticket al cobrar')
+                            ->default(true)
+                            ->helperText('Al confirmar el cobro se abre la impresión sola. En la PC de la caja sale directo a la impresora térmica, sin preguntar.'),
+
                         MontoField::make('redondeo_efectivo', 'Redondeo en efectivo')
                             ->default('0.00')
                             ->helperText('Dejalo en 0.00 salvo que la tienda redondee el vuelto a la moneda más chica que maneja.'),

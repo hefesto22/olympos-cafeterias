@@ -268,42 +268,49 @@ it('el mismo producto en dos líneas a mano no pasa: se suma en una', function (
     expect(Entrada::query()->count())->toBe(0);
 });
 
-it('cada línea dice cuánto hay y a cuánto se vende', function (): void {
+it('cada línea dice cuánto hay y a cuánto está el costo, no el precio de venta', function (): void {
     $aceite = mercaderia('Aceite Clover 750 ml', '68.00', codigo: '7421000112233');
     app(RegistrarEntradaService::class)->registrar(laTienda(), elCajero(), Carbon::today(), [new LineaDeEntrada($aceite->id, '24', '50.00')]);
 
+    // 5-dic-2026: la entrada es de compra. El precio de venta, el margen y
+    // las pérdidas se ven en Productos y en Existencias.
     laEntradaNueva()
         ->call('agregarPorTexto', '7421000112233')
-        ->assertSee('Hay 24 unidades · se vende a L 68.00')
-        // 68.00 ÷ 1.15 = 59.13 sin ISV → (59.13 − 50.00) ÷ 59.13 = 15.4 %.
-        ->assertSee('margen 15.4 %');
+        ->assertSee('Stock 24 u · Costo prom. L 50.00/u')
+        ->assertDontSee('Precio L 68.00')
+        ->assertDontSee('margen')
+        ->assertDontSee('Nuevo precio');
 });
 
-it('avisa en rojo si lo que se pagó ya no deja margen', function (): void {
-    // El proveedor subió el aceite y el precio de venta quedó viejo.
-    mercaderia('Aceite Clover 750 ml', '68.00', codigo: '7421000112233');
+it('dice a cuánto sale cada libra y a cuánto queda el costo PONDERADO (5-dic-2026)', function (): void {
+    // 44 libras a L 13 en existencia; entra un quintal a L 1,800 (L 18 la
+    // libra). Promedio: (572 + 1,800) ÷ 144 = L 16.4722 la libra.
+    $frijol = mercaderia('Frijol rojo', '18.00', unidad: 'Libra');
+    $quintal = empaqueDe($frijol, 'Quintal', '100', precio: '1430.00');
+    app(RegistrarEntradaService::class)->registrar(laTienda(), elCajero(), Carbon::today(), [new LineaDeEntrada($frijol->id, '44', '13.00')]);
 
-    $pantalla = laEntradaNueva()->call('agregarPorTexto', '7421000112233');
+    $pantalla = laEntradaNueva()->call('agregarVariante', $quintal->id);
     $clave = array_key_first($pantalla->get('data.lineas'));
 
-    // L 62.00 > 59.13 que queda del precio sin el ISV.
-    $pantalla->set("data.lineas.{$clave}.costo_unitario", '62.00')
-        ->assertSee('Cuesta más de lo que se vende')
-        ->assertSee('1 cuesta más de lo que se vende');
+    $pantalla->set("data.lineas.{$clave}.costo_unitario", '1800.00')
+        ->assertSee('Stock 44 lb · Costo prom. L 13.00/lb')
+        ->assertSee('L 18.00/lb → prom. L 16.47/lb')
+        ->assertDontSee('pierde')
+        ->assertDontSee('a pérdida');
 });
 
-it('el quintal que no se vende entero se compara por libra contra el precio de la libra', function (): void {
+it('del quintal dice a cuánto sale cada libra', function (): void {
     $frijol = mercaderia('Frijol rojo', '18.00', unidad: 'Libra');
     $quintal = empaqueDe($frijol, 'Quintal', '100', precio: '0');
 
-    // L 1,700 el quintal = L 17.00 la libra; la libra sin ISV se vende a
-    // 15.65 → a pérdida. (El frijol real va exento; acá lleva 15 % a propósito.)
+    // L 1,700 el quintal = L 17.00 la libra.
     $pantalla = laEntradaNueva()->call('agregarVariante', $quintal->id);
     $clave = array_key_first($pantalla->get('data.lineas'));
 
     $pantalla->set("data.lineas.{$clave}.costo_unitario", '1700.00')
-        ->assertSee('entran 100 libras · L 17.00 por libra')
-        ->assertSee('Cuesta más de lo que se vende');
+        // Sin existencia previa, el promedio ES esta compra: solo la libra.
+        ->assertSee('L 17.00/lb')
+        ->assertDontSee('prom.');
 
     expect(EntradaForm::etiquetaDe($quintal->id))->toBe('Frijol rojo · Quintal de 100 libras');
 });

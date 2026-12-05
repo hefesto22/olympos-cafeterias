@@ -17,6 +17,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int $id
  * @property int $tienda_id
+ * @property int $caja_id Puesto de cobro (5-dic-2026)
  * @property int $usuario_id
  * @property Carbon $fecha_operacion
  * @property Carbon $abierta_en
@@ -24,9 +25,11 @@ use Illuminate\Support\Carbon;
  * @property string $monto_apertura
  * @property string $total_efectivo
  * @property string $total_tarjeta
+ * @property string $total_sin_contacto
  * @property string $total_transferencia
  * @property string $total_otro
  * @property string $total_devuelto Efectivo que salió por devoluciones (4-dic-2026)
+ * @property bool $cerrada_automaticamente La cerró el sistema a las 11:59 p. m. (4-dic-2026)
  * @property string|null $monto_contado
  * @property string|null $diferencia
  * @property EstadoCajaSesion $estado
@@ -40,6 +43,7 @@ class CajaSesion extends Model
     /** @var list<string> */
     protected $fillable = [
         'tienda_id',
+        'caja_id',
         'usuario_id',
         'fecha_operacion',
         'abierta_en',
@@ -47,9 +51,11 @@ class CajaSesion extends Model
         'monto_apertura',
         'total_efectivo',
         'total_tarjeta',
+        'total_sin_contacto',
         'total_transferencia',
         'total_otro',
         'total_devuelto',
+        'cerrada_automaticamente',
         'monto_contado',
         'diferencia',
         'estado',
@@ -65,24 +71,34 @@ class CajaSesion extends Model
     protected function casts(): array
     {
         return [
-            'fecha_operacion'     => 'date',
-            'abierta_en'          => 'datetime',
-            'cerrada_en'          => 'datetime',
-            'monto_apertura'      => 'decimal:2',
-            'total_efectivo'      => 'decimal:2',
-            'total_tarjeta'       => 'decimal:2',
-            'total_transferencia' => 'decimal:2',
-            'total_otro'          => 'decimal:2',
-            'total_devuelto'      => 'decimal:2',
-            'monto_contado'       => 'decimal:2',
-            'diferencia'          => 'decimal:2',
-            'estado'              => EstadoCajaSesion::class,
+            'fecha_operacion'         => 'date',
+            'abierta_en'              => 'datetime',
+            'cerrada_en'              => 'datetime',
+            'monto_apertura'          => 'decimal:2',
+            'total_efectivo'          => 'decimal:2',
+            'total_tarjeta'           => 'decimal:2',
+            'total_sin_contacto'      => 'decimal:2',
+            'total_transferencia'     => 'decimal:2',
+            'total_otro'              => 'decimal:2',
+            'total_devuelto'          => 'decimal:2',
+            'cerrada_automaticamente' => 'boolean',
+            'monto_contado'           => 'decimal:2',
+            'diferencia'              => 'decimal:2',
+            'estado'                  => EstadoCajaSesion::class,
         ];
     }
 
     public function estaAbierta(): bool
     {
         return $this->estado === EstadoCajaSesion::Abierta;
+    }
+
+    /**
+     * La cerró el sistema y falta contar el efectivo (4-dic-2026).
+     */
+    public function estaPorRevisar(): bool
+    {
+        return $this->estado === EstadoCajaSesion::PorRevisar;
     }
 
     /**
@@ -104,6 +120,14 @@ class CajaSesion extends Model
     public function tienda(): BelongsTo
     {
         return $this->belongsTo(Tienda::class);
+    }
+
+    /**
+     * @return BelongsTo<Caja, $this>
+     */
+    public function caja(): BelongsTo
+    {
+        return $this->belongsTo(Caja::class);
     }
 
     /**
@@ -138,5 +162,17 @@ class CajaSesion extends Model
     public function scopeAbiertas(Builder $query): Builder
     {
         return $query->where('estado', EstadoCajaSesion::Abierta);
+    }
+
+    /**
+     * Cerradas por el sistema y sin contar (4-dic-2026).
+     *
+     * @param Builder<CajaSesion> $query
+     *
+     * @return Builder<CajaSesion>
+     */
+    public function scopePorRevisar(Builder $query): Builder
+    {
+        return $query->where('estado', EstadoCajaSesion::PorRevisar);
     }
 }

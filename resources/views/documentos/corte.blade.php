@@ -90,6 +90,7 @@
 
     <div class="sep"></div>
 
+    <div class="fila"><span>Caja</span><span class="b">{{ $sesion->caja->nombre }}</span></div>
     <div class="fila"><span>Turno</span><span class="b">#{{ $sesion->id }}</span></div>
     <div class="fila"><span>Día de caja</span><span>{{ $sesion->fecha_operacion->format('d/m/Y') }}</span></div>
     <div class="fila"><span>Abrió</span><span>{{ Corte::recortar($sesion->usuario->name, 16) }}</span></div>
@@ -116,6 +117,7 @@
 
     <div class="fila"><span>Efectivo</span><span>{{ number_format((float) $formas['efectivo'], 2) }}</span></div>
     <div class="fila"><span>Tarjeta</span><span>{{ number_format((float) $formas['tarjeta'], 2) }}</span></div>
+    <div class="fila"><span>Sin contacto</span><span>{{ number_format((float) $formas['sin_contacto'], 2) }}</span></div>
     <div class="fila"><span>Transferencia</span><span>{{ number_format((float) $formas['transferencia'], 2) }}</span></div>
 
     @if (! Dinero::esCero($formas['otro']))

@@ -14,7 +14,6 @@ use App\Models\Proveedor;
 use App\Models\Tienda;
 use App\Models\Unidad;
 use App\Models\Variante;
-use App\Services\Catalogo\PrecioSugeridoService;
 use App\Support\BuscarPorPalabras;
 use App\Support\Cantidad;
 use App\Support\Dinero;
@@ -28,6 +27,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Components\View;
@@ -52,10 +52,10 @@ use Illuminate\Support\HtmlString;
  * de esa misma presentación: casi siempre es el mismo, y si cambió, la dueña
  * lo corrige encima.
  *
- * Cada línea dice, con palabras, cuánto entra al estante y a cuánto sale cada
- * unidad, y avisa si lo que se pagó ya no deja margen contra el precio de
- * venta. Es el momento de enterarse de que el proveedor subió el precio: no
- * cuando la venta ya salió a pérdida.
+ * Cada línea dice cuánto hay, a cuánto sale cada libra de esta compra y a
+ * cuánto queda el costo promedio. Solo COSTO (5-dic-2026): el precio de venta
+ * depende de la ganancia de cada presentación y se ve en Productos y en
+ * Existencias. Al registrar, lo que tiene ganancia % actualiza su precio solo.
  */
 class EntradaForm
 {
@@ -78,7 +78,7 @@ class EntradaForm
                         // las 00:00:00 de hoy la regla rechazaba la fecha de hoy
                         // (§9.H #32).
                         ->maxDate(fn (): string => Carbon::today()->endOfDay()->toDateTimeString())
-                        ->helperText('La de la factura del proveedor. Puede ser de ayer.'),
+                        ->hintIcon('heroicon-o-information-circle', tooltip: 'La de la factura del proveedor. Puede ser de ayer.'),
 
                     /*
                      * Del catálogo de proveedores (3-dic-2026): con texto
@@ -88,7 +88,10 @@ class EntradaForm
                      */
                     Select::make('proveedor_id')
                         ->label('Proveedor')
-                        ->placeholder('Buscá o creá el proveedor')
+                        // La cajera registra entradas pero no crea proveedores (5-dic-2026).
+                        ->placeholder(fn (): string => Auth::user()?->can('Create:Proveedor') === true
+                            ? 'Buscá o creá el proveedor'
+                            : 'Buscá el proveedor')
                         ->searchable()
                         ->preload()
                         ->options(fn (): array => Proveedor::query()->activos()->orderBy('nombre')->limit(200)->pluck('nombre', 'id')->all())
@@ -135,13 +138,13 @@ class EntradaForm
                     TextInput::make('notas')
                         ->label('Notas')
                         ->maxLength(1000)
-                        ->placeholder('Opcional: faltó un fardo, vino golpeado, se pagó al contado…')
+                        ->placeholder('Opcional')
                         ->columnSpanFull(),
                 ]),
 
             Section::make('Lo que llegó')
                 ->icon('heroicon-o-cube')
-                ->description('El costo va sin ISV si la tienda recupera el crédito fiscal de sus compras, y con ISV si no. Siempre igual: de eso depende el margen.')
+                ->description('Costo sin ISV si recuperás crédito fiscal; si no, con ISV.')
                 ->columnSpanFull()
                 ->schema([
                     View::make('filament.resources.entradas.escaner'),
@@ -155,9 +158,9 @@ class EntradaForm
                         ->addActionLabel('Agregar a mano')
                         ->reorderable(false)
                         ->table([
-                            TableColumn::make('Producto')->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
-                            TableColumn::make('Cantidad')->width('7rem')->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
-                            TableColumn::make('Costo de cada uno')->width('9.5rem')->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
+                            TableColumn::make('Producto')->alignment(Alignment::Start)->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
+                            TableColumn::make('Cantidad')->width('7rem')->alignment(Alignment::End)->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
+                            TableColumn::make('Costo c/u')->width('9.5rem')->alignment(Alignment::End)->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
                             TableColumn::make('Subtotal')->width('15rem')->alignment(Alignment::End)->verticalAlignment(VerticalAlignment::Start),
                         ])
                         ->schema([
@@ -176,7 +179,9 @@ class EntradaForm
                                     ->getSearchResultsUsing(fn (string $search): array => self::buscar($search))
                                     ->getOptionLabelUsing(fn (mixed $value): ?string => is_numeric($value) ? self::etiquetaDe((int) $value) : null)
                                     ->placeholder('Nombre o código de barras')
-                                    ->helperText(fn (Get $get): ?string => is_numeric($get('variante_id')) ? self::ayudaDeProducto((int) $get('variante_id')) : null)
+                                    ->helperText(fn (Get $get): ?HtmlString => is_numeric($get('variante_id'))
+                                        ? self::ayudaDeProducto((int) $get('variante_id'))
+                                        : null)
                                     // live: al elegir el quintal, la celda del subtotal ya
                                     // dice cuántas libras entran, y el costo se llena.
                                     ->live()
@@ -233,6 +238,16 @@ class EntradaForm
                         ->html()
                         ->columnSpanFull()
                         ->state(fn (Get $get): HtmlString => self::filaDeTotal($get('lineas'))),
+
+                    /*
+                     * 5-dic-2026, DECISIÓN de Mauricio: "el precio de venta se
+                     * recalcula en automático si es por porcentaje; si no, el
+                     * usuario lo cambia a mano. Más fácil y nos complicamos
+                     * menos". Ya no hay interruptor: lo dice y lo hace.
+                     */
+                    Text::make('Al registrar, los productos con ganancia % actualizan su precio solos. Los demás se cambian a mano.')
+                        ->color('gray')
+                        ->columnSpanFull(),
                 ]),
         ]);
     }
@@ -347,10 +362,14 @@ class EntradaForm
     }
 
     /**
-     * Debajo del producto: cuánto hay hoy y a cuánto se vende. Con eso a la
-     * vista se nota si el camión trajo de más o si el precio quedó viejo.
+     * Debajo del producto: cuánto hay y a cuánto está el costo hoy.
+     *
+     * 5-dic-2026: "solo el costo, no el de venta: se compra y muestra el
+     * ponderado; se vende por libra y cada presentación tiene su margen".
+     * La entrada es de COMPRA: el precio de venta se ve y se decide en
+     * Productos y en Existencias, no acá.
      */
-    public static function ayudaDeProducto(int $varianteId): ?string
+    public static function ayudaDeProducto(int $varianteId): ?HtmlString
     {
         $variante = self::cargar($varianteId);
 
@@ -358,19 +377,35 @@ class EntradaForm
             return null;
         }
 
-        $partes = [];
         $unidad = $variante->producto->unidad;
-        $hay = self::existenciaDe($variante);
+        $hoy = self::existenciaDe($variante);
 
-        if ($hay !== null && $unidad instanceof Unidad) {
-            $partes[] = 'Hay '.$unidad->enTexto($hay);
+        if ($hoy === null || ! $unidad instanceof Unidad) {
+            return null;
         }
 
-        if (Dinero::comparar($variante->precio_venta, '0') > 0) {
-            $partes[] = 'se vende a '.Dinero::formatear($variante->precio_venta);
+        $texto = 'Stock '.self::corta($unidad, $hoy['cantidad']);
+
+        if (Dinero::comparar($hoy['costo'], '0') > 0) {
+            $texto .= ' · Costo prom. '.Dinero::formatear($hoy['costo']).'/'.self::abreviatura($unidad);
         }
 
-        return $partes === [] ? null : implode(' · ', $partes);
+        return new HtmlString(e($texto));
+    }
+
+    /**
+     * "44 lb", "240 u": la cantidad con la abreviatura de su unidad.
+     */
+    private static function corta(Unidad $unidad, mixed $cantidad): string
+    {
+        return Cantidad::formatear($cantidad).' '.self::abreviatura($unidad);
+    }
+
+    private static function abreviatura(Unidad $unidad): string
+    {
+        $abreviatura = trim((string) $unidad->abreviatura);
+
+        return $abreviatura !== '' ? $abreviatura : mb_strtolower($unidad->nombre);
     }
 
     /**
@@ -391,10 +426,10 @@ class EntradaForm
     }
 
     /**
-     * El subtotal y, debajo, lo que de verdad entra al estante: "entran 100
-     * libras · L 8.50 por libra". El costo por libra es el que va al costo
-     * promedio; verlo antes de guardar ataja el error de dedo. Y si el costo
-     * ya no deja margen contra el precio de venta, lo dice en rojo.
+     * El subtotal y, debajo, el costo: lo que cuesta cada libra de esta
+     * compra y a cuánto queda el promedio ponderado con lo que ya había
+     * (§8.3 #7): «L 18.00/lb → prom. L 16.47/lb». Ver la libra antes de
+     * guardar ataja el error de dedo en el costo del quintal.
      */
     private static function celdaDeSubtotal(mixed $varianteId, mixed $cantidad, mixed $costo): HtmlString
     {
@@ -404,124 +439,91 @@ class EntradaForm
         $html = '<div class="w-full space-y-1 text-right leading-tight">'
             .'<div class="text-base font-semibold tabular-nums">'.e($subtotal).'</div>';
 
-        if ($variante instanceof Variante) {
-            $detalle = self::detalleDeLinea($variante, $cantidad, $costo);
+        $detalle = $variante instanceof Variante ? self::detalleDeCosto($variante, $cantidad, $costo) : null;
 
-            if ($detalle !== null) {
-                $html .= '<div class="text-xs text-gray-500 dark:text-gray-400">'.e($detalle).'</div>';
-            }
-
-            $margen = self::margenDe($variante, $costo);
-
-            if ($margen !== null) {
-                $html .= Dinero::comparar($margen, '0') <= 0
-                    ? '<div class="text-xs font-semibold text-danger-600 dark:text-danger-400">Cuesta más de lo que se vende</div>'
-                    : '<div class="text-xs text-gray-500 dark:text-gray-400">margen '.e(self::porcentaje($margen)).'</div>';
-            }
+        if ($detalle !== null) {
+            $html .= '<div class="whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">'.e($detalle).'</div>';
         }
 
         return new HtmlString($html.'</div>');
     }
 
-    private static function detalleDeLinea(Variante $variante, mixed $cantidad, mixed $costo): ?string
+    /**
+     * «L 18.00/lb → prom. L 16.47/lb», «L 12.50/u», «→ prom. L 45.00/u» o
+     * «sin inventario». Null si no hay nada que agregar al subtotal.
+     */
+    private static function detalleDeCosto(Variante $variante, mixed $cantidad, mixed $costo): ?string
     {
         if (! $variante->varianteDeExistencia()->controla_existencia) {
-            return 'no lleva inventario: no suma existencia';
+            return 'sin inventario';
         }
 
         $unidad = $variante->producto->unidad;
 
-        if (! $unidad instanceof Unidad || Dinero::comparar($cantidad ?? 0, '0') <= 0) {
+        if (! $unidad instanceof Unidad || Dinero::comparar($costo ?? 0, '0') <= 0) {
             return null;
         }
 
+        $abreviatura = self::abreviatura($unidad);
         $factor = $variante->variante_base_id !== null ? $variante->factor_base : '1';
-        $entran = $unidad->enTexto(Dinero::multiplicar($cantidad, $factor));
-        $texto = (str_starts_with($entran, '1 ') ? 'entra ' : 'entran ').$entran;
+        $porUnidad = Dinero::dividir($costo, $factor);
+        $entran = Dinero::multiplicar(Dinero::comparar($cantidad ?? 0, '0') > 0 ? $cantidad : '0', $factor);
+        $promedio = self::costoDespuesDeEntrar($variante->varianteDeExistencia(), $entran, $porUnidad);
 
-        if ($variante->variante_base_id !== null && Dinero::comparar($costo ?? 0, '0') > 0) {
-            $texto .= ' · '.Dinero::formatearCosto(Dinero::dividir($costo, $factor)).' por '.mb_strtolower($unidad->nombre);
+        $partes = [];
+
+        // De un empaque se dice lo que sale cada libra: el costo del quintal
+        // no se compara de un vistazo con el de la libra.
+        if ($variante->variante_base_id !== null) {
+            $partes[] = Dinero::formatear($porUnidad).'/'.$abreviatura;
         }
 
-        /*
-         * Precio sugerido (3-dic-2026): si con este costo la ganancia
-         * configurada pide un precio más alto que el del estante, se dice
-         * acá, mientras se registra. Se aplica después en Existencias.
-         */
-        $base = $variante->varianteDeExistencia();
-        // La base viene cargada con lo justo: el producto es el mismo.
-        $base->setRelation('producto', $variante->producto);
-
-        if (Dinero::comparar($costo ?? 0, '0') > 0) {
-            $sugerido = app(PrecioSugeridoService::class)->sugerido($base, Dinero::dividir($costo, $factor));
-
-            if ($sugerido !== null && Dinero::comparar($base->precio_venta, $sugerido) < 0) {
-                $texto .= ' · precio sugerido '.Dinero::formatear($sugerido);
-            }
+        if (Dinero::redondear($promedio) !== Dinero::redondear($porUnidad)) {
+            $partes[] = 'prom. '.Dinero::formatear($promedio).'/'.$abreviatura;
         }
 
-        return $texto;
+        return $partes === [] ? null : implode(' → ', $partes);
     }
 
     /**
-     * Margen del costo contra el precio de venta SIN ISV de la misma
-     * presentación (el 15 % es del SAR, no de la tienda). Si la presentación
-     * no tiene precio —el quintal que no se vende entero—, se compara por
-     * unidad contra el precio de la base. Null si no hay contra qué comparar.
+     * El costo promedio ponderado que deja esta entrada (§8.3 #7): lo que hay
+     * a su costo más lo que entra a su costo. Sin existencia previa, el costo
+     * de esta compra.
      */
-    private static function margenDe(Variante $variante, mixed $costo): ?string
+    private static function costoDespuesDeEntrar(Variante $base, string $entran, string $costoUnidad): string
     {
-        if (Dinero::comparar($costo ?? 0, '0') <= 0) {
-            return null;
+        if (! $base->controla_existencia || Dinero::comparar($entran, '0') <= 0) {
+            return $costoUnidad;
         }
 
-        $precio = $variante->precio_venta;
-        $tasa = $variante->tasa_isv;
-        $costoComparable = $costo;
-        $base = $variante->base;
+        $tiendaId = Tienda::query()->activas()->orderBy('id')->value('id');
+        $fila = is_numeric($tiendaId)
+            ? Existencia::query()->where('tienda_id', $tiendaId)->where('variante_id', $base->id)->first(['cantidad', 'costo_promedio'])
+            : null;
 
-        if (Dinero::comparar($precio, '0') <= 0 && $base instanceof Variante && Dinero::comparar($base->precio_venta, '0') > 0) {
-            $precio = $base->precio_venta;
-            $tasa = $base->tasa_isv;
-            $costoComparable = Dinero::dividir($costo, $variante->factor_base);
+        if (! $fila instanceof Existencia || Dinero::comparar($fila->cantidad, '0') <= 0 || Dinero::comparar($fila->costo_promedio, '0') <= 0) {
+            return $costoUnidad;
         }
 
-        if (Dinero::comparar($precio, '0') <= 0) {
-            return null;
-        }
+        $valor = Dinero::sumar(Dinero::multiplicar($fila->cantidad, $fila->costo_promedio), Dinero::multiplicar($entran, $costoUnidad));
 
-        $sinIsv = Dinero::dividir($precio, Dinero::sumar('1', $tasa));
-
-        return Dinero::dividir(Dinero::restar($sinIsv, $costoComparable), $sinIsv);
+        return Dinero::dividir($valor, Dinero::sumar($fila->cantidad, $entran));
     }
 
     private static function filaDeTotal(mixed $lineas): HtmlString
     {
         $productos = 0;
-        $aPerdida = 0;
 
         foreach (is_array($lineas) ? $lineas : [] as $linea) {
-            if (! is_array($linea) || ! is_numeric($linea['variante_id'] ?? null)) {
-                continue;
-            }
-
-            $productos++;
-            $variante = self::cargar((int) $linea['variante_id']);
-            $margen = $variante instanceof Variante ? self::margenDe($variante, $linea['costo_unitario'] ?? null) : null;
-
-            if ($margen !== null && Dinero::comparar($margen, '0') <= 0) {
-                $aPerdida++;
+            if (is_array($linea) && is_numeric($linea['variante_id'] ?? null)) {
+                $productos++;
             }
         }
 
         $cuantos = $productos === 1 ? '1 producto' : $productos.' productos';
-        $alerta = $aPerdida === 0 ? '' : '<span class="text-sm font-semibold text-danger-600 dark:text-danger-400">'
-            .($aPerdida === 1 ? '1 cuesta más de lo que se vende' : $aPerdida.' cuestan más de lo que se venden')
-            .' · revisá el precio</span>';
 
         return new HtmlString(
             '<div class="flex w-full flex-wrap items-baseline justify-end gap-x-4 gap-y-1 border-t border-gray-200 pt-4 dark:border-white/10">'
-            .$alerta
             .'<span class="text-sm text-gray-500 dark:text-gray-400">'.e($cuantos).' · Total de la entrada</span>'
             .'<span class="text-2xl font-bold tabular-nums text-primary-600 dark:text-primary-400">'.e(self::total($lineas)).'</span>'
             .'</div>'
@@ -542,9 +544,8 @@ class EntradaForm
             ->with([
                 'producto:id,nombre,unidad_id,categoria_id,ganancia,controla_vencimiento',
                 'producto.unidad:id,nombre,abreviatura',
-                // La ganancia de la categoría, para el precio sugerido (3-dic-2026).
-                'producto.categoria:id,ganancia',
-                'base:id,controla_existencia,precio_venta,tasa_isv',
+                // Con su ganancia: la libra al 20 %, el quintal al 15 (5-dic-2026).
+                'base:id,variante_base_id,controla_existencia,precio_venta,tasa_isv,ganancia',
             ])
             ->find($varianteId));
     }
@@ -561,7 +562,13 @@ class EntradaForm
         return (bool) self::cargar((int) $varianteId)?->producto->controla_vencimiento;
     }
 
-    private static function existenciaDe(Variante $variante): ?string
+    /**
+     * Lo que hay hoy de la base y a qué costo promedio. Null si no lleva
+     * inventario.
+     *
+     * @return array{cantidad: string, costo: string}|null
+     */
+    private static function existenciaDe(Variante $variante): ?array
     {
         $tiendaId = Tienda::query()->activas()->orderBy('id')->value('id');
 
@@ -569,19 +576,14 @@ class EntradaForm
             return null;
         }
 
-        $cantidad = Existencia::query()
+        $fila = Existencia::query()
             ->where('tienda_id', $tiendaId)
             ->where('variante_id', $variante->varianteDeExistencia()->id)
-            ->value('cantidad');
+            ->first(['cantidad', 'costo_promedio']);
 
-        return is_string($cantidad) ? $cantidad : '0';
-    }
-
-    private static function porcentaje(string $fraccion): string
-    {
-        $valor = Dinero::redondear(Dinero::multiplicar($fraccion, '100'), 1);
-
-        return rtrim(rtrim($valor, '0'), '.').' %';
+        return $fila instanceof Existencia
+            ? ['cantidad' => (string) $fila->cantidad, 'costo' => (string) $fila->costo_promedio]
+            : ['cantidad' => '0', 'costo' => '0'];
     }
 
     private static function total(mixed $lineas): string

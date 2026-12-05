@@ -84,6 +84,9 @@
     @if ($venta->cliente_nombre)
         <div class="fila"><span>Cliente</span><span>{{ Corte::recortar($venta->cliente_nombre, 22) }}</span></div>
     @endif
+    @if ($venta->cliente_dni && ! $venta->cliente_rtn)
+        <div class="fila"><span>Identidad</span><span>{{ $venta->cliente_dni }}</span></div>
+    @endif
     @if ($venta->cliente_rtn)
         <div class="fila"><span>RTN</span><span>{{ $venta->cliente_rtn }}</span></div>
     @endif

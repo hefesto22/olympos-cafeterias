@@ -8,6 +8,7 @@ use App\Enums\ModoVenta;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
@@ -35,6 +36,7 @@ use Illuminate\Support\Carbon;
  * @property bool $cai_activo
  * @property bool $factura_a_pedido
  * @property int $ancho_ticket
+ * @property bool $imprimir_al_cobrar Abre la impresión del ticket al cobrar (5-dic-2026)
  * @property ModoVenta $modo_venta
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -64,6 +66,7 @@ class Tienda extends Model
         'cai_activo',
         'factura_a_pedido',
         'ancho_ticket',
+        'imprimir_al_cobrar',
         'modo_venta',
     ];
 
@@ -94,10 +97,29 @@ class Tienda extends Model
             'cai_activo'                    => 'boolean',
             'factura_a_pedido'              => 'boolean',
             'ancho_ticket'                  => 'integer',
+            'imprimir_al_cobrar'            => 'boolean',
             'modo_venta'                    => ModoVenta::class,
             // decimal:2 devuelve string — §8.3 #1 prohíbe float para dinero.
             'redondeo_efectivo' => 'decimal:2',
         ];
+    }
+
+    /**
+     * Toda tienda nace con su "Caja 1" (5-dic-2026): sin caja no hay turno.
+     */
+    protected static function booted(): void
+    {
+        static::created(function (Tienda $tienda): void {
+            $tienda->cajas()->create(['nombre' => 'Caja 1']);
+        });
+    }
+
+    /**
+     * @return HasMany<Caja, $this>
+     */
+    public function cajas(): HasMany
+    {
+        return $this->hasMany(Caja::class);
     }
 
     /**
