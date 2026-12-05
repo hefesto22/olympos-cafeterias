@@ -19,7 +19,7 @@
   <!-- worker.cmd siempre sale con 1: se levanta otra vez a los 10 s. -->
   <onfailure action="restart" delay="10 sec"/>
   <resetfailure>1 hour</resetfailure>
-  <stoptimeout>30 sec</stoptimeout>
+  <stoptimeout>5 sec</stoptimeout>
 
   <logpath>C:\olympo\logs</logpath>
   <log mode="roll-by-size">

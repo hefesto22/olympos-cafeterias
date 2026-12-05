@@ -166,9 +166,21 @@ opcache.memory_consumption = 192
 opcache.interned_strings_buffer = 16
 opcache.max_accelerated_files = 20000
 opcache.validate_timestamps = 1
-opcache.revalidate_freq = 2
+opcache.revalidate_freq = 60
 "@
     Add-Content -Path $ini -Value $bloque -Encoding ASCII
+}
+
+# Windows Defender revisa cada archivo que PHP, Apache y PostgreSQL abren:
+# excluir sus carpetas hace el sistema y las actualizaciones bastante más
+# rápidos (5-dic-2026).
+try {
+    Add-MpPreference -ExclusionPath $Olympo, $PgDir -ErrorAction Stop
+    Add-MpPreference -ExclusionProcess $PhpExe, $HttpdExe, "$PgBin\postgres.exe" -ErrorAction Stop
+    Ok 'Defender no revisa las carpetas del sistema'
+}
+catch {
+    Aviso "No pude agregar las exclusiones de Defender: $($_.Exception.Message)"
 }
 
 # Lo que la app necesita sí o sí (composer.lock + bcmath para el dinero).

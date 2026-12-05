@@ -118,7 +118,7 @@ ok 'Subido (en el VPS quedan las 3 versiones más nuevas)'
 
 printf '\n\033[32m════════════════════════════════════════════════════════════\033[0m\n'
 printf '\033[32m PUBLICADA:\033[0m %s\n' "$VERSION"
-printf ' Cada tienda la baja en menos de 30 minutos y la instala de noche\n'
+printf ' Cada tienda la baja en menos de 10 minutos y la instala de noche\n'
 printf ' (9 p. m. a 6 a. m.) o al prender la PC, sin turno de caja abierto.\n'
 printf ' Para instalarla ya en una tienda (sin turno abierto), en esa PC:\n'
 printf '   powershell -ExecutionPolicy Bypass -File C:\\olympo\\kit\\actualizador.ps1 -Ahora\n\n'

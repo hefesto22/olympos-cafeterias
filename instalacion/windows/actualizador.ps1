@@ -198,7 +198,7 @@ if ($Configurar) {
     $alPrender = New-ScheduledTaskTrigger -AtStartup
     # Dos minutos después de prender: que la red y PostgreSQL ya estén arriba.
     $alPrender.Delay = 'PT2M'
-    $cadaMedia = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 30)
+    $cadaMedia = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 10)
     $quien = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $ajustes = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
         -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
