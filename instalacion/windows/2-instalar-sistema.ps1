@@ -2,7 +2,8 @@
 #  PASO 2 de 3 — Instala Olympo POS en C:\olympo\app y lo deja corriendo.
 #
 #  Pregunta los datos de la tienda y del primer usuario, arma el .env, crea
-#  las tablas, siembra el perfil de abarrotería y deja programado:
+#  las tablas, siembra el perfil de abarrotería, crea los usuarios de prueba
+#  si se piden (usuarios-prueba.ps1) y deja programado:
 #    · OlympoCola        → servicio que procesa los trabajos en segundo plano
 #    · Olympo - Programador → cada minuto (php artisan schedule:run)
 #    · Olympo - Respaldo    → 1:00 p. m. y 7:30 p. m. (y al prender, si no corrió)
@@ -84,6 +85,10 @@ while ($true) {
         break
     }
 }
+
+Write-Host ''
+$respuesta = (Read-Host '    ¿Crear usuarios de prueba (1 administrador y 2 cajeros)? [s/N]').Trim().ToLower()
+$conUsuariosDePrueba = ($respuesta -eq 's' -or $respuesta -eq 'si' -or $respuesta -eq 'sí')
 
 $ip = IP-Local
 if ($null -eq $ip) {
@@ -191,3 +196,8 @@ Write-Host " Usuario:         $adminCorreo"
 Write-Host ''
 Write-Host ' Siguiente: en la sesión de Windows de la CAJA, correr 3-caja.ps1'
 Write-Host ''
+
+# Al final, para que la clave quede a la vista (5-dic-2026).
+if ($conUsuariosDePrueba) {
+    & "$PSScriptRoot\usuarios-prueba.ps1"
+}

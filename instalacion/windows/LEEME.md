@@ -51,7 +51,7 @@ cd C:\olympo-kit
 powershell -ExecutionPolicy Bypass -File .\2-instalar-sistema.ps1
 ```
 
-Pregunta el nombre de la tienda, RTN, teléfono, dirección y el **primer usuario** (el tuyo de administrador). Al final dice las direcciones:
+Pregunta el nombre de la tienda, RTN, teléfono, dirección, el **primer usuario** (el tuyo de administrador) y si querés **usuarios de prueba**. Al final dice las direcciones:
 
 - En la caja: `http://localhost`
 - En los celulares (conectados al Wi-Fi de la tienda): `http://LA-IP`
@@ -63,6 +63,24 @@ powershell -ExecutionPolicy Bypass -File C:\olympo-kit\3-caja.ps1
 ```
 
 Pide elegir la impresora térmica de una lista. Deja el acceso **Olympo Caja** en el escritorio y en el arranque de Windows: Chrome en ventana propia que imprime el ticket directo, sin preguntar.
+
+### Usuarios de prueba
+
+Un administrador y dos cajeros, con la misma clave, para probar los roles antes de abrir:
+
+| Correo | Rol |
+|---|---|
+| `administrador@prueba.test` | Administrador |
+| `cajero1@prueba.test` | Cajera |
+| `cajero2@prueba.test` | Cajera |
+
+La clave sale en pantalla al final del paso 2 y queda en `C:\olympo\claves.txt` (`USUARIOS_PRUEBA`). Si dijiste que no, o en una PC ya instalada:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\olympo\kit\usuarios-prueba.ps1
+```
+
+Correrlo otra vez les pone una clave nueva. Para que los dos cajeros cobren al mismo tiempo, agregá **Caja 2** en Configuración → Cajas.
 
 ## 3. Antes de irte
 
@@ -76,6 +94,7 @@ Pide elegir la impresora térmica de una lista. Deja el acceso **Olympo Caja** e
 - [ ] En un celular: `http://LA-IP` → iniciar sesión → *Agregar a pantalla de inicio*.
 - [ ] Apagar y prender la PC: tiene que abrir sola en la pantalla de venta.
 - [ ] `salud.ps1` dice **TODO BIEN**.
+- [ ] Si creaste usuarios de prueba, **desactivarlos**: `powershell -ExecutionPolicy Bypass -File C:\olympo\kit\usuarios-prueba.ps1 -Desactivar`. No se borran (sus ventas de prueba apuntan a ellos): solo dejan de poder entrar.
 - [ ] Copiar `C:\olympo\claves.txt` a tu gestor de contraseñas.
 
 ## Día a día
