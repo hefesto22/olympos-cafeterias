@@ -17,6 +17,11 @@ enum FormaPago: string
     // 5-dic-2026: tarjeta o celular acercado a la terminal (NFC).
     case SinContacto = 'sin_contacto';
     case Transferencia = 'transferencia';
+    /*
+     * 5-dic-2026: fiado. No es dinero que entra: sube el saldo del cliente
+     * (App\Services\Credito\CreditoService) y no va al arqueo.
+     */
+    case Credito = 'credito';
     case Otro = 'otro';
 
     public function etiqueta(): string
@@ -26,6 +31,7 @@ enum FormaPago: string
             self::Tarjeta       => 'Tarjeta',
             self::SinContacto   => 'Sin contacto',
             self::Transferencia => 'Transferencia',
+            self::Credito       => 'Crédito',
             self::Otro          => 'Otro',
         };
     }

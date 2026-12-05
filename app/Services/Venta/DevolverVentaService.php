@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Models\Variante;
 use App\Models\Venta;
 use App\Models\VentaLinea;
+use App\Services\Credito\CreditoService;
 use App\Services\Inventario\KardexService;
 use App\Support\Cantidad;
 use App\Support\DiaDeCaja;
@@ -57,6 +58,7 @@ final class DevolverVentaService
         private readonly KardexService $kardex,
         private readonly SiguienteCorrelativoService $correlativos,
         private readonly AsignarNumeroFiscalService $numerosFiscales,
+        private readonly CreditoService $credito,
     ) {}
 
     /**
@@ -148,6 +150,13 @@ final class DevolverVentaService
                     $total = Dinero::sumar($total, $montos[$lineaId]['total']);
                 }
 
+                /*
+                 * FIADO (5-dic-2026): lo que de esta venta se fió y todavía
+                 * no se devolvió baja el saldo del cliente; solo el resto
+                 * sale en efectivo. Ese dinero nunca entró a la caja.
+                 */
+                $aCredito = $this->aCreditoDe($venta, Dinero::redondear($total));
+
                 $numero = $this->correlativos->tomar($tienda, TipoCorrelativo::Devolucion);
 
                 // Nota de crédito solo si la venta fue con factura (§8.5).
@@ -173,6 +182,7 @@ final class DevolverVentaService
                     'base_imponible'   => Dinero::redondear($base),
                     'isv'              => Dinero::redondear($isv),
                     'total'            => Dinero::redondear($total),
+                    'a_credito'        => $aCredito,
                     'cai_id'           => $cai?->id,
                     'numero_fiscal'    => $numeroFiscal,
                     'cai_codigo'       => $cai?->codigo,
@@ -215,6 +225,8 @@ final class DevolverVentaService
 
                 $devolucion->update(['costo_repuesto' => Dinero::redondear($costoRepuesto)]);
 
+                $this->credito->devolucion($devolucion, $venta, $aCredito, $usuario);
+
                 return $devolucion->refresh();
             });
         } catch (QueryException $e) {
@@ -229,6 +241,29 @@ final class DevolverVentaService
 
             throw $e;
         }
+    }
+
+    /**
+     * Cuánto de esta devolución baja el saldo de crédito (5-dic-2026): lo
+     * fiado de la venta menos lo que otras devoluciones ya bajaron, hasta el
+     * total de esta.
+     */
+    private function aCreditoDe(Venta $venta, string $total): string
+    {
+        $fiado = CreditoService::alCreditoDe($venta);
+
+        if (Dinero::esCero($fiado)) {
+            return Dinero::redondear(0);
+        }
+
+        $yaBajado = (string) $venta->devoluciones()->sum('a_credito');
+        $disponible = Dinero::restar($fiado, $yaBajado);
+
+        if (Dinero::comparar($disponible, '0') <= 0) {
+            return Dinero::redondear(0);
+        }
+
+        return Dinero::redondear(Dinero::comparar($disponible, $total) < 0 ? $disponible : $total);
     }
 
     /**

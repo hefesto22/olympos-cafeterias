@@ -19,6 +19,7 @@ declare(strict_types=1);
 | /horizon, etc.) las gestiona Filament automáticamente.
 */
 
+use App\Http\Controllers\AbonoController;
 use App\Http\Controllers\CatalogoPublicoController;
 use App\Http\Controllers\CorteDeCajaController;
 use App\Http\Controllers\DevolucionController;
@@ -76,3 +77,11 @@ Route::middleware('auth')
 Route::middleware('auth')
     ->get('/devolucion/{devolucion}', [DevolucionController::class, 'mostrar'])
     ->name('venta.devolucion');
+
+/*
+ * Recibo de abono a una cuenta de crédito (5-dic-2026). Mismo criterio que
+ * el ticket.
+ */
+Route::middleware('auth')
+    ->get('/abono/{abono}', [AbonoController::class, 'mostrar'])
+    ->name('credito.abono');

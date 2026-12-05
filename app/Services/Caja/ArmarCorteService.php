@@ -69,10 +69,15 @@ final class ArmarCorteService
                 FormaPago::Tarjeta->value       => Dinero::redondear($sesion->total_tarjeta),
                 FormaPago::SinContacto->value   => Dinero::redondear($sesion->total_sin_contacto),
                 FormaPago::Transferencia->value => Dinero::redondear($sesion->total_transferencia),
+                FormaPago::Credito->value       => Dinero::redondear($sesion->total_credito ?? '0'),
                 FormaPago::Otro->value          => Dinero::redondear($sesion->total_otro),
             ],
 
-            // Fondo + ventas en efectivo − devoluciones. Es contra ESTE número que se cuenta.
+            // Abonos a crédito (5-dic-2026): el efectivo entra al arqueo.
+            'abonosEfectivo' => Dinero::redondear($sesion->total_abonos_efectivo ?? '0'),
+            'abonosOtros'    => Dinero::redondear($sesion->total_abonos_otros ?? '0'),
+
+            // Fondo + ventas en efectivo + abonos en efectivo − devoluciones. Es contra ESTE número que se cuenta.
             'esperado'   => $sesion->efectivoEsperado(),
             'contado'    => Dinero::redondear($sesion->monto_contado ?? 0),
             'diferencia' => Dinero::redondear($sesion->diferencia ?? 0),

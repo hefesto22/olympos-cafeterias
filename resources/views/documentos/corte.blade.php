@@ -120,6 +120,12 @@
     <div class="fila"><span>Sin contacto</span><span>{{ number_format((float) $formas['sin_contacto'], 2) }}</span></div>
     <div class="fila"><span>Transferencia</span><span>{{ number_format((float) $formas['transferencia'], 2) }}</span></div>
 
+    @if (! Dinero::esCero($formas['credito']))
+        <div class="fila"><span>Fiado (crédito)</span><span>{{ number_format((float) $formas['credito'], 2) }}</span></div>
+    @endif
+    @if (! Dinero::esCero($abonosOtros))
+        <div class="fila"><span>Abonos transf./depósito</span><span>{{ number_format((float) $abonosOtros, 2) }}</span></div>
+    @endif
     @if (! Dinero::esCero($formas['otro']))
         <div class="fila"><span>Otro</span><span>{{ number_format((float) $formas['otro'], 2) }}</span></div>
     @endif
@@ -129,6 +135,9 @@
 
     <div class="fila"><span>Fondo inicial</span><span>{{ number_format((float) $sesion->monto_apertura, 2) }}</span></div>
     <div class="fila"><span>Ventas en efectivo</span><span>{{ number_format((float) $formas['efectivo'], 2) }}</span></div>
+    @if (! Dinero::esCero($abonosEfectivo))
+        <div class="fila"><span>Abonos en efectivo</span><span>{{ number_format((float) $abonosEfectivo, 2) }}</span></div>
+    @endif
     @if (($devoluciones ?? 0) > 0)
         <div class="fila"><span>Devoluciones ({{ $devoluciones }})</span><span>-{{ number_format((float) $totalDevuelto, 2) }}</span></div>
     @endif

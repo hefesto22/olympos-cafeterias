@@ -14,6 +14,7 @@ use App\Filament\Resources\Cais\CaiResource;
 use App\Filament\Resources\Cajas\CajaResource;
 use App\Filament\Resources\Categorias\CategoriaResource;
 use App\Filament\Resources\Clientes\ClienteResource;
+use App\Filament\Resources\Creditos\CreditoResource;
 use App\Filament\Resources\Devoluciones\DevolucionResource;
 use App\Filament\Resources\Entradas\EntradaResource;
 use App\Filament\Resources\Existencias\ExistenciaResource;
@@ -99,6 +100,10 @@ function generarPermisos(): void
         ...Permisos::gestionTotal('Caja'),
         Permisos::anularGasto(),
         ...Permisos::gestionTotal('Activity'),
+        // 5-dic-2026: fiado y abonos.
+        Permisos::verCredito(),
+        Permisos::abonarCredito(),
+        Permisos::anularAbono(),
     ];
 
     foreach (array_unique($claves) as $clave) {
@@ -355,6 +360,28 @@ it('la cajera tampoco ve marcas ni cajas', function (): void {
 });
 
 // ── La dueña ──────────────────────────────────────────────────────────────
+
+it('la cajera ve los créditos y recibe abonos, pero no los anula (5-dic-2026)', function (): void {
+    $cajera = unUsuarioCon(Rol::Cajera);
+
+    expect($cajera->can(Permisos::verCredito()))->toBeTrue()
+        ->and($cajera->can(Permisos::abonarCredito()))->toBeTrue()
+        ->and($cajera->can(Permisos::anularAbono()))->toBeFalse();
+
+    $this->actingAs($cajera);
+    expect(CreditoResource::canViewAny())->toBeTrue();
+});
+
+it('el administrador y la dueña anulan abonos (5-dic-2026)', function (): void {
+    expect(unUsuarioCon(Rol::Administrador)->can(Permisos::anularAbono()))->toBeTrue()
+        ->and(unUsuarioCon(Rol::Duena)->can(Permisos::anularAbono()))->toBeTrue();
+});
+
+it('un usuario sin rol no ve los créditos', function (): void {
+    $this->actingAs(User::factory()->create());
+
+    expect(CreditoResource::canViewAny())->toBeFalse();
+});
 
 it('la dueña ve todo lo que la cajera, y además el dinero desde arriba', function (): void {
     $this->actingAs(unUsuarioCon(Rol::Duena));

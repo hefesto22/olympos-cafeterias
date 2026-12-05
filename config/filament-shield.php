@@ -4,6 +4,7 @@ declare(strict_types=1);
 use App\Filament\Pages\ActualizacionPage;
 use App\Filament\Pages\Escritorio;
 use App\Filament\Pages\TipoDeNegocioPage;
+use App\Filament\Resources\Creditos\CreditoResource;
 use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
 use Filament\Widgets\AccountWidget;
 use Filament\Widgets\FilamentInfoWidget;
@@ -194,7 +195,12 @@ return [
             ],
         ],
         'exclude' => [
-            //
+            /*
+             * Créditos (5-dic-2026) muestra clientes, pero lo controlan sus
+             * propios permisos (Ver:Credito, Abonar:Credito, Anular:Abono),
+             * no los de editar clientes.
+             */
+            CreditoResource::class,
         ],
     ],
 
@@ -285,6 +291,12 @@ return [
         // Contar un turno que se cerró solo a las 11:59 p. m. (4-dic-2026).
         // Quien lo abrió puede contarlo siempre; con esto, también la dueña.
         'Revisar:CajaSesion' => 'Administrar todas las cajas: ver sus ventas y cortes, contar y cerrar turnos ajenos',
+
+        // Venta al crédito y abonos (5-dic-2026). La cajera fía y recibe
+        // abonos; anular un abono es del administrador y de la dueña.
+        'Ver:Credito'    => 'Ver las cuentas de crédito y su estado de cuenta',
+        'Abonar:Credito' => 'Recibir abonos a una cuenta de crédito',
+        'Anular:Abono'   => 'Anular un abono (vuelve a subir lo que debe el cliente)',
     ],
 
     /*

@@ -102,6 +102,11 @@ class RolesDeCafeteriaSeeder extends Seeder
              * y no ve la pantalla de existencias (margen y costo de todo).
              */
             ...Permisos::deRecurso('Entrada', ['viewAny', 'view', 'create']),
+
+            // Fiado y abonos (5-dic-2026): la cajera fía sin límite a quien
+            // da identidad o RTN, y recibe los abonos en el mostrador.
+            Permisos::verCredito(),
+            Permisos::abonarCredito(),
         ];
     }
 
@@ -130,6 +135,9 @@ class RolesDeCafeteriaSeeder extends Seeder
             ...Permisos::gestionTotal('Unidad'),
 
             // El inventario completo.
+            Permisos::verCredito(),
+            Permisos::abonarCredito(),
+            Permisos::anularAbono(),
             Permisos::anularEntrada(),
             ...Permisos::gestion('Proveedor'),
             ...Permisos::soloLectura('Existencia'),
@@ -212,6 +220,9 @@ class RolesDeCafeteriaSeeder extends Seeder
 
             // Gastos: se registran y se anulan con motivo, como todo dinero.
             ...Permisos::deRecurso('Gasto', ['viewAny', 'view', 'create']),
+            Permisos::verCredito(),
+            Permisos::abonarCredito(),
+            Permisos::anularAbono(),
             Permisos::anularGasto(),
         ];
     }

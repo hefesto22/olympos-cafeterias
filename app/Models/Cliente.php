@@ -20,6 +20,8 @@ use Illuminate\Support\Carbon;
  * @property int $id
  * @property string $nombre
  * @property string|null $rtn
+ * @property string|null $dni Identidad, 13 dígitos (5-dic-2026)
+ * @property string $saldo_credito Lo que debe (5-dic-2026). Materializado
  * @property string|null $telefono
  * @property string|null $correo
  * @property string|null $notas
@@ -34,14 +36,14 @@ class Cliente extends Model
     protected $table = 'clientes';
 
     /** @var list<string> */
-    protected $fillable = ['nombre', 'rtn', 'telefono', 'correo', 'notas', 'activo'];
+    protected $fillable = ['nombre', 'rtn', 'dni', 'telefono', 'correo', 'notas', 'activo'];
 
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
-        return ['activo' => 'boolean'];
+        return ['activo' => 'boolean', 'saldo_credito' => 'decimal:2'];
     }
 
     /**
@@ -80,6 +82,66 @@ class Cliente extends Model
         }
 
         return (new RTN($this->rtn))->formateado();
+    }
+
+    /**
+     * La identidad en 13 dígitos o null (5-dic-2026). Igual que el RTN: se
+     * teclea con guiones y se guarda limpia.
+     */
+    public static function normalizarDni(?string $dni): ?string
+    {
+        $limpio = preg_replace('/\D/', '', (string) $dni) ?? '';
+
+        return $limpio === '' ? null : $limpio;
+    }
+
+    public static function dniEsValido(?string $dni): bool
+    {
+        return preg_match('/^\d{13}$/', (string) self::normalizarDni($dni)) === 1;
+    }
+
+    /**
+     * "0801-1990-12345" — como viene impresa en la tarjeta de identidad.
+     */
+    public static function formatearDni(string $dni): string
+    {
+        return substr($dni, 0, 4).'-'.substr($dni, 4, 4).'-'.substr($dni, 8);
+    }
+
+    /**
+     * Lo que identifica al cliente en papel: el RTN o la identidad.
+     */
+    public function identificacion(): ?string
+    {
+        if ($this->rtn !== null) {
+            return 'RTN '.$this->rtnFormateado();
+        }
+
+        return $this->dni !== null ? 'Identidad '.self::formatearDni($this->dni) : null;
+    }
+
+    /**
+     * Para fiar hace falta identidad o RTN (5-dic-2026).
+     */
+    public function puedeComprarAlCredito(): bool
+    {
+        return ($this->rtn !== null || $this->dni !== null) && trim($this->nombre) !== '';
+    }
+
+    /**
+     * @return HasMany<MovimientoCredito, $this>
+     */
+    public function movimientosCredito(): HasMany
+    {
+        return $this->hasMany(MovimientoCredito::class);
+    }
+
+    /**
+     * @return HasMany<AbonoCredito, $this>
+     */
+    public function abonos(): HasMany
+    {
+        return $this->hasMany(AbonoCredito::class);
     }
 
     /**

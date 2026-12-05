@@ -214,6 +214,18 @@
         <div class="fila b"><span>Vuelto</span><span>{{ number_format((float) $vuelto, 2) }}</span></div>
     @endif
 
+    @if ($fiado !== null)
+        {{-- FIADO (5-dic-2026): cómo quedó la cuenta y la firma de quien se
+             lleva la mercadería. El saldo es el de ESTA venta: reimprimir
+             dice lo mismo. --}}
+        <div class="sep"></div>
+        @if ($fiado['saldo'] !== null)
+            <div class="fila b"><span>Saldo de su cuenta</span><span>L {{ number_format((float) $fiado['saldo'], 2) }}</span></div>
+        @endif
+        <div style="margin-top: 10mm; border-top: 1px solid #000;"></div>
+        <div class="c legal">Firma de quien recibe al crédito</div>
+    @endif
+
     <div class="sep"></div>
 
     @if ($esTicketInterno)

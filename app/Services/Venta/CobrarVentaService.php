@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Venta;
 
 use App\Domain\Exceptions\CajaException;
+use App\Domain\Exceptions\CreditoException;
 use App\Domain\Exceptions\VentaException;
 use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
@@ -22,6 +23,7 @@ use App\Models\Variante;
 use App\Models\Venta;
 use App\Models\VentaLinea;
 use App\Models\VentaLineaModificador;
+use App\Services\Credito\CreditoService;
 use App\Services\Inventario\KardexService;
 use App\Support\DiaDeCaja;
 use App\Support\Dinero;
@@ -61,6 +63,7 @@ final class CobrarVentaService
         private readonly SiguienteCorrelativoService $correlativos,
         private readonly AsignarNumeroFiscalService $numerosFiscales,
         private readonly KardexService $kardex,
+        private readonly CreditoService $credito,
     ) {}
 
     /**
@@ -97,10 +100,22 @@ final class CobrarVentaService
 
         $calculada = $this->calculadora->calcular($lineas, $descuentoGlobal);
 
+        /*
+         * FIADO (5-dic-2026): lo que va al crédito necesita a alguien con
+         * identidad o RTN y nombre. Se valida antes de tocar ningún número, y
+         * antes que el vuelto: "fiaste de más" se entiende mejor que "no hay
+         * efectivo para el vuelto".
+         */
+        $alCredito = self::alCredito($pagos);
+
+        if (! Dinero::esCero($alCredito)) {
+            $this->validarCredito($calculada->total, $pagos, $alCredito, $cliente, $nombreCliente, $dniCliente);
+        }
+
         $this->validarPagos($calculada->total, $pagos);
 
         try {
-            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente, $emitirFactura, $nombreCliente, $dniCliente): Venta {
+            return DB::transaction(function () use ($sesion, $cajero, $calculada, $pagos, $idempotencyKey, $cliente, $emitirFactura, $nombreCliente, $dniCliente, $alCredito): Venta {
                 $sesion->refresh();
 
                 if (! $sesion->estaAbierta()) {
@@ -154,6 +169,15 @@ final class CobrarVentaService
                         ->tomar($tienda, $hoy);
                 }
 
+                /*
+                 * Quien se lleva el fiado queda registrado como cliente: su
+                 * cuenta vive ahí. Con identidad, se busca por identidad y se
+                 * crea si es la primera vez — igual que con el RTN.
+                 */
+                if (! Dinero::esCero($alCredito) && ! $cliente instanceof Cliente) {
+                    $cliente = self::clientePorIdentidad((string) $dniCliente, (string) $nombreCliente);
+                }
+
                 $venta = Venta::create([
                     'tienda_id'       => $sesion->tienda_id,
                     'caja_sesion_id'  => $sesion->id,
@@ -179,7 +203,7 @@ final class CobrarVentaService
                     'cliente_id'     => $cliente?->id,
                     'cliente_nombre' => $cliente instanceof Cliente ? $cliente->nombre : $nombreCliente,
                     'cliente_rtn'    => $cliente?->rtn,
-                    'cliente_dni'    => $cliente?->rtn === null ? $dniCliente : null,
+                    'cliente_dni'    => $cliente?->rtn === null ? Cliente::normalizarDni($dniCliente ?? $cliente?->dni) : null,
 
                     // Snapshot fiscal: el ticket se arma con estas columnas y
                     // no con la relación, para que una reimpresión de dentro
@@ -288,6 +312,10 @@ final class CobrarVentaService
                     PagoVenta::create(['venta_id' => $venta->id, ...$neto]);
                 }
 
+                if ($cliente instanceof Cliente && ! Dinero::esCero($alCredito)) {
+                    $this->credito->cargarVenta($venta, $cliente, $alCredito, $cajero);
+                }
+
                 return $venta->refresh();
             });
         } catch (QueryException $e) {
@@ -360,6 +388,9 @@ final class CobrarVentaService
 
             $this->kardex->revertir($tienda, $venta, TipoMovimiento::AnulacionVenta, $fecha, $usuario, trim($motivo));
 
+            // Lo que se había fiado sale de la cuenta del cliente (5-dic-2026).
+            $this->credito->revertirVenta($venta, $usuario, $motivo);
+
             $venta->update([
                 'estado'           => EstadoVenta::Anulada,
                 'anulada_en'       => Carbon::now(),
@@ -389,6 +420,65 @@ final class CobrarVentaService
         }
 
         return $emitirFactura ?? true;
+    }
+
+    /**
+     * Cuánto de los pagos va al crédito.
+     *
+     * @param array<int, PagoDeVenta> $pagos
+     */
+    public static function alCredito(array $pagos): string
+    {
+        return Dinero::redondear(Dinero::sumar('0', ...array_map(
+            static fn (PagoDeVenta $p): string => $p->formaPago === FormaPago::Credito ? $p->monto : '0',
+            $pagos,
+        )));
+    }
+
+    /**
+     * Para fiar (5-dic-2026): identidad o RTN, y el nombre. Y lo fiado no
+     * puede pasarse de lo que falta por pagar: el vuelto solo sale del
+     * efectivo, y fiar de más sería regalar el vuelto.
+     *
+     * @param array<int, PagoDeVenta> $pagos
+     */
+    private function validarCredito(string $total, array $pagos, string $alCredito, ?Cliente $cliente, ?string $nombre, ?string $dni): void
+    {
+        $identificado = $cliente instanceof Cliente
+            ? $cliente->puedeComprarAlCredito()
+            : Cliente::dniEsValido($dni) && trim((string) $nombre) !== '';
+
+        if (! $identificado) {
+            throw CreditoException::sinIdentificacion();
+        }
+
+        $otros = Dinero::sumar('0', ...array_map(
+            static fn (PagoDeVenta $p): string => in_array($p->formaPago, [FormaPago::Efectivo, FormaPago::Credito], true) ? '0' : $p->monto,
+            $pagos,
+        ));
+        $pendiente = Dinero::redondear(Dinero::restar($total, $otros));
+
+        if (Dinero::comparar($alCredito, $pendiente) > 0) {
+            throw CreditoException::creditoDeMas($alCredito, Dinero::esNegativo($pendiente) ? '0.00' : $pendiente);
+        }
+    }
+
+    /**
+     * El cliente de esa identidad, o uno nuevo con ese nombre. Con la fila
+     * bloqueada: dos cajas fiándole a la misma persona por primera vez no
+     * crean dos clientes (y si lo intentaran, el único de la base lo frena).
+     */
+    private static function clientePorIdentidad(string $dni, string $nombre): Cliente
+    {
+        $dni = (string) Cliente::normalizarDni($dni);
+
+        $existente = Cliente::query()->where('dni', $dni)->lockForUpdate()->first();
+
+        if ($existente instanceof Cliente) {
+            return $existente;
+        }
+
+        return Cliente::create(['dni' => $dni, 'nombre' => trim($nombre), 'activo' => true]);
     }
 
     /**

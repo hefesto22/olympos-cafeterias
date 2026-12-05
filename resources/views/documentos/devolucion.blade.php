@@ -107,6 +107,12 @@
     <div class="fila"><span>ISV</span><span>{{ number_format((float) $devolucion->isv, 2) }}</span></div>
     <div class="fila b grande"><span>DEVUELTO L</span><span>{{ number_format((float) $devolucion->total, 2) }}</span></div>
 
+    @if ((float) $devolucion->a_credito > 0)
+        {{-- 5-dic-2026: lo fiado baja la cuenta del cliente; solo el resto sale en efectivo. --}}
+        <div class="fila"><span>A su cuenta de crédito</span><span>-{{ number_format((float) $devolucion->a_credito, 2) }}</span></div>
+        <div class="fila b"><span>En efectivo</span><span>{{ number_format((float) $devolucion->enEfectivo(), 2) }}</span></div>
+    @endif
+
     <div class="sep"></div>
 
     <div class="legal">Motivo: {{ $devolucion->motivo }}</div>

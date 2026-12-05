@@ -175,12 +175,16 @@ class PuntoDeVentaPage extends Page
      * `mixto` NO es una forma de pago: es la señal de que hay más de una. Lo
      * que se guarda en la venta son los pagos concretos, uno por línea (§8.4).
      */
+    public const TEXTO_CREDITO = 'Al crédito: identidad o RTN y el nombre completo de quien se lleva el fiado.';
+
     public const FORMAS = [
         'efectivo'      => 'Efectivo',
         'tarjeta'       => 'Tarjeta',
         'sin_contacto'  => 'Sin contacto',
         'transferencia' => 'Transferencia',
-        'mixto'         => 'Mixto',
+        // 5-dic-2026: fiado, con identidad o RTN y nombre.
+        'credito' => 'Crédito',
+        'mixto'   => 'Mixto',
     ];
 
     /**
@@ -192,6 +196,8 @@ class PuntoDeVentaPage extends Page
         'tarjeta'       => 'Tarjeta',
         'sin_contacto'  => 'Sin contacto',
         'transferencia' => 'Transferencia',
+        // Parte en efectivo y el resto fiado (5-dic-2026).
+        'credito' => 'Crédito',
     ];
 
     public string $formaPago = 'efectivo';
@@ -203,6 +209,9 @@ class PuntoDeVentaPage extends Page
     public string $sinContacto = '';
 
     public string $transferencia = '';
+
+    /** Lo que se fía (5-dic-2026). */
+    public string $credito = '';
 
     /**
      * Formas elegidas para el pago mixto. Sin referencias de tarjeta ni de
@@ -1728,12 +1737,23 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
+        // 5-dic-2026: lo fiado tampoco: se le fía a alguien con nombre y documento.
+        if ($tipo === 'final' && $this->usaCredito()) {
+            $this->errorCliente = self::TEXTO_CREDITO;
+
+            return;
+        }
+
         $this->tipoCliente = $tipo;
         $this->conRtn = $tipo !== 'final';
         $this->errorCliente = '';
 
-        // Quien da su RTN o su identidad quiere un documento a su nombre: factura.
-        if ($tipo !== 'final') {
+        /*
+         * Quien da su RTN o su identidad quiere un documento a su nombre:
+         * factura. Salvo cuando la identidad se pide para fiar: eso no es
+         * pedir factura.
+         */
+        if ($tipo !== 'final' && ! $this->usaCredito()) {
             $this->documento = 'factura';
         }
 
@@ -1823,6 +1843,70 @@ class PuntoDeVentaPage extends Page
     }
 
     /**
+     * Con la identidad completa, si ya es cliente se trae su nombre y su
+     * saldo (5-dic-2026): al que vuelve a fiar no se le pregunta el nombre
+     * otra vez, y la cajera ve cuánto debe antes de fiarle más.
+     */
+    public function buscarPorDni(?string $texto = null): void
+    {
+        $dni = Cliente::normalizarDni($texto);
+        $this->errorCliente = '';
+
+        if (! Cliente::dniEsValido($dni)) {
+            $this->clienteId = null;
+
+            return;
+        }
+
+        $cliente = Cliente::query()->activos()->where('dni', $dni)->first();
+
+        if (! $cliente instanceof Cliente) {
+            $this->clienteId = null;
+
+            return;
+        }
+
+        $this->clienteId = $cliente->id;
+        $this->clienteNombre = $cliente->nombre;
+    }
+
+    /**
+     * ¿Algo de esta venta va al crédito?
+     */
+    public function usaCredito(): bool
+    {
+        return $this->formaPago === 'credito'
+            || ($this->formaPago === 'mixto' && in_array('credito', $this->mixtas, true));
+    }
+
+    /**
+     * Lo que debe el cliente elegido, para mostrarlo antes de fiarle más.
+     */
+    public function saldoDelCliente(): ?string
+    {
+        if ($this->clienteId === null) {
+            return null;
+        }
+
+        $saldo = Cliente::query()->whereKey($this->clienteId)->value('saldo_credito');
+
+        return $saldo === null ? null : Dinero::redondear((string) $saldo);
+    }
+
+    /**
+     * Al fiar, la venta va a nombre de alguien: si estaba en consumidor
+     * final, pasa a identidad (lo más común en el mostrador).
+     */
+    private function pedirClienteSiSeFia(): void
+    {
+        if ($this->usaCredito() && $this->tipoCliente === 'final') {
+            $this->tipoCliente = 'dni';
+            $this->conRtn = true;
+            $this->errorCliente = '';
+        }
+    }
+
+    /**
      * ¿Los datos alcanzan para emitir? Deja el motivo en `errorCliente`.
      *
      * Se valida DOS veces: al confirmar el modal y otra vez antes de cobrar.
@@ -1901,9 +1985,14 @@ class PuntoDeVentaPage extends Page
             return false;
         }
 
-        // Con identidad no se registra cliente: el nombre y el DNI se copian a la venta.
+        /*
+         * Con identidad no se registra cliente: el nombre y el DNI se copian
+         * a la venta. Salvo que ya exista (lo encontró buscarPorDni) o que se
+         * fíe: entonces la venta queda en su cuenta (CobrarVentaService lo
+         * crea si es la primera vez).
+         */
         if ($this->tipoCliente === 'dni') {
-            return null;
+            return $this->clienteId !== null ? Cliente::query()->find($this->clienteId) : null;
         }
 
         if ($this->clienteId !== null) {
@@ -2001,7 +2090,7 @@ class PuntoDeVentaPage extends Page
      */
     private function recibido(): string
     {
-        return Dinero::sumar($this->efectivo, $this->tarjeta, $this->sinContacto, $this->transferencia);
+        return Dinero::sumar($this->efectivo, $this->tarjeta, $this->sinContacto, $this->transferencia, $this->credito);
     }
 
     public function vuelto(): string
@@ -2060,6 +2149,7 @@ class PuntoDeVentaPage extends Page
         $this->formaPago = $forma;
         $this->mixtas = [];
         $this->prellenarPago();
+        $this->pedirClienteSiSeFia();
     }
 
     /**
@@ -2081,6 +2171,7 @@ class PuntoDeVentaPage extends Page
 
         // En el orden de la lista, no en el de los toques.
         $this->mixtas = array_values(array_intersect(array_keys(self::COMBINABLES), [...$this->mixtas, $forma]));
+        $this->pedirClienteSiSeFia();
     }
 
     /**
@@ -2103,6 +2194,7 @@ class PuntoDeVentaPage extends Page
             'tarjeta'       => $this->tarjeta,
             'sin_contacto'  => $this->sinContacto,
             'transferencia' => $this->transferencia,
+            'credito'       => $this->credito,
             default         => '',
         };
     }
@@ -2114,6 +2206,7 @@ class PuntoDeVentaPage extends Page
             'tarjeta'       => $this->tarjeta = $monto,
             'sin_contacto'  => $this->sinContacto = $monto,
             'transferencia' => $this->transferencia = $monto,
+            'credito'       => $this->credito = $monto,
             default         => null,
         };
     }
@@ -2133,6 +2226,7 @@ class PuntoDeVentaPage extends Page
         $this->tarjeta = '';
         $this->sinContacto = '';
         $this->transferencia = '';
+        $this->credito = '';
 
         if ($this->formaPago === 'efectivo') {
             // Si el total es 87.00, la clienta casi siempre paga con 90 o 100.
@@ -2164,6 +2258,11 @@ class PuntoDeVentaPage extends Page
             $this->transferencia = Dinero::redondear($total);
         }
 
+        // Fiado: todo el total va a la cuenta del cliente.
+        if ($this->formaPago === 'credito') {
+            $this->credito = Dinero::redondear($total);
+        }
+
         // Mixto queda en cero: cómo se reparte lo decide la clienta, y
         // adivinarlo acá sería estorbar.
     }
@@ -2181,7 +2280,8 @@ class PuntoDeVentaPage extends Page
 
         $this->documento = $documento;
 
-        if ($documento === 'recibo') {
+        // Un recibo fiado sigue a nombre de quien se lo lleva (5-dic-2026).
+        if ($documento === 'recibo' && ! $this->usaCredito()) {
             $this->elegirTipoCliente('final');
         }
 
@@ -2212,6 +2312,12 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
+        if ($this->tipoCliente === 'final' && $this->usaCredito()) {
+            $this->errorCliente = self::TEXTO_CREDITO;
+
+            return;
+        }
+
         $cliente = $this->resolverCliente();
 
         if ($cliente === false) {
@@ -2225,7 +2331,7 @@ class PuntoDeVentaPage extends Page
          */
         $pagos = [];
 
-        foreach ([[FormaPago::Tarjeta, $this->tarjeta], [FormaPago::SinContacto, $this->sinContacto], [FormaPago::Transferencia, $this->transferencia]] as [$forma, $monto]) {
+        foreach ([[FormaPago::Tarjeta, $this->tarjeta], [FormaPago::SinContacto, $this->sinContacto], [FormaPago::Transferencia, $this->transferencia], [FormaPago::Credito, $this->credito]] as [$forma, $monto]) {
             if (! Dinero::esCero($monto)) {
                 $pagos[] = new PagoDeVenta($forma, Dinero::redondear($monto));
             }
@@ -2269,6 +2375,7 @@ class PuntoDeVentaPage extends Page
         $this->tarjeta = '';
         $this->sinContacto = '';
         $this->transferencia = '';
+        $this->credito = '';
         $this->mixtas = [];
         $this->conRtn = false;
         $this->tipoCliente = 'final';

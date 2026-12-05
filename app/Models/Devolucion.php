@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\Dinero;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -28,6 +29,7 @@ use Illuminate\Support\Carbon;
  * @property string $isv
  * @property string $total
  * @property string $costo_repuesto
+ * @property string $a_credito Lo que bajó el saldo del cliente en vez de salir en efectivo (5-dic-2026)
  * @property int|null $cai_id
  * @property string|null $numero_fiscal
  * @property string|null $cai_codigo
@@ -49,7 +51,7 @@ class Devolucion extends Model
     /** @var list<string> */
     protected $fillable = [
         'tienda_id', 'venta_id', 'caja_sesion_id', 'usuario_id', 'numero', 'fecha_operacion', 'motivo',
-        'base_imponible', 'isv', 'total', 'costo_repuesto',
+        'base_imponible', 'isv', 'total', 'costo_repuesto', 'a_credito',
         'cai_id', 'numero_fiscal', 'cai_codigo', 'cai_rango_desde', 'cai_rango_hasta', 'cai_fecha_limite',
         'idempotency_key',
     ];
@@ -65,6 +67,7 @@ class Devolucion extends Model
             'base_imponible'   => 'decimal:2',
             'isv'              => 'decimal:2',
             'total'            => 'decimal:2',
+            'a_credito'        => 'decimal:2',
             'costo_repuesto'   => 'decimal:2',
         ];
     }
@@ -72,6 +75,15 @@ class Devolucion extends Model
     public function esNotaDeCredito(): bool
     {
         return $this->numero_fiscal !== null;
+    }
+
+    /**
+     * Lo que salió en efectivo de la caja: el total menos lo que bajó el
+     * saldo de crédito del cliente (5-dic-2026).
+     */
+    public function enEfectivo(): string
+    {
+        return Dinero::redondear(Dinero::restar($this->total, $this->a_credito ?? '0'));
     }
 
     /**

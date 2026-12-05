@@ -1070,10 +1070,13 @@
                     'tarjeta' => 'heroicon-o-credit-card',
                     'sin_contacto' => 'heroicon-o-wifi',
                     'transferencia' => 'heroicon-o-arrows-right-left',
+                    'credito' => 'heroicon-o-book-open',
                     'mixto' => 'heroicon-o-squares-plus',
                 ];
                 $exige = $this->exigeIdentificacion();
-                $emiteDocumento = $documento === 'factura' || ! $this->tienda()->eligeFacturaPorVenta();
+                $fiado = $this->usaCredito();
+                $emiteDocumento = $documento === 'factura' || ! $this->tienda()->eligeFacturaPorVenta() || $fiado;
+                $saldoCliente = $fiado ? $this->saldoDelCliente() : null;
             @endphp
             <div
                 data-sin-lector
@@ -1102,7 +1105,7 @@
                         {{-- ── 1. Forma de pago ─────────────────────────── --}}
                         <section>
                             <p class="mb-2 text-sm font-semibold text-gray-950 dark:text-white">Forma de pago</p>
-                            <div class="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                            <div class="grid grid-cols-3 gap-2 sm:grid-cols-6">
                                 @foreach (\App\Filament\Pages\PuntoDeVentaPage::FORMAS as $valor => $etiqueta)
                                     <button
                                         type="button"
@@ -1201,10 +1204,17 @@
                                     <x-filament::icon :icon="$iconos[$formaPago]" :class="\Illuminate\Support\Arr::toCssClasses(['size-6', 'rotate-90' => $formaPago === 'sin_contacto'])" />
                                 </div>
                                 <div class="flex-1">
-                                    <p class="text-sm text-gray-600 dark:text-gray-300">
-                                        Se cobra con <strong class="text-gray-950 dark:text-white">{{ \App\Filament\Pages\PuntoDeVentaPage::COMBINABLES[$formaPago] ?? '' }}</strong>
-                                    </p>
-                                    <p class="text-xs text-gray-500">Por el monto exacto. Pasá la tarjeta o confirmá la transferencia antes de confirmar.</p>
+                                    @if ($formaPago === 'credito')
+                                        <p class="text-sm text-gray-600 dark:text-gray-300">
+                                            Se <strong class="text-gray-950 dark:text-white">fía</strong> a la cuenta del cliente
+                                        </p>
+                                        <p class="text-xs text-gray-500">Pedile la identidad o el RTN y el nombre completo. Si paga una parte, usá Mixto.</p>
+                                    @else
+                                        <p class="text-sm text-gray-600 dark:text-gray-300">
+                                            Se cobra con <strong class="text-gray-950 dark:text-white">{{ \App\Filament\Pages\PuntoDeVentaPage::COMBINABLES[$formaPago] ?? '' }}</strong>
+                                        </p>
+                                        <p class="text-xs text-gray-500">Por el monto exacto. Pasá la tarjeta o confirmá la transferencia antes de confirmar.</p>
+                                    @endif
                                 </div>
                                 <p class="text-xl font-bold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($totales['total']) }}</p>
                             </section>
@@ -1235,7 +1245,7 @@
                                 <p class="mb-2 text-sm font-semibold text-gray-950 dark:text-white">A nombre de</p>
                                 <div class="grid grid-cols-3 gap-1 rounded-2xl bg-gray-100 p-1 dark:bg-white/5">
                                     @foreach (['final' => 'Consumidor final', 'rtn' => 'Con RTN', 'dni' => 'Con identidad'] as $valor => $etiqueta)
-                                        @php $bloqueado = $valor === 'final' && $exige; @endphp
+                                        @php $bloqueado = $valor === 'final' && ($exige || $fiado); @endphp
                                         <button type="button" wire:key="tipo-cliente-{{ $valor }}" wire:click="elegirTipoCliente('{{ $valor }}')"
                                                 @disabled($bloqueado)
                                                 @class([
@@ -1248,6 +1258,13 @@
                                         </button>
                                     @endforeach
                                 </div>
+
+                                @if ($fiado)
+                                    <p class="mt-2 flex items-start gap-1.5 text-xs text-warning-700 dark:text-warning-400">
+                                        <x-filament::icon icon="heroicon-m-book-open" class="mt-px size-4 shrink-0" />
+                                        {{ \App\Filament\Pages\PuntoDeVentaPage::TEXTO_CREDITO }}
+                                    </p>
+                                @endif
 
                                 @if ($exige)
                                     <p class="mt-2 flex items-start gap-1.5 text-xs text-warning-700 dark:text-warning-400">
@@ -1305,6 +1322,7 @@
                                         <div class="sm:col-span-2">
                                             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Identidad (DNI)</label>
                                             <input type="text" wire:model="clienteDni" inputmode="numeric" autocomplete="off" maxlength="15"
+                                                   x-on:input.debounce.400ms="$wire.buscarPorDni($event.target.value)"
                                                    placeholder="0801-1990-12345" class="{{ $campo }} tabular-nums">
                                         </div>
                                         <div class="sm:col-span-3">
@@ -1312,6 +1330,18 @@
                                             <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}">
                                         </div>
                                     </div>
+                                @endif
+
+                                @if ($saldoCliente !== null)
+                                    {{-- 5-dic-2026: antes de fiarle más, la cajera ve cuánto debe. --}}
+                                    <p @class([
+                                        'mt-3 flex items-center justify-between rounded-xl px-3 py-2 text-sm font-semibold',
+                                        'bg-warning-50 text-warning-800 dark:bg-warning-500/10 dark:text-warning-300' => \App\Support\Dinero::comparar($saldoCliente, '0') > 0,
+                                        'bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400' => \App\Support\Dinero::comparar($saldoCliente, '0') <= 0,
+                                    ])>
+                                        <span>{{ \App\Support\Dinero::comparar($saldoCliente, '0') > 0 ? 'Ya debe' : 'No debe nada' }}</span>
+                                        <span class="tabular-nums">{{ \App\Support\Dinero::formatear($saldoCliente) }}</span>
+                                    </p>
                                 @endif
 
                                 @if ($errorCliente !== '')
@@ -1452,6 +1482,12 @@
                                         <dt class="text-gray-600 dark:text-gray-300">+ Ventas en efectivo</dt>
                                         <dd class="font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($resumenCierre['efectivo']) }}</dd>
                                     </div>
+                                    @if (! \App\Support\Dinero::esCero($resumenCierre['abonos_efectivo']))
+                                        <div class="flex items-center justify-between px-4 py-2.5">
+                                            <dt class="text-gray-600 dark:text-gray-300">+ Abonos de crédito en efectivo</dt>
+                                            <dd class="font-semibold tabular-nums text-gray-950 dark:text-white">{{ \App\Support\Dinero::formatear($resumenCierre['abonos_efectivo']) }}</dd>
+                                        </div>
+                                    @endif
                                     @if (! \App\Support\Dinero::esCero($resumenCierre['devuelto']))
                                         <div class="flex items-center justify-between px-4 py-2.5">
                                             <dt class="text-gray-600 dark:text-gray-300">− Devoluciones en efectivo</dt>
@@ -1468,6 +1504,8 @@
                                         'Tarjeta' => $resumenCierre['tarjeta'],
                                         'Sin contacto' => $resumenCierre['sin_contacto'],
                                         'Transferencia' => $resumenCierre['transferencia'],
+                                        'Fiado' => $resumenCierre['credito'],
+                                        'Abonos por transferencia o depósito' => $resumenCierre['abonos_otros'],
                                     ], fn (string $monto): bool => ! \App\Support\Dinero::esCero($monto));
                                 @endphp
                                 @if ($fueraDelCajon !== [])

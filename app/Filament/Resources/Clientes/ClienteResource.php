@@ -8,7 +8,9 @@ use App\Filament\Resources\Clientes\Pages\ManageClientes;
 use App\Filament\Schemas\Components\RTNField;
 use App\Filament\Schemas\Components\TelefonoHondurasField;
 use App\Models\Cliente;
+use App\Support\Dinero;
 use BackedEnum;
+use Closure;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -58,7 +60,7 @@ class ClienteResource extends Resource
 
     public static function getNavigationLabel(): string
     {
-        return 'Clientes con RTN';
+        return 'Clientes';
     }
 
     public static function getBreadcrumb(): string
@@ -79,6 +81,20 @@ class ClienteResource extends Resource
             RTNField::make('rtn')
                 ->unique(ignoreRecord: true)
                 ->helperText('14 dígitos. Es la llave por la que la pantalla de venta lo reconoce.'),
+
+            // 5-dic-2026: para fiar hace falta identidad o RTN.
+            TextInput::make('dni')
+                ->label('Identidad (DNI)')
+                ->placeholder('0801-1990-12345')
+                ->maxLength(15)
+                ->dehydrateStateUsing(fn (?string $state): ?string => Cliente::normalizarDni($state))
+                ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
+                    if ($value !== null && $value !== '' && ! Cliente::dniEsValido((string) $value)) {
+                        $fail('La identidad son 13 dígitos. Ejemplo: 0801-1990-12345');
+                    }
+                })
+                ->unique(ignoreRecord: true)
+                ->helperText('13 dígitos. Para venderle al crédito hace falta la identidad o el RTN.'),
 
             TelefonoHondurasField::make('telefono', 'Teléfono'),
 
@@ -121,10 +137,24 @@ class ClienteResource extends Resource
                     // Formateado para leerlo, copiable en crudo para pegarlo.
                     ->formatStateUsing(fn (Cliente $record): string => $record->rtnFormateado() ?? '—'),
 
+                TextColumn::make('dni')
+                    ->label('Identidad')
+                    ->searchable()
+                    ->fontFamily('mono')
+                    ->placeholder('—')
+                    ->formatStateUsing(fn (?string $state): string => $state === null ? '—' : Cliente::formatearDni($state)),
+
                 TextColumn::make('telefono')
                     ->label('Teléfono')
                     ->placeholder('—')
                     ->toggleable(),
+
+                TextColumn::make('saldo_credito')
+                    ->label('Debe')
+                    ->alignEnd()
+                    ->sortable()
+                    ->color(fn (Cliente $record): string => Dinero::comparar($record->saldo_credito, '0') > 0 ? 'danger' : 'gray')
+                    ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
 
                 TextColumn::make('ventas_count')
                     ->label('Facturas')
@@ -161,6 +191,6 @@ class ClienteResource extends Resource
 
     public static function getGloballySearchableAttributes(): array
     {
-        return ['nombre', 'rtn'];
+        return ['nombre', 'rtn', 'dni'];
     }
 }

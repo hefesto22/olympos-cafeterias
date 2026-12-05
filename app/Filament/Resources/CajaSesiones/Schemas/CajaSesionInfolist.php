@@ -67,6 +67,16 @@ class CajaSesionInfolist
                     TextEntry::make('total_otro')
                         ->label('Otro')
                         ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
+                    // 5-dic-2026: fiado y abonos.
+                    TextEntry::make('total_credito')
+                        ->label('Fiado (no es efectivo)')
+                        ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
+                    TextEntry::make('total_abonos_efectivo')
+                        ->label('Abonos en efectivo')
+                        ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
+                    TextEntry::make('total_abonos_otros')
+                        ->label('Abonos por transferencia o depósito')
+                        ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state)),
                 ]),
 
             Section::make('Arqueo de efectivo')
@@ -83,9 +93,9 @@ class CajaSesionInfolist
                         ->label('Esperado')
                         ->weight('bold')
                         ->state(fn (CajaSesion $record): string => Dinero::formatear($record->efectivoEsperado()))
-                        ->helperText(fn (CajaSesion $record): string => Dinero::esCero($record->total_devuelto ?? '0')
-                            ? 'Fondo + ventas en efectivo'
-                            : 'Fondo + ventas en efectivo − '.Dinero::formatear($record->total_devuelto).' devuelto'),
+                        ->helperText(fn (CajaSesion $record): string => 'Fondo + ventas en efectivo'
+                            .(Dinero::esCero($record->total_abonos_efectivo ?? '0') ? '' : ' + '.Dinero::formatear($record->total_abonos_efectivo).' de abonos')
+                            .(Dinero::esCero($record->total_devuelto ?? '0') ? '' : ' − '.Dinero::formatear($record->total_devuelto).' devuelto')),
 
                     TextEntry::make('monto_contado')
                         ->label('Contado')

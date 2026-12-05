@@ -96,7 +96,12 @@ final class SiguienteCorrelativoService
             // La devolución lleva su propio prefijo (4-dic-2026): con el de la
             // tienda, "PRINCIPAL-000012" sería igual a un ticket. El prefijo
             // admite 12 caracteres: «D-» más el código, recortado.
-            $prefijo = $tipo === TipoCorrelativo::Devolucion ? self::prefijoDeDevolucion($tienda->codigo) : $tienda->codigo;
+            $prefijo = match ($tipo) {
+                TipoCorrelativo::Devolucion => self::prefijoDeDevolucion($tienda->codigo),
+                // 5-dic-2026: el recibo de abono tampoco se confunde con un ticket.
+                TipoCorrelativo::Abono => 'A-'.mb_substr($tienda->codigo, 0, 10),
+                default                => $tienda->codigo,
+            };
 
             $this->configurar($tienda, $tipo, prefijo: $prefijo);
         }

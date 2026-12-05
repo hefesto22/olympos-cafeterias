@@ -29,6 +29,9 @@ use Illuminate\Support\Carbon;
  * @property string $total_transferencia
  * @property string $total_otro
  * @property string $total_devuelto Efectivo que salió por devoluciones (4-dic-2026)
+ * @property string $total_credito Vendido al crédito: no es efectivo (5-dic-2026)
+ * @property string $total_abonos_efectivo Abonos en efectivo: entran al arqueo (5-dic-2026)
+ * @property string $total_abonos_otros Abonos por transferencia o depósito (5-dic-2026)
  * @property bool $cerrada_automaticamente La cerró el sistema a las 11:59 p. m. (4-dic-2026)
  * @property string|null $monto_contado
  * @property string|null $diferencia
@@ -55,6 +58,9 @@ class CajaSesion extends Model
         'total_transferencia',
         'total_otro',
         'total_devuelto',
+        'total_credito',
+        'total_abonos_efectivo',
+        'total_abonos_otros',
         'cerrada_automaticamente',
         'monto_contado',
         'diferencia',
@@ -81,6 +87,9 @@ class CajaSesion extends Model
             'total_transferencia'     => 'decimal:2',
             'total_otro'              => 'decimal:2',
             'total_devuelto'          => 'decimal:2',
+            'total_credito'           => 'decimal:2',
+            'total_abonos_efectivo'   => 'decimal:2',
+            'total_abonos_otros'      => 'decimal:2',
             'cerrada_automaticamente' => 'boolean',
             'monto_contado'           => 'decimal:2',
             'diferencia'              => 'decimal:2',
@@ -108,8 +117,9 @@ class CajaSesion extends Model
     public function efectivoEsperado(): string
     {
         // Menos lo devuelto (4-dic-2026): ese efectivo salió por el mostrador.
+        // Más los abonos en efectivo (5-dic-2026): ese entró.
         return Dinero::redondear(Dinero::restar(
-            Dinero::sumar($this->monto_apertura, $this->total_efectivo),
+            Dinero::sumar($this->monto_apertura, $this->total_efectivo, $this->total_abonos_efectivo ?? '0'),
             $this->total_devuelto ?? '0',
         ));
     }

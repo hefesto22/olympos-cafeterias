@@ -8,6 +8,7 @@ use App\Domain\Exceptions\CajaException;
 use App\Enums\EstadoCajaSesion;
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
+use App\Models\AbonoCredito;
 use App\Models\CajaSesion;
 use App\Models\Devolucion;
 use App\Models\PagoVenta;
@@ -64,18 +65,22 @@ final class CerrarCajaService
 
             $totales = $this->totalesPorFormaDePago($sesion);
             $devuelto = $this->devueltoDe($sesion);
+            $abonos = $this->abonosDe($sesion);
 
-            $esperado = Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value]), $devuelto);
+            $esperado = Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value], $abonos['efectivo']), $devuelto);
             $diferencia = Dinero::redondear(Dinero::restar($montoContado, $esperado));
 
             $sesion->update([
-                'total_efectivo'      => $totales[FormaPago::Efectivo->value],
-                'total_tarjeta'       => $totales[FormaPago::Tarjeta->value],
-                'total_sin_contacto'  => $totales[FormaPago::SinContacto->value],
-                'total_transferencia' => $totales[FormaPago::Transferencia->value],
-                'total_otro'          => $totales[FormaPago::Otro->value],
-                'total_devuelto'      => $devuelto,
-                'monto_contado'       => $montoContado,
+                'total_efectivo'        => $totales[FormaPago::Efectivo->value],
+                'total_tarjeta'         => $totales[FormaPago::Tarjeta->value],
+                'total_sin_contacto'    => $totales[FormaPago::SinContacto->value],
+                'total_transferencia'   => $totales[FormaPago::Transferencia->value],
+                'total_otro'            => $totales[FormaPago::Otro->value],
+                'total_credito'         => $totales[FormaPago::Credito->value],
+                'total_abonos_efectivo' => $abonos['efectivo'],
+                'total_abonos_otros'    => $abonos['otros'],
+                'total_devuelto'        => $devuelto,
+                'monto_contado'         => $montoContado,
                 // Negativo = faltante. Positivo = sobrante. Los dos importan:
                 // un sobrante repetido suele ser un cobro que no se registró.
                 'diferencia'   => $diferencia,
@@ -109,6 +114,7 @@ final class CerrarCajaService
             }
 
             $totales = $this->totalesPorFormaDePago($sesion);
+            $abonos = $this->abonosDe($sesion);
 
             $sesion->update([
                 'total_efectivo'          => $totales[FormaPago::Efectivo->value],
@@ -116,6 +122,9 @@ final class CerrarCajaService
                 'total_sin_contacto'      => $totales[FormaPago::SinContacto->value],
                 'total_transferencia'     => $totales[FormaPago::Transferencia->value],
                 'total_otro'              => $totales[FormaPago::Otro->value],
+                'total_credito'           => $totales[FormaPago::Credito->value],
+                'total_abonos_efectivo'   => $abonos['efectivo'],
+                'total_abonos_otros'      => $abonos['otros'],
                 'total_devuelto'          => $this->devueltoDe($sesion),
                 'monto_contado'           => null,
                 'diferencia'              => null,
@@ -184,30 +193,59 @@ final class CerrarCajaService
      * DEBE haber en el cajón (5-dic-2026: se muestra antes de contar, por
      * decisión de Mauricio; la diferencia se guarda igual).
      *
-     * @return array{fondo: string, efectivo: string, tarjeta: string, sin_contacto: string, transferencia: string, devuelto: string, esperado: string}
+     * @return array{fondo: string, efectivo: string, tarjeta: string, sin_contacto: string, transferencia: string, credito: string, abonos_efectivo: string, abonos_otros: string, devuelto: string, esperado: string}
      */
     public function resumen(CajaSesion $sesion): array
     {
         $totales = $this->totalesPorFormaDePago($sesion);
         $devuelto = $this->devueltoDe($sesion);
+        $abonos = $this->abonosDe($sesion);
 
         return [
-            'fondo'         => Dinero::redondear($sesion->monto_apertura),
-            'efectivo'      => $totales[FormaPago::Efectivo->value],
-            'tarjeta'       => $totales[FormaPago::Tarjeta->value],
-            'sin_contacto'  => $totales[FormaPago::SinContacto->value],
-            'transferencia' => $totales[FormaPago::Transferencia->value],
-            'devuelto'      => $devuelto,
-            'esperado'      => Dinero::redondear(Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value]), $devuelto)),
+            'fondo'           => Dinero::redondear($sesion->monto_apertura),
+            'efectivo'        => $totales[FormaPago::Efectivo->value],
+            'tarjeta'         => $totales[FormaPago::Tarjeta->value],
+            'sin_contacto'    => $totales[FormaPago::SinContacto->value],
+            'transferencia'   => $totales[FormaPago::Transferencia->value],
+            'credito'         => $totales[FormaPago::Credito->value],
+            'abonos_efectivo' => $abonos['efectivo'],
+            'abonos_otros'    => $abonos['otros'],
+            'devuelto'        => $devuelto,
+            'esperado'        => Dinero::redondear(Dinero::restar(Dinero::sumar($sesion->monto_apertura, $totales[FormaPago::Efectivo->value], $abonos['efectivo']), $devuelto)),
         ];
     }
 
     /**
-     * Lo que salió en efectivo por devoluciones (4-dic-2026).
+     * Lo que salió en efectivo por devoluciones (4-dic-2026). Lo que bajó el
+     * saldo de un fiado no salió de la caja (5-dic-2026).
      */
     private function devueltoDe(CajaSesion $sesion): string
     {
-        return Dinero::redondear((string) Devolucion::query()->where('caja_sesion_id', $sesion->id)->sum('total'));
+        return Dinero::redondear((string) Devolucion::query()
+            ->where('caja_sesion_id', $sesion->id)
+            ->selectRaw('COALESCE(SUM(total - a_credito), 0) AS efectivo')
+            ->value('efectivo'));
+    }
+
+    /**
+     * Los abonos a crédito que recibió el turno (5-dic-2026), sin los
+     * anulados. El efectivo entra al arqueo; transferencia y depósito no.
+     *
+     * @return array{efectivo: string, otros: string}
+     */
+    private function abonosDe(CajaSesion $sesion): array
+    {
+        $filas = AbonoCredito::query()
+            ->where('caja_sesion_id', $sesion->id)
+            ->whereNull('anulado_en')
+            ->selectRaw("COALESCE(SUM(CASE WHEN forma_pago = 'efectivo' THEN monto ELSE 0 END), 0) AS efectivo")
+            ->selectRaw("COALESCE(SUM(CASE WHEN forma_pago <> 'efectivo' THEN monto ELSE 0 END), 0) AS otros")
+            ->first();
+
+        return [
+            'efectivo' => Dinero::redondear((string) ($filas?->getAttribute('efectivo') ?? '0')),
+            'otros'    => Dinero::redondear((string) ($filas?->getAttribute('otros') ?? '0')),
+        ];
     }
 
     /**

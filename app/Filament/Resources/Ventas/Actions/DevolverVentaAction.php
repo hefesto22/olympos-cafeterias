@@ -134,11 +134,21 @@ final class DevolverVentaAction
 
                 $record->refresh();
 
+                // 5-dic-2026: lo fiado baja el saldo; solo el resto se entrega.
+                $aCredito = Dinero::esCero($devolucion->a_credito)
+                    ? null
+                    : Dinero::formatear($devolucion->a_credito).' se rebajaron de su cuenta de crédito.';
+
                 Notification::make()
-                    ->title('Devolución '.$devolucion->numero.': entregar '.Dinero::formatear($devolucion->total))
-                    ->body($devolucion->esNotaDeCredito()
-                        ? 'Nota de crédito '.$devolucion->numero_fiscal
-                        : ($record->numero_fiscal !== null ? 'No hay CAI de notas de crédito vigente: salió constancia interna.' : null))
+                    ->title(Dinero::esCero($devolucion->enEfectivo())
+                        ? 'Devolución '.$devolucion->numero.': no se entrega efectivo'
+                        : 'Devolución '.$devolucion->numero.': entregar '.Dinero::formatear($devolucion->enEfectivo()))
+                    ->body(implode(' ', array_filter([
+                        $aCredito,
+                        $devolucion->esNotaDeCredito()
+                            ? 'Nota de crédito '.$devolucion->numero_fiscal
+                            : ($record->numero_fiscal !== null ? 'No hay CAI de notas de crédito vigente: salió constancia interna.' : null),
+                    ])) ?: null)
                     ->success()
                     ->persistent()
                     ->send();

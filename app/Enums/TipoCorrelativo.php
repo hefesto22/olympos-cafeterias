@@ -19,6 +19,8 @@ enum TipoCorrelativo: string
     case Ajuste = 'ajuste';
     case Traslado = 'traslado';
     case Devolucion = 'devolucion';
+    // 5-dic-2026: recibo de abono a una cuenta de crédito.
+    case Abono = 'abono';
 
     public function etiqueta(): string
     {
@@ -29,6 +31,7 @@ enum TipoCorrelativo: string
             self::Ajuste     => 'Ajuste de inventario',
             self::Traslado   => 'Traslado',
             self::Devolucion => 'Devolución',
+            self::Abono      => 'Abono a crédito',
         };
     }
 

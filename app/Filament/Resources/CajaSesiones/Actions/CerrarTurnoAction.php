@@ -50,6 +50,7 @@ final class CerrarTurnoAction
 
                 return 'Abrió con '.Dinero::formatear($r['fondo'])
                     .' + ventas en efectivo '.Dinero::formatear($r['efectivo'])
+                    .(Dinero::esCero($r['abonos_efectivo']) ? '' : ' + abonos en efectivo '.Dinero::formatear($r['abonos_efectivo']))
                     .(Dinero::esCero($r['devuelto']) ? '' : ' − devoluciones '.Dinero::formatear($r['devuelto']))
                     .' = debe haber '.Dinero::formatear($r['esperado']).' en el cajón.';
             })

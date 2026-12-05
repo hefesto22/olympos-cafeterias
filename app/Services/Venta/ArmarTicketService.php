@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Venta;
 
+use App\Enums\FormaPago;
+use App\Enums\TipoMovimientoCredito;
 use App\Models\BrandingSetting;
+use App\Models\MovimientoCredito;
 use App\Models\PagoVenta;
 use App\Models\Venta;
 use App\Support\Dinero;
@@ -70,6 +73,36 @@ final class ArmarTicketService
             'esTicketInterno' => ! $venta->esFiscal(),
             'desglose'        => self::desglose($venta),
             'logo'            => self::logo(),
+            'fiado'           => self::fiado($venta),
+        ];
+    }
+
+    /**
+     * Lo que se fió en esta venta y cómo quedó la cuenta (5-dic-2026). El
+     * saldo sale del movimiento de ESTA venta, no del saldo de hoy: el
+     * ticket reimpreso dentro de un mes dice lo mismo que el original.
+     *
+     * @return array{monto: string, saldo: string|null}|null
+     */
+    public static function fiado(Venta $venta): ?array
+    {
+        $monto = Dinero::sumar('0', ...$venta->pagos
+            ->filter(static fn (PagoVenta $p): bool => $p->forma_pago === FormaPago::Credito)
+            ->map(static fn (PagoVenta $p): string => (string) $p->monto)
+            ->all());
+
+        if (Dinero::esCero($monto)) {
+            return null;
+        }
+
+        $saldo = MovimientoCredito::query()
+            ->where('venta_id', $venta->id)
+            ->where('tipo', TipoMovimientoCredito::Cargo->value)
+            ->value('saldo_resultante');
+
+        return [
+            'monto' => Dinero::redondear($monto),
+            'saldo' => $saldo === null ? null : Dinero::redondear((string) $saldo),
         ];
     }
 

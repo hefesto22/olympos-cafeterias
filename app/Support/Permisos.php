@@ -157,4 +157,28 @@ final class Permisos
     {
         return self::clave('anular', 'Gasto');
     }
+
+    /**
+     * Ver las cuentas de crédito y su estado de cuenta (5-dic-2026). La
+     * cajera las ve: es quien recibe los abonos en el mostrador.
+     */
+    public static function verCredito(): string
+    {
+        return self::clave('ver', 'Credito');
+    }
+
+    /** Recibir un abono a una cuenta de crédito (5-dic-2026). */
+    public static function abonarCredito(): string
+    {
+        return self::clave('abonar', 'Credito');
+    }
+
+    /**
+     * Anular un abono (5-dic-2026): vuelve a subir lo que el cliente debe.
+     * Es del administrador y de la dueña, no de la cajera.
+     */
+    public static function anularAbono(): string
+    {
+        return self::clave('anular', 'Abono');
+    }
 }

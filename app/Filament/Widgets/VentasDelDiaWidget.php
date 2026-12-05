@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Filament\Widgets;
 
 use App\Enums\EstadoVenta;
+use App\Enums\FormaAbono;
 use App\Enums\FormaPago;
+use App\Models\AbonoCredito;
 use App\Models\Devolucion;
 use App\Models\PagoVenta;
 use App\Models\Venta;
@@ -71,13 +73,25 @@ class VentasDelDiaWidget extends StatsOverviewWidget
 
         $ayer = $this->totalDelDia(Carbon::parse($dia)->subDay()->toDateString());
 
-        // Lo devuelto en efectivo hoy salió de la caja (4-dic-2026).
+        // Lo devuelto en efectivo hoy salió de la caja (4-dic-2026). Lo que
+        // bajó el saldo de un fiado, no (5-dic-2026).
         $devuelto = Dinero::redondear((string) Devolucion::query()->whereDate('fecha_operacion', $dia)
             ->when($this->soloLoSuyo(), fn ($q) => $q->where('usuario_id', auth()->id()))
-            ->sum('total'));
-        $efectivo = Dinero::redondear(Dinero::restar($porForma[FormaPago::Efectivo->value], $devuelto));
+            ->selectRaw('COALESCE(SUM(total - a_credito), 0) AS efectivo')
+            ->value('efectivo'));
 
-        return [
+        // Los abonos de crédito en efectivo sí entraron (5-dic-2026).
+        $abonos = AbonoCredito::query()
+            ->whereDate('fecha_operacion', $dia)
+            ->whereNull('anulado_en')
+            ->when($this->soloLoSuyo(), fn ($q) => $q->where('usuario_id', auth()->id()));
+        $abonosEfectivo = Dinero::redondear((string) (clone $abonos)->where('forma_pago', FormaAbono::Efectivo->value)->sum('monto'));
+        $abonosTotal = Dinero::redondear((string) (clone $abonos)->sum('monto'));
+
+        $efectivo = Dinero::redondear(Dinero::restar(Dinero::sumar($porForma[FormaPago::Efectivo->value], $abonosEfectivo), $devuelto));
+        $fiado = $porForma[FormaPago::Credito->value];
+
+        $tarjetas = [
             Stat::make('Vendido hoy', Dinero::formatear($total))
                 /*
                  * Contra AYER y no contra un promedio: es la comparación que
@@ -93,7 +107,7 @@ class VentasDelDiaWidget extends StatsOverviewWidget
 
             Stat::make('Efectivo', Dinero::formatear($efectivo))
                 ->description(Dinero::esCero($devuelto)
-                    ? 'Lo que debería estar en la caja, más el fondo'
+                    ? 'Lo que debería estar en la caja, más el fondo'.(Dinero::esCero($abonosEfectivo) ? '' : ' (con abonos)')
                     : 'Ya restados '.Dinero::formatear($devuelto).' devueltos; más el fondo')
                 ->descriptionIcon('heroicon-m-banknotes'),
 
@@ -108,6 +122,16 @@ class VentasDelDiaWidget extends StatsOverviewWidget
                 ->descriptionIcon($anuladas === 0 ? 'heroicon-m-check-circle' : 'heroicon-m-x-circle')
                 ->color($anuladas === 0 ? 'gray' : 'danger'),
         ];
+
+        // El fiado del día y lo abonado, solo si hubo (5-dic-2026).
+        if (! Dinero::esCero($fiado) || ! Dinero::esCero($abonosTotal)) {
+            $tarjetas[] = Stat::make('Fiado hoy', Dinero::formatear($fiado))
+                ->description('Abonaron '.Dinero::formatear($abonosTotal).' · lo fiado no entra a la caja')
+                ->descriptionIcon('heroicon-m-book-open')
+                ->color('warning');
+        }
+
+        return $tarjetas;
     }
 
     /**
