@@ -119,6 +119,18 @@ function Puede-Actualizar {
     }
 }
 
+# Lo que lee la página Sistema → Actualización del panel (5-dic-2026).
+function Escribir-Estado([string]$disponible, [bool]$lista, [string]$mensaje) {
+    New-Item -ItemType Directory -Path $CarpetaDescargas -Force | Out-Null
+    $estado = [ordered]@{
+        revisado   = (Get-Date -Format 'dd/MM/yyyy HH:mm')
+        disponible = $disponible
+        lista      = $lista
+        mensaje    = $mensaje
+    }
+    $estado | ConvertTo-Json | Set-Content -Path "$CarpetaDescargas\estado.json" -Encoding UTF8
+}
+
 # ── Configurar (una vez) ────────────────────────────────────────────────────
 if ($Configurar) {
     Exigir-Administrador
@@ -213,6 +225,15 @@ if (Test-Path "$Olympo\actualizando.txt") {
     return
 }
 
+# "Instalar ahora" desde el panel (5-dic-2026): la app deja este aviso y
+# lanza esta tarea. Vale como -Ahora: no espera la noche, pero el turno de
+# caja abierto se revisa igual.
+$avisoDelPanel = "$CarpetaDescargas\instalar-ahora.txt"
+if (Test-Path $avisoDelPanel) {
+    Remove-Item $avisoDelPanel -Force -ErrorAction SilentlyContinue
+    $Ahora = $true
+}
+
 $url = Leer-Clave-Opcional 'ACTUALIZACIONES_URL'
 $usuario = Leer-Clave-Opcional 'ACTUALIZACIONES_USUARIO'
 $clave = Leer-Clave-Opcional 'ACTUALIZACIONES_CLAVE'
@@ -228,6 +249,7 @@ try {
 }
 catch {
     # Sin internet o sin versión publicada: se reintenta en 30 minutos.
+    Escribir-Estado '' $false 'Sin conexión con el servidor de actualizaciones'
     if ($Ahora) {
         Aviso "No pude leer la última versión: $($_.Exception.Message)"
     }
@@ -236,6 +258,7 @@ catch {
 
 $instalada = Version-Instalada
 if ([string]::CompareOrdinal($ultima.version, $instalada) -le 0) {
+    Escribir-Estado $ultima.version $false 'Está al día'
     if ($Ahora) {
         Ok "Ya está al día ($instalada)."
     }
@@ -244,6 +267,7 @@ if ([string]::CompareOrdinal($ultima.version, $instalada) -le 0) {
 
 if (-not (Firma-Valida $ultima)) {
     Escribir-Log $Log "ALERTA $($ultima.version): la firma NO es válida. No se baja ni se instala."
+    Escribir-Estado '' $false 'La versión publicada NO tiene una firma válida: no se instala'
     if ($Ahora) {
         Falla "La versión $($ultima.version) no tiene una firma válida. No se instala."
     }
@@ -280,6 +304,7 @@ if (-not ((Test-Path $zip) -and (Sha256 $zip) -eq $ultima.sha256)) {
     Move-Item "$zip.parcial" $zip -Force
     Escribir-Log $Log "Lista para instalar: $($ultima.version) (firma y SHA-256 verificados)"
 }
+Escribir-Estado $ultima.version $true 'Lista para instalar (firma verificada)'
 
 # ── ¿Instalar ahora? ────────────────────────────────────────────────────────
 # Una versión que ya falló (y volvió sola a la anterior) no se reintenta cada
@@ -298,6 +323,7 @@ if (-not ($Ahora -or $esHora)) {
 
 $turnos = Puede-Actualizar
 if (-not $turnos.Puede) {
+    Escribir-Estado $ultima.version $true 'Lista: se instala cuando no haya turno de caja abierto'
     Escribir-Log $Log "Espera para instalar $($ultima.version): $($turnos.Motivo)"
     if ($Ahora) {
         Aviso "No se instala ahora: $($turnos.Motivo)"
@@ -318,6 +344,7 @@ catch {
 }
 
 if ($codigo -eq 0 -and (Version-Instalada) -eq $ultima.version) {
+    Escribir-Estado $ultima.version $false 'Instalada'
     Escribir-Log $Log "OK instalada $($ultima.version)"
     Remove-Item $marcaDeFallo -Force -ErrorAction SilentlyContinue
     # Solo se guarda la instalada: las viejas ocupan disco sin servir.
@@ -326,6 +353,7 @@ if ($codigo -eq 0 -and (Version-Instalada) -eq $ultima.version) {
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 else {
+    Escribir-Estado $ultima.version $false "Falló la instalación de esa versión: sigue la anterior, funcionando"
     Set-Content -Path $marcaDeFallo -Value "Falló el $(Get-Date) (código $codigo). Ver $LogsDir\actualizaciones.log" -Encoding UTF8
     Escribir-Log $Log "FALLO instalando $($ultima.version) (código $codigo). No se reintenta solo. Ver actualizaciones.log."
 }

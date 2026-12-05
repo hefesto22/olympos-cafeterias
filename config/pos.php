@@ -53,6 +53,15 @@ return [
     'servidor_local' => (bool) env('POS_SERVIDOR_LOCAL', false),
 
     /*
+    | Actualizaciones automáticas (5-dic-2026): dónde deja el actualizador de
+    | Windows su estado.json y dónde lee el aviso de "instalar ahora". Vacío =
+    | C:\olympo\actualizaciones (la carpeta de al lado de la app).
+    */
+    'actualizaciones' => [
+        'carpeta' => env('POS_ACTUALIZACIONES_CARPETA', ''),
+    ],
+
+    /*
     |--------------------------------------------------------------------------
     | Copia de consulta en la nube (4-dic-2026)
     |--------------------------------------------------------------------------

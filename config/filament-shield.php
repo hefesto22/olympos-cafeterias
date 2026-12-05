@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use App\Filament\Pages\ActualizacionPage;
 use App\Filament\Pages\Escritorio;
 use App\Filament\Pages\TipoDeNegocioPage;
 use BezhanSalleh\FilamentShield\Resources\Roles\RoleResource;
@@ -225,6 +226,9 @@ return [
              * cambiar el tipo de negocio (13-oct-2026).
              */
             TipoDeNegocioPage::class,
+
+            // Dueña y soporte, por canAccess() (5-dic-2026).
+            ActualizacionPage::class,
         ],
     ],
 
