@@ -243,9 +243,8 @@ it('el listado muestra el precio de venta junto al costo, con el margen sin ISV'
 it('sin entradas todavía no inventa un margen del 100 %', function (): void {
     $coca = articuloConInventario();
 
-    Existencia::create([
-        'tienda_id'      => laTienda()->id,
-        'variante_id'    => $coca->id,
+    // Desde el 5-dic-2026 el producto nace con su fila en cero.
+    Existencia::query()->updateOrCreate(['tienda_id' => laTienda()->id, 'variante_id' => $coca->id], [
         'cantidad'       => '0',
         'costo_promedio' => '0',
         'valor'          => '0',
@@ -270,11 +269,9 @@ it('en la abarrotería sí, y las existencias por revisar salen en la barra', fu
     laTienda()->update(['permitir_existencia_negativa' => true]);
     $coca = articuloConInventario();
 
-    Existencia::create([
-        'tienda_id'   => laTienda()->id,
-        'variante_id' => $coca->id,
-        'cantidad'    => '-2',
-        'revisar'     => true,
+    Existencia::query()->updateOrCreate(['tienda_id' => laTienda()->id, 'variante_id' => $coca->id], [
+        'cantidad' => '-2',
+        'revisar'  => true,
     ]);
 
     expect(EntradaResource::shouldRegisterNavigation())->toBeTrue()

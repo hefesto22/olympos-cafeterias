@@ -173,10 +173,13 @@ it('la cajera NO toca el CAI ni las tiendas', function (): void {
         ->and(TiendaResource::canViewAny())->toBeFalse();
 });
 
-it('la cajera NO edita el catálogo', function (): void {
+it('la cajera registra y edita productos, pero no los borra (5-dic-2026)', function (): void {
     $this->actingAs(unUsuarioCon(Rol::Cajera));
 
-    expect(ProductoResource::canViewAny())->toBeFalse();
+    expect(ProductoResource::canViewAny())->toBeTrue()
+        ->and(ProductoResource::canCreate())->toBeTrue()
+        ->and(auth()->user()?->can(Permisos::clave('update', 'Producto')))->toBeTrue()
+        ->and(auth()->user()?->can(Permisos::clave('delete', 'Producto')))->toBeFalse();
 });
 
 it('la cajera NO puede anular una venta', function (): void {
@@ -224,23 +227,19 @@ it('la dueña ve el botón de anular en el detalle', function (): void {
         ->assertActionVisible('anular');
 });
 
-it('la cajera registra la mercadería que llega, pero no la anula (5-dic-2026)', function (): void {
+it('la cajera lleva todo el inventario: entradas, proveedores, existencias y kardex (5-dic-2026)', function (): void {
     $cajera = unUsuarioCon(Rol::Cajera);
     $this->actingAs($cajera);
 
-    // "Administradores y cajeros registran inventario": recibe el camión.
+    // "También todo lo de inventario y catálogo."
     expect(EntradaResource::canViewAny())->toBeTrue()
         ->and(EntradaResource::canCreate())->toBeTrue()
-        ->and($cajera->can(Permisos::anularEntrada()))->toBeFalse()
-        ->and($cajera->can(Permisos::clave('create', 'Proveedor')))->toBeFalse();
-});
-
-it('la cajera NO ve existencias ni kardex: ahí está el costo de todo (§9.E7)', function (): void {
-    $this->actingAs(unUsuarioCon(Rol::Cajera));
-
-    expect(ExistenciaResource::canViewAny())->toBeFalse()
-        ->and(KardexResource::canViewAny())->toBeFalse()
-        ->and(unUsuarioCon(Rol::Cajera)->can(Permisos::ajustarExistencia()))->toBeFalse();
+        ->and($cajera->can(Permisos::anularEntrada()))->toBeTrue()
+        ->and($cajera->can(Permisos::clave('create', 'Proveedor')))->toBeTrue()
+        ->and(ExistenciaResource::canViewAny())->toBeTrue()
+        ->and(KardexResource::canViewAny())->toBeTrue()
+        ->and($cajera->can(Permisos::ajustarExistencia()))->toBeTrue()
+        ->and(CategoriaResource::canCreate())->toBeTrue();
 });
 
 it('la cajera ve las ventas pero no las borra', function (): void {
@@ -441,7 +440,7 @@ it('la dueña registra y anula gastos; la cajera ni los ve', function (): void {
     expect(GastoResource::canViewAny())->toBeFalse();
 });
 
-it('la dueña gestiona proveedores pero no los borra; la cajera ni los ve', function (): void {
+it('la dueña y la cajera gestionan proveedores pero no los borran', function (): void {
     $duena = unUsuarioCon(Rol::Duena);
     $this->actingAs($duena);
 
@@ -451,9 +450,12 @@ it('la dueña gestiona proveedores pero no los borra; la cajera ni los ve', func
         // Un proveedor con compras deja entradas apuntando a él: se desactiva.
         ->and($duena->can(Permisos::clave('delete', 'Proveedor')))->toBeFalse();
 
-    $this->actingAs(unUsuarioCon(Rol::Cajera));
+    // 5-dic-2026: la cajera lleva todo el inventario.
+    $cajera = unUsuarioCon(Rol::Cajera);
+    $this->actingAs($cajera);
 
-    expect(ProveedorResource::canViewAny())->toBeFalse();
+    expect(ProveedorResource::canViewAny())->toBeTrue()
+        ->and($cajera->can(Permisos::clave('delete', 'Proveedor')))->toBeFalse();
 });
 
 it('ni la dueña edita ni borra una entrada: se anula', function (): void {

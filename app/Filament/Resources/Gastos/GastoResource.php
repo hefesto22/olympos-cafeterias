@@ -59,6 +59,15 @@ class GastoResource extends Resource
         return Negocio::actual()->usa('gastos');
     }
 
+    /**
+     * Apagado, tampoco se entra escribiendo la dirección (5-dic-2026: en el
+     * súper no se usa).
+     */
+    public static function canAccess(): bool
+    {
+        return Negocio::actual()->usa('gastos') && parent::canAccess();
+    }
+
     public static function getNavigationGroup(): ?string
     {
         return 'Operación';

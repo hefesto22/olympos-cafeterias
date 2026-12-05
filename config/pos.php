@@ -159,7 +159,9 @@ return [
             'modulos' => [
                 'modificadores' => false,
                 'inventario'    => true,
-                'gastos'        => true,
+                // 5-dic-2026: "eso de gastos no tiene lógica, ellos no lo
+                // verán". Se puede encender sin migrar nada.
+                'gastos' => false,
                 // 5-dic-2026: "marcas no es necesario para el súper, no se
                 // muestra". La columna sigue: se puede encender sin migrar.
                 'marcas' => false,

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Support\Cantidad;
+use App\Support\Dinero;
+use App\Support\Negocio;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -94,6 +96,48 @@ class Variante extends Model
             'ganancia'            => 'decimal:2',
             'activo'              => 'boolean',
         ];
+    }
+
+    /**
+     * 5-dic-2026, súper: "los productos no aparecen en existencias hasta el
+     * primer ingreso, y no se pueden manejar". Un producto que lleva
+     * inventario nace con su fila en cero en cada tienda: así sale en
+     * Existencias y se le puede cargar lo que hay con Ajustar.
+     */
+    protected static function booted(): void
+    {
+        static::saved(static function (Variante $variante): void {
+            if ($variante->variante_base_id !== null || ! $variante->controla_existencia) {
+                return;
+            }
+
+            // En la cafetería no hay pantalla de inventario (C1).
+            if (! Negocio::actual()->usa('inventario')) {
+                return;
+            }
+
+            // Solo al crearla o al encenderle el inventario, no en cada cambio de precio.
+            if (! $variante->wasRecentlyCreated && ! $variante->wasChanged('controla_existencia')) {
+                return;
+            }
+
+            $ahora = Carbon::now();
+            $costo = Dinero::comparar($variante->costo ?? '0', '0') > 0 ? Dinero::redondear($variante->costo, 4) : '0';
+
+            foreach (Tienda::query()->pluck('id') as $tiendaId) {
+                // insertOrIgnore: si ya hay fila (o la crea otra caja), no se toca.
+                Existencia::query()->insertOrIgnore([
+                    'tienda_id'      => $tiendaId,
+                    'variante_id'    => $variante->id,
+                    'cantidad'       => '0',
+                    'costo_promedio' => $costo,
+                    'valor'          => '0',
+                    'revisar'        => false,
+                    'created_at'     => $ahora,
+                    'updated_at'     => $ahora,
+                ]);
+            }
+        });
     }
 
     /**

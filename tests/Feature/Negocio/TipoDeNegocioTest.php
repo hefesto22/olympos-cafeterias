@@ -41,7 +41,8 @@ it('la abarrotería lleva inventario y gastos, y no modificadores', function ():
 
     expect($negocio->nombre())->toBe('Abarrotería')
         ->and($negocio->usa('inventario'))->toBeTrue()
-        ->and($negocio->usa('gastos'))->toBeTrue()
+        // 5-dic-2026: en el súper los gastos vienen apagados.
+        ->and($negocio->usa('gastos'))->toBeFalse()
         ->and($negocio->usa('modificadores'))->toBeFalse()
         ->and($negocio->controlaExistenciaPorDefecto())->toBeTrue()
         ->and($negocio->textoTitulo('catalogo'))->toBe('Catálogo')

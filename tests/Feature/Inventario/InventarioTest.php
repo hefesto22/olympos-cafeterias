@@ -485,7 +485,8 @@ it('lo que no lleva inventario se vende como siempre: sin kardex ni existencia (
     $venta = venderDelEstante(turnoAbierto(), $latte, '2');
 
     expect(MovimientoInventario::query()->count())->toBe(0)
-        ->and(Existencia::query()->count())->toBe(0)
+        // La fila en cero con que nace el producto (5-dic-2026) no se movió.
+        ->and(Existencia::query()->where('cantidad', '<>', 0)->count())->toBe(0)
         ->and($venta->lineas()->firstOrFail()->costo_unitario)->toBe('15.0000');
 });
 

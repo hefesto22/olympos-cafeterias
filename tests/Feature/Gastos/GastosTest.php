@@ -45,7 +45,17 @@ function gastar(string $monto, CategoriaGasto $categoria = CategoriaGasto::Servi
 beforeEach(function (): void {
     $this->seed(TiendaSeeder::class);
     $this->seed(PerfilAbarroteriaSeeder::class);
-    config(['pos.negocio' => 'abarroteria']);
+    // El módulo viene apagado en el súper (5-dic-2026); acá se prueba encendido.
+    config(['pos.negocio' => 'abarroteria', 'pos.negocios.abarroteria.modulos.gastos' => true]);
+});
+
+it('en el súper los gastos vienen apagados: ni en el menú ni por la dirección (5-dic-2026)', function (): void {
+    config(['pos.negocios.abarroteria.modulos.gastos' => false]);
+    Filament::setCurrentPanel('admin');
+    $this->actingAs(elCajero());
+
+    expect(GastoResource::shouldRegisterNavigation())->toBeFalse()
+        ->and(GastoResource::canAccess())->toBeFalse();
 });
 
 it('registra el gasto con su fecha, categoría y monto', function (): void {

@@ -107,6 +107,22 @@ class RolesDeCafeteriaSeeder extends Seeder
             // da identidad o RTN, y recibe los abonos en el mostrador.
             Permisos::verCredito(),
             Permisos::abonarCredito(),
+
+            /*
+             * 5-dic-2026, súper: "que el cajero pueda registrar productos y
+             * editarlos, también todo lo de inventario y catálogo". Lo mismo
+             * que el administrador en catálogo e inventario.
+             */
+            ...Permisos::gestion('Producto'),
+            ...Permisos::gestion('TipoProducto'),
+            ...Permisos::gestionTotal('Categoria'),
+            ...Permisos::gestionTotal('Unidad'),
+            Permisos::anularEntrada(),
+            ...Permisos::gestion('Proveedor'),
+            ...Permisos::soloLectura('Existencia'),
+            Permisos::ajustarExistencia(),
+            ...Permisos::soloLectura('Lote'),
+            ...Permisos::soloLectura('MovimientoInventario'),
         ];
     }
 
