@@ -190,9 +190,32 @@ it('escanear el combo pregunta cuánto costó, con lo que trae y a cuánto se ve
             && $r['combo']['combos'] === 6
             && $r['combo']['titulo'] === 'PROMO CHAMPU + ACONDICIONADOR'
             && $r['combo']['por_igual'] === false
-            && array_column($r['combo']['partes'], 'precio') === ['L 750.00', 'L 450.00'])
+            && array_column($r['combo']['partes'], 'precio') === ['L 750.00', 'L 450.00']
+            // "Costo con ISV si es gravado, solo costo si es exento."
+            && $r['combo']['isv'] === 'con ISV'
+            && array_column($r['combo']['partes'], 'isv') === ['con ISV', 'con ISV'])
         // Todavía no agrega nada: espera el costo.
         ->assertSet('data.lineas', fn (mixed $lineas): bool => collect((array) $lineas)->filter(fn ($l) => filled($l['variante_id'] ?? null))->isEmpty());
+});
+
+it('el combo dice cómo se escribe su costo: con ISV, solo el costo, o con ISV lo gravado', function (): void {
+    [, $acondicionador, $combo] = ccPromo();
+
+    // El acondicionador exento: el combo trae uno de cada cosa.
+    $acondicionador->update(['tasa_isv' => '0.0000']);
+
+    Livewire::test(CreateEntrada::class)
+        ->call('agregarPorTexto', CC_COMBO)
+        ->assertReturned(fn (array $r): bool => $r['combo']['isv'] === 'con ISV lo gravado'
+            && array_column($r['combo']['partes'], 'isv') === ['con ISV', 'exento']);
+
+    // La tienda que escribe el costo sin ISV no necesita la nota.
+    config(['pos.negocios.abarroteria.costo_con_isv' => false]);
+
+    Livewire::test(CreateEntrada::class)
+        ->call('agregarPorTexto', CC_COMBO)
+        ->assertReturned(fn (array $r): bool => $r['combo']['isv'] === ''
+            && array_column($r['combo']['partes'], 'isv') === ['', '']);
 });
 
 it('6 combos a L 1,000 entran como 6 champús a L 625 y 6 acondicionadores a L 375, y los precios no se mueven', function (): void {

@@ -716,11 +716,7 @@ class CreateEntrada extends CreateRecord
             $hoy = Dinero::sumar($hoy, Dinero::multiplicar((string) $cuantas, EntradaForm::comoEnFactura($id, $costos[$id] ?? '0')));
         }
 
-        $isv = match (true) {
-            ! Negocio::actual()->costoConIsv()         => '',
-            Dinero::comparar($caja->tasa_isv, '0') > 0 => 'con ISV',
-            default                                    => 'exento',
-        };
+        $isv = self::comoSeEscribe([(string) $caja->tasa_isv]);
 
         return [
             'estado' => 'caja',
@@ -855,6 +851,13 @@ class CreateEntrada extends CreateRecord
             $hoy = Dinero::sumar($hoy, Dinero::multiplicar($parte['cantidad'], EntradaForm::comoEnFactura($parte['variante_id'], $costos[$parte['variante_id']] ?? '0')));
         }
 
+        /** @var array<int, string> $tasas */
+        $tasas = Variante::query()
+            ->whereIn('id', array_column($partes, 'variante_id'))
+            ->pluck('tasa_isv', 'id')
+            ->map(static fn (mixed $tasa): string => is_scalar($tasa) ? (string) $tasa : '0')
+            ->all();
+
         return [
             'estado' => 'combo',
             'combo'  => [
@@ -863,11 +866,13 @@ class CreateEntrada extends CreateRecord
                 'combos' => max(1, (int) $combos),
                 // Lo que cuestan hoy sus productos: el punto de partida.
                 'costo'     => Dinero::comparar($hoy, '0') > 0 ? Dinero::redondear($hoy) : '',
+                'isv'       => self::comoSeEscribe(array_values($tasas)),
                 'por_igual' => in_array(null, array_column($partes, 'peso'), true),
                 'partes'    => array_map(static fn (array $parte): array => [
                     'nombre'   => $parte['nombre'],
                     'cantidad' => Cantidad::formatear($parte['cantidad']),
                     'precio'   => $parte['peso'] !== null ? Dinero::formatear($parte['peso']) : null,
+                    'isv'      => self::comoSeEscribe([$tasas[$parte['variante_id']] ?? '0'], 'exento'),
                 ], $partes),
             ],
         ];
@@ -935,6 +940,29 @@ class CreateEntrada extends CreateRecord
         };
 
         return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantos} de {$this->nombreDelCombo($combo)}: ".implode(' · ', $detalle).'.'.$como];
+    }
+
+    /**
+     * Cómo se escribe el costo, al lado de donde se escribe (11-dic-2026).
+     * Mauricio: "costo con ISV si es gravado, solo costo si es exento". Vacío
+     * si la tienda escribe los costos sin ISV: ahí no hay nada que aclarar.
+     *
+     * @param list<string> $tasas La del producto, o las de lo que trae el combo
+     * @param string $exento Lo que dice si ninguno lleva ISV
+     */
+    private static function comoSeEscribe(array $tasas, string $exento = 'exento: solo el costo'): string
+    {
+        if ($tasas === [] || ! Negocio::actual()->costoConIsv()) {
+            return '';
+        }
+
+        $gravadas = count(array_filter($tasas, static fn (string $tasa): bool => Dinero::comparar($tasa, '0') > 0));
+
+        return match ($gravadas) {
+            count($tasas) => 'con ISV',
+            0             => $exento,
+            default       => 'con ISV lo gravado',
+        };
     }
 
     /**

@@ -58,15 +58,16 @@ function conRol(Rol $rol): User
     return $usuario;
 }
 
-it('la ven la dueña y soporte; la cajera y el administrador no', function (): void {
+it('la ven la dueña, soporte y la cajera; el administrador no', function (): void {
     $this->actingAs(conRol(Rol::Duena));
     expect(ActualizacionPage::canAccess())->toBeTrue();
 
     $this->actingAs(elCajero());
     expect(ActualizacionPage::canAccess())->toBeTrue();
 
+    // 11-dic-2026: "que la cajera también pueda descargar las actualizaciones".
     $this->actingAs(conRol(Rol::Cajera));
-    expect(ActualizacionPage::canAccess())->toBeFalse();
+    expect(ActualizacionPage::canAccess())->toBeTrue();
 
     $this->actingAs(conRol(Rol::Administrador));
     expect(ActualizacionPage::canAccess())->toBeFalse();

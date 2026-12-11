@@ -975,12 +975,12 @@ it('la caja abre con lo que cuesta hoy, como se escribe en la factura: con ISV o
 
     expect(collect((array) $lineas)->pluck('costo_unitario')->filter()->values()->all())->toBe(['11.50']);
 
-    // Exento: se avisa que va sin ISV.
+    // Exento: "solo costo si es exento".
     Variante::query()->whereKey($caja->id)->update(['tasa_isv' => '0.0000']);
 
     Livewire::test(CreateEntrada::class)
         ->call('agregarPorTexto', csCodigoCaja())
-        ->assertReturned(fn (array $r): bool => $r['caja']['isv'] === 'exento');
+        ->assertReturned(fn (array $r): bool => $r['caja']['isv'] === 'exento: solo el costo');
 });
 
 // ── Los cuatro pasos y «otro tamaño» (6-dic-2026, diseño aprobado) ───────

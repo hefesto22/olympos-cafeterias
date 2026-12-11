@@ -491,7 +491,10 @@
                 </label>
 
                 <label class="block">
-                    <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Costo de cada combo</span>
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-200">
+                        Costo de cada combo
+                        <span class="text-gray-500 dark:text-gray-400" x-text="combo.isv ? '· ' + combo.isv : ''"></span>
+                    </span>
                     <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/20 dark:border-white/10 dark:bg-white/5">
                         <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
                         <input
@@ -513,7 +516,7 @@
                     <li class="flex flex-wrap gap-x-2">
                         <span class="font-medium tabular-nums" x-text="parte.cantidad"></span>
                         <span x-text="parte.nombre"></span>
-                        <span class="text-gray-500 dark:text-gray-400" x-text="parte.precio ? '· se vende a ' + parte.precio : '· sin precio todavía'"></span>
+                        <span class="text-gray-500 dark:text-gray-400" x-text="(parte.precio ? '· se vende a ' + parte.precio : '· sin precio todavía') + (parte.isv ? ' · ' + parte.isv : '')"></span>
                     </li>
                 </template>
             </ul>

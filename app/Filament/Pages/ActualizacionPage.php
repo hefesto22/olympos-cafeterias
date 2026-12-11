@@ -22,10 +22,13 @@ use Filament\Support\Icons\Heroicon;
  * la PC; esto es para no esperar.
  *
  * Solo en la PC de la tienda (POS_SERVIDOR_LOCAL): en la copia en la nube no
- * hay nada que actualizar desde aquí. Solo la dueña y soporte: detener el
- * sistema dos minutos no es decisión de la cajera ni del administrador. No
- * lleva permiso de Shield (excluida en config/filament-shield.php), igual
- * que Tipo de negocio.
+ * hay nada que actualizar desde aquí. La dueña, soporte y la CAJERA
+ * (11-dic-2026, Mauricio: "que la cajera también pueda descargar las
+ * actualizaciones": es la que está en la PC; la dueña no siempre). El
+ * cinturón sigue siendo el turno: no se instala con una caja abierta
+ * (`ActualizadorDeLaTienda::instalarAhora`). El administrador no, hasta que
+ * se pida. No lleva permiso de Shield (excluida en
+ * config/filament-shield.php), igual que Tipo de negocio.
  */
 class ActualizacionPage extends Page
 {
@@ -71,7 +74,7 @@ class ActualizacionPage extends Page
             && config('pos.espejo') !== true
             && $user !== null
             && method_exists($user, 'hasAnyRole')
-            && $user->hasAnyRole([Utils::getSuperAdminName(), Rol::Duena->value]);
+            && $user->hasAnyRole([Utils::getSuperAdminName(), Rol::Duena->value, Rol::Cajera->value]);
     }
 
     /**
