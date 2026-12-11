@@ -14,6 +14,11 @@
     partes iguales; Enter agrega una línea por sabor. Tiene que sumar lo que
     traen las cajas.
 
+    EL COMBO (11-dic-2026): al escanearlo se abre «¿Cuánto costó cada
+    combo?» con lo que trae y a cuánto se vende cada uno suelto. El costo se
+    reparte en esa proporción (lo calcula el servidor: RepartoDeCombo); vacío,
+    cada uno entra con su último costo.
+
     El input NO va atado con wire:model: el lector teclea más rápido que
     cualquier round-trip, y el Enter tiene que agregar, no guardar la entrada.
     Las sugerencias van por un método #[Renderless]: no redibujan la tabla en
@@ -29,6 +34,7 @@
         temporizador: null,
         pedido: 0,
         caja: null,
+        combo: null,
 
         foco() { this.$nextTick(() => this.$refs.campo?.focus()) },
 
@@ -53,7 +59,8 @@
             this.aviso = r.mensaje ?? '';
             this.error = r.estado === 'error';
             if (r.estado === 'caja') { this.abrirCaja(r.caja); return; }
-            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; }
+            if (r.estado === 'combo') { this.abrirCombo(r.combo); return; }
+            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; this.combo = null; }
             if (r.estado === 'varios') { this.opciones = r.opciones; this.sel = 0; }
             if (r.estado === 'error') { this.opciones = []; this.$refs.campo.select(); }
         },
@@ -134,6 +141,25 @@
         },
 
         cancelarCaja() { this.caja = null; this.aviso = ''; this.foco(); },
+
+        abrirCombo(combo) {
+            this.opciones = [];
+            this.$refs.campo.value = '';
+            this.caja = null;
+            this.combo = { ...combo };
+            setTimeout(() => { this.$refs.costoCombo?.focus(); this.$refs.costoCombo?.select(); }, 60);
+        },
+
+        async confirmarCombo() {
+            if (this.combo === null || this.ocupado) return;
+            this.ocupado = true;
+            try {
+                const r = await $wire.recibirCombo(this.combo.id, this.combo.combos, this.combo.costo);
+                this.mostrar(r);
+            } finally { this.ocupado = false; if (this.combo === null) this.foco(); }
+        },
+
+        cancelarCombo() { this.combo = null; this.aviso = ''; this.foco(); },
     }"
     x-init="foco()"
     class="olympo-escaner"
@@ -277,6 +303,84 @@
                         x-ref="confirmar"
                         x-on:click="confirmarCaja()"
                         x-bind:disabled="! cuadra() || ocupado"
+                        class="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >Agregar a la entrada</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    {{-- ¿Cuánto costó cada combo? --}}
+    <template x-if="combo">
+        <div
+            x-on:keydown.escape.prevent.stop="cancelarCombo()"
+            class="mt-3 rounded-xl border border-primary-200 bg-primary-50/60 p-4 dark:border-primary-400/20 dark:bg-primary-400/5"
+        >
+            <div>
+                <p class="text-base font-semibold text-gray-950 dark:text-white">¿Cuánto costó cada combo?</p>
+                <p class="text-sm text-gray-600 dark:text-gray-400" x-text="combo.titulo"></p>
+            </div>
+
+            <div class="mt-3 flex flex-wrap items-end gap-4">
+                <label class="block">
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Combos</span>
+                    <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        x-model="combo.combos"
+                        x-on:keydown.enter.prevent.stop="confirmarCombo()"
+                        class="mt-1 block w-24 rounded-lg border border-gray-300 bg-white py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                    />
+                </label>
+
+                <label class="block">
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Costo de cada combo</span>
+                    <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/20 dark:border-white/10 dark:bg-white/5">
+                        <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                        <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            x-ref="costoCombo"
+                            x-model="combo.costo"
+                            x-on:keydown.enter.prevent.stop="confirmarCombo()"
+                            placeholder="Como en la factura"
+                            class="block w-40 border-0 bg-transparent py-1.5 text-end text-sm tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                        />
+                    </span>
+                </label>
+            </div>
+
+            <ul class="mt-3 space-y-1 text-sm text-gray-700 dark:text-gray-200">
+                <template x-for="(parte, i) in combo.partes" :key="i">
+                    <li class="flex flex-wrap gap-x-2">
+                        <span class="font-medium tabular-nums" x-text="parte.cantidad"></span>
+                        <span x-text="parte.nombre"></span>
+                        <span class="text-gray-500 dark:text-gray-400" x-text="parte.precio ? '· se vende a ' + parte.precio : '· sin precio todavía'"></span>
+                    </li>
+                </template>
+            </ul>
+
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p
+                    class="text-sm"
+                    x-bind:class="combo.por_igual ? 'font-medium text-warning-700 dark:text-warning-400' : 'text-gray-600 dark:text-gray-400'"
+                    x-text="combo.por_igual
+                        ? 'Alguno no tiene precio ni costo: el costo se reparte por igual y la ganancia le pone el precio al registrar.'
+                        : 'El costo se reparte según el precio de cada uno suelto.'"
+                ></p>
+
+                <div class="flex gap-2">
+                    <button
+                        type="button"
+                        x-on:click="cancelarCombo()"
+                        class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
+                    >Cancelar</button>
+                    <button
+                        type="button"
+                        x-on:click="confirmarCombo()"
+                        x-bind:disabled="ocupado"
                         class="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >Agregar a la entrada</button>
                 </div>

@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Entradas\Pages;
 
 use App\Domain\Exceptions\GrupoOlympoException;
 use App\Domain\Inventario\LineaDeEntrada;
+use App\Domain\Inventario\RepartoDeCombo;
 use App\Domain\ValueObjects\CodigoBarras;
 use App\Filament\Resources\Entradas\EntradaResource;
 use App\Filament\Resources\Entradas\Schemas\EntradaForm;
@@ -116,7 +117,7 @@ class CreateEntrada extends CreateRecord
      * (14-oct-2026). Devuelve a Alpine qué pasó, para que lo diga debajo del
      * buscador sin una notificación por cada escaneo.
      *
-     * @return array{estado: string, mensaje?: string, opciones?: list<array{id: int, etiqueta: string}>, caja?: array<string, mixed>}
+     * @return array{estado: string, mensaje?: string, opciones?: list<array{id: int, etiqueta: string}>, caja?: array<string, mixed>, combo?: array<string, mixed>}
      */
     public function agregarPorTexto(string $texto): array
     {
@@ -222,7 +223,7 @@ class CreateEntrada extends CreateRecord
      * La elegida de la lista cuando el nombre coincidió con varias. El texto
      * original viaja para no perder el "10*" que se escribió antes.
      *
-     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>}
+     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>, combo?: array<string, mixed>}
      */
     public function agregarVariante(int $varianteId, string $texto = ''): array
     {
@@ -236,9 +237,9 @@ class CreateEntrada extends CreateRecord
      * "Agregar a mano"), la usa; si no, agrega una al final. Dos líneas del
      * mismo producto en una entrada son un error de captura, no dos compras.
      *
-     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>}
+     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>, combo?: array<string, mixed>}
      */
-    private function agregarLinea(int $varianteId, string $cantidad, ?string $costoSugerido = null): array
+    private function agregarLinea(int $varianteId, string $cantidad, ?string $costoSugerido = null, ?string $costoDelCombo = null): array
     {
         $variante = Variante::query()
             ->with(['producto:id,nombre,unidad_id', 'producto.unidad:id,nombre,abreviatura,permite_fraccion', 'base:id,controla_existencia'])
@@ -255,9 +256,10 @@ class CreateEntrada extends CreateRecord
             return $this->preguntarQueTraia($variante, $sabores, $cantidad);
         }
 
-        // El combo de productos distintos se abre en lo que trae (6-dic-2026).
+        // El combo de productos distintos pregunta cuánto costó, y se abre
+        // en lo que trae con ese costo repartido (6 y 11-dic-2026).
         if ($variante->esSurtida()) {
-            return $this->abrirSurtida($variante, $cantidad);
+            return $this->preguntarCostoDelCombo($variante, $cantidad);
         }
 
         if (! $variante->varianteDeExistencia()->controla_existencia) {
@@ -278,6 +280,16 @@ class CreateEntrada extends CreateRecord
         foreach ($lineas as $clave => $linea) {
             if (is_numeric($linea['variante_id'] ?? null) && (int) $linea['variante_id'] === $varianteId) {
                 $nueva = Cantidad::formatear(Dinero::sumar($linea['cantidad'] ?? 0, $cantidad));
+
+                // Lo del combo trae su costo: la línea queda con el promedio
+                // de las dos, para que el importe siga siendo lo pagado.
+                if ($costoDelCombo !== null && is_numeric($linea['costo_unitario'] ?? null) && Dinero::comparar($nueva, '0') > 0) {
+                    $valor = Dinero::sumar(Dinero::multiplicar($linea['cantidad'] ?? 0, $linea['costo_unitario']), Dinero::multiplicar($cantidad, $costoDelCombo));
+                    $lineas[$clave]['costo_unitario'] = self::legible(Dinero::redondear(Dinero::dividir($valor, $nueva), 4));
+                } elseif ($costoDelCombo !== null) {
+                    $lineas[$clave]['costo_unitario'] = self::legible($costoDelCombo);
+                }
+
                 $lineas[$clave]['cantidad'] = $nueva;
                 $this->guardarLineas($data, $lineas);
 
@@ -285,8 +297,9 @@ class CreateEntrada extends CreateRecord
             }
         }
 
-        // La caja surtida trae el costo de cada sabor si nunca se compró suelto.
-        $costo = EntradaForm::ultimoCosto($varianteId) ?? $costoSugerido;
+        // La caja surtida trae el costo de cada sabor si nunca se compró
+        // suelto; lo del combo, su parte de lo que costó el combo.
+        $costo = $costoDelCombo !== null ? self::legible($costoDelCombo) : (EntradaForm::ultimoCosto($varianteId) ?? $costoSugerido);
         $fila = ['variante_id' => $varianteId, 'cantidad' => $cantidad, 'costo_unitario' => $costo];
         $vacia = null;
 
@@ -461,61 +474,182 @@ class CreateEntrada extends CreateRecord
     }
 
     /**
-     * CAJA SURTIDA (6-dic-2026): "se corrige al recibir". Escanear la caja
-     * agrega una línea por cada sabor con el reparto propuesto (8 · 8 · 8 por
-     * caja); si el camión trajo 10 de vainilla y 6 de fresa, se corrige ahí
-     * mismo en la tabla. La existencia entra a cada sabor, no a la caja.
+     * EL COMBO (11-dic-2026). Mauricio: "compramos una promoción de un champú
+     * y un acondicionador, el costo total fue de 1,000; un cliente se quiere
+     * llevar solo el champú… debe calcular el costo de cada uno".
+     *
+     * Escanear el combo abre «¿Cuánto costó cada combo?» con lo que trae y a
+     * cuánto se vende cada uno suelto: el costo se reparte en esa proporción
+     * (`RepartoDeCombo`). La existencia entra a cada producto, no al combo.
+     *
+     * @return array{estado: string, mensaje?: string, combo?: array<string, mixed>}
+     */
+    private function preguntarCostoDelCombo(Variante $combo, string $combos): array
+    {
+        $nombre = $this->nombreDelCombo($combo);
+
+        if (Cantidad::tieneDecimales($combos)) {
+            return ['estado' => 'error', 'mensaje' => "«{$nombre}» se recibe entero: no acepta {$combos}."];
+        }
+
+        $partes = $this->partesDelCombo($combo);
+
+        if (is_string($partes)) {
+            return ['estado' => 'error', 'mensaje' => $partes];
+        }
+
+        $costos = app(SurtidoService::class)->costosVigentes(array_column($partes, 'variante_id'));
+        $hoy = '0';
+
+        foreach ($partes as $parte) {
+            $hoy = Dinero::sumar($hoy, Dinero::multiplicar($parte['cantidad'], EntradaForm::comoEnFactura($parte['variante_id'], $costos[$parte['variante_id']] ?? '0')));
+        }
+
+        return [
+            'estado' => 'combo',
+            'combo'  => [
+                'id'     => $combo->id,
+                'titulo' => $nombre,
+                'combos' => max(1, (int) $combos),
+                // Lo que cuestan hoy sus productos: el punto de partida.
+                'costo'     => Dinero::comparar($hoy, '0') > 0 ? Dinero::redondear($hoy) : '',
+                'por_igual' => in_array(null, array_column($partes, 'peso'), true),
+                'partes'    => array_map(static fn (array $parte): array => [
+                    'nombre'   => $parte['nombre'],
+                    'cantidad' => Cantidad::formatear($parte['cantidad']),
+                    'precio'   => $parte['peso'] !== null ? Dinero::formatear($parte['peso']) : null,
+                ], $partes),
+            ],
+        ];
+    }
+
+    /**
+     * Lo que se contestó en «¿Cuánto costó cada combo?»: una línea por cada
+     * producto que trae, con su parte del costo. Sin costo, cada uno entra
+     * con su último costo, como antes.
      *
      * @return array{estado: string, mensaje?: string}
      */
-    private function abrirSurtida(Variante $surtida, string $cajas): array
+    public function recibirCombo(int $comboId, mixed $combos, mixed $costo): array
     {
-        // «MALTEADA SULA · Caja surtida» si es la caja de un producto con
-        // sabores; el nombre del combo si es un producto aparte.
-        $nombre = trim($surtida->producto->nombre.($surtida->clave_atributos === Variante::CLAVE_SURTIDA ? ' · '.$surtida->nombre_variante : ''));
+        $combo = Variante::query()->with('producto:id,nombre')->find($comboId);
 
-        if (Cantidad::tieneDecimales($cajas)) {
-            return ['estado' => 'error', 'mensaje' => "«{$nombre}» se recibe por caja entera: no acepta {$cajas}."];
+        if (! $combo instanceof Variante || ! $combo->activo || ! $combo->esSurtida()) {
+            return ['estado' => 'error', 'mensaje' => 'Ese combo ya no está activo.'];
         }
 
-        $servicio = app(SurtidoService::class);
-        $partes = $servicio->abrir($surtida, $cajas);
-        $ids = array_map(static fn (array $parte): int => $parte['variante_id'], $partes);
-
-        $inactivas = Variante::query()->whereIn('id', $ids)->where('activo', false)->count()
-            + count($ids) - Variante::query()->whereIn('id', $ids)->count();
-
-        if ($partes === [] || $inactivas > 0) {
-            return ['estado' => 'error', 'mensaje' => "«{$nombre}» tiene un producto adentro que ya no está activo. Revisá qué trae en Catálogo → Productos."];
+        if (! is_numeric($combos) || (int) $combos < 1 || Cantidad::tieneDecimales((string) $combos)) {
+            return ['estado' => 'error', 'mensaje' => 'Decí cuántos combos llegaron, en enteros.'];
         }
 
-        $etiquetas = $servicio->etiquetas($ids);
-        $costos = $servicio->costosVigentes($ids);
-        // Del mismo producto basta el sabor: «16 VAINILLA · Unidad».
-        $delMismo = Variante::query()->whereIn('id', $ids)->where('producto_id', $surtida->producto_id)->pluck('nombre_variante', 'id');
+        $costo = trim(str_replace(',', '.', is_scalar($costo) ? (string) $costo : ''));
+
+        if ($costo !== '' && (! is_numeric($costo) || Dinero::esNegativo($costo))) {
+            return ['estado' => 'error', 'mensaje' => 'El costo del combo va en lempiras, sin signo menos.'];
+        }
+
+        $partes = $this->partesDelCombo($combo);
+
+        if (is_string($partes)) {
+            return ['estado' => 'error', 'mensaje' => $partes];
+        }
+
+        $reparto = $costo !== '' ? RepartoDeCombo::repartir($costo, $partes) : null;
         $detalle = [];
 
         foreach ($partes as $parte) {
-            $costo = $costos[$parte['variante_id']] ?? null;
+            $id = $parte['variante_id'];
+            $cantidad = Cantidad::formatear(Dinero::multiplicar($parte['cantidad'], (string) (int) $combos));
+            $suyo = $reparto['costos'][$id] ?? null;
+            $vigente = $suyo === null ? (app(SurtidoService::class)->costosVigentes([$id])[$id] ?? null) : null;
+
             $resultado = $this->agregarLinea(
-                $parte['variante_id'],
-                Cantidad::formatear($parte['cantidad']),
-                $costo !== null && Dinero::comparar($costo, '0') > 0 ? Dinero::redondear(EntradaForm::comoEnFactura($parte['variante_id'], $costo), 2) : null,
+                $id,
+                $cantidad,
+                $vigente !== null && Dinero::comparar($vigente, '0') > 0 ? Dinero::redondear(EntradaForm::comoEnFactura($id, $vigente), 2) : null,
+                $suyo,
             );
 
             if ($resultado['estado'] !== 'agregado') {
                 return $resultado;
             }
 
-            $detalle[] = Cantidad::formatear($parte['cantidad']).' '.($delMismo[$parte['variante_id']] ?? $etiquetas[$parte['variante_id']] ?? '');
+            $detalle[] = $cantidad.' '.$parte['nombre'].($suyo !== null ? ' a '.Dinero::formatearCosto($suyo) : '');
         }
 
-        $cuantas = Cantidad::formatear($cajas);
+        $cuantos = (int) $combos === 1 ? '1 combo' : "{$combos} combos";
+        $como = match (true) {
+            $reparto === null     => ' Cada uno con su último costo.',
+            $reparto['por_igual'] => ' Repartido por igual: alguno no tiene precio ni costo para medirlo.',
+            default               => ' Repartido según el precio de cada uno.',
+        };
 
-        return [
-            'estado'  => 'agregado',
-            'mensaje' => "✓ {$nombre} ×{$cuantas} abierta: ".implode(' · ', $detalle).'. Si vino distinto, corregí las cantidades.',
-        ];
+        return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantos} de {$this->nombreDelCombo($combo)}: ".implode(' · ', $detalle).'.'.$como];
+    }
+
+    /**
+     * «MALTEADA SULA · Caja surtida» si es la caja de un producto con
+     * sabores; el nombre del combo si es un producto aparte.
+     */
+    private function nombreDelCombo(Variante $combo): string
+    {
+        return trim($combo->producto->nombre.($combo->clave_atributos === Variante::CLAVE_SURTIDA ? ' · '.$combo->nombre_variante : ''));
+    }
+
+    /**
+     * Lo que trae UN combo, con lo que vale cada producto suelto para
+     * repartir el costo: su precio de venta; sin precio, el que daría su
+     * ganancia sobre su costo; sin nada de eso, null. O el porqué no se puede
+     * abrir.
+     *
+     * @return list<array{variante_id: int, cantidad: string, nombre: string, peso: ?string}>|string
+     */
+    private function partesDelCombo(Variante $combo): array|string
+    {
+        $partes = app(SurtidoService::class)->abrir($combo, '1');
+        $ids = array_map(static fn (array $parte): int => $parte['variante_id'], $partes);
+        $variantes = Variante::query()->with('producto')->whereIn('id', $ids)->where('activo', true)->get()->keyBy('id');
+
+        if ($partes === [] || $variantes->count() !== count(array_unique($ids))) {
+            return "«{$this->nombreDelCombo($combo)}» tiene un producto adentro que ya no está activo. Revisá qué trae en Catálogo → Productos.";
+        }
+
+        $servicio = app(SurtidoService::class);
+        $etiquetas = $servicio->etiquetas($ids);
+        $costos = $servicio->costosVigentes($ids);
+        $precios = app(PrecioSugeridoService::class);
+        // Del mismo producto basta el sabor: «VAINILLA · Unidad».
+        $salida = [];
+
+        foreach ($partes as $parte) {
+            /** @var Variante $variante */
+            $variante = $variantes[$parte['variante_id']];
+            $peso = Dinero::comparar($variante->precio_venta, '0') > 0
+                ? Dinero::redondear($variante->precio_venta)
+                : $precios->sugerido($variante, $costos[$variante->id] ?? '0');
+
+            $salida[] = [
+                'variante_id' => $variante->id,
+                'cantidad'    => $parte['cantidad'],
+                'nombre'      => $variante->producto_id === $combo->producto_id
+                    ? (string) $variante->nombre_variante
+                    : ($etiquetas[$variante->id] ?? $variante->producto->nombre),
+                'peso' => $peso,
+            ];
+        }
+
+        return $salida;
+    }
+
+    /**
+     * Un costo de 4 decimales como se escribe: 625.0000 → 625.00, pero
+     * 384.6150 → 384.615. Los ceros de más no caben en la casilla.
+     */
+    private static function legible(string $costo): string
+    {
+        $costo = Dinero::redondear($costo, 4);
+
+        return str_contains($costo, '.') ? (string) preg_replace('/(\.\d\d\d*?)0+$/', '$1', $costo) : $costo;
     }
 
     /**

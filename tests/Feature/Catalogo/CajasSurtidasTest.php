@@ -389,14 +389,19 @@ it('anular la venta de la caja devuelve todos los sabores', function (): void {
         ->and(VentaLineaComponente::query()->count())->toBe(3);
 });
 
-it('al recibir, la caja surtida se abre en sus sabores para corregir el reparto', function (): void {
-    [$vainilla, $chocolate, $fresa] = csLasTres();
+it('al recibir, la caja surtida pregunta su costo y se abre en sus sabores para corregir el reparto', function (): void {
+    [$vainilla, $chocolate, $fresa, $caja] = csLasTres();
 
+    // 11-dic-2026: el combo pregunta cuánto costó antes de abrirse.
     $pantalla = Livewire::test(CreateEntrada::class)
         ->call('agregarPorTexto', '2*'.csCodigoCaja())
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'combo' && $r['combo']['combos'] === 2);
+
+    // Sin costo, cada sabor entra con su último costo, como antes.
+    $pantalla->call('recibirCombo', $caja->id, 2, '')
         ->assertReturned(fn (array $r): bool => $r['estado'] === 'agregado'
             && str_contains($r['mensaje'], '16 Malteada Fresa · Unidad')
-            && str_contains($r['mensaje'], 'corregí las cantidades'));
+            && str_contains($r['mensaje'], 'último costo'));
 
     /** @var array<string, array<string, mixed>> $estado */
     $estado = $pantalla->get('data.lineas');
@@ -407,8 +412,8 @@ it('al recibir, la caja surtida se abre en sus sabores para corregir el reparto'
         // Cada sabor con su último costo, para corregir si cambió.
         ->and($lineas[$vainilla->id]['costo_unitario'])->toBe('5.00');
 
-    // Escanear otra caja suma en las mismas líneas.
-    $pantalla->call('agregarPorTexto', csCodigoCaja());
+    // Otra caja suma en las mismas líneas.
+    $pantalla->call('recibirCombo', $caja->id, 1, '');
 
     /** @var array<string, array<string, mixed>> $despues */
     $despues = $pantalla->get('data.lineas');
