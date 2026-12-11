@@ -185,10 +185,11 @@ it('un código con letras también se encuentra, igual que en la caja (5-dic-202
         ->and(EntradaForm::buscar('sci150'))->toHaveKey($prueba->id);
 });
 
-it('un código que no existe lo dice y no agrega nada', function (): void {
+it('un código que no existe abre «Producto nuevo» y no agrega nada todavía', function (): void {
+    // 11-dic-2026: antes era un error; ahora se crea ahí mismo (ProductoNuevoEnEntradaTest).
     $pantalla = laEntradaNueva()
         ->call('agregarPorTexto', '7421009999990')
-        ->assertReturned(fn (array $r): bool => $r['estado'] === 'error' && str_contains($r['mensaje'], 'no está registrado'));
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'nuevo' && $r['nuevo']['codigo'] === '7421009999990');
 
     expect(lineasDe($pantalla))->toBe([]);
 });

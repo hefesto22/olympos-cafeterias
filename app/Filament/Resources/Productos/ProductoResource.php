@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Productos;
 
 use App\Filament\Resources\Productos\Pages\CreateProducto;
 use App\Filament\Resources\Productos\Pages\EditProducto;
+use App\Filament\Resources\Productos\Pages\ImportarProductos;
 use App\Filament\Resources\Productos\Pages\ListProductos;
 use App\Filament\Resources\Productos\Schemas\ProductoForm;
 use App\Filament\Resources\Productos\Tables\ProductosTable;
@@ -76,9 +77,10 @@ class ProductoResource extends Resource
     public static function getPages(): array
     {
         return [
-            'index'  => ListProductos::route('/'),
-            'create' => CreateProducto::route('/create'),
-            'edit'   => EditProducto::route('/{record}/edit'),
+            'index'    => ListProductos::route('/'),
+            'create'   => CreateProducto::route('/create'),
+            'importar' => ImportarProductos::route('/importar'),
+            'edit'     => EditProducto::route('/{record}/edit'),
         ];
     }
 

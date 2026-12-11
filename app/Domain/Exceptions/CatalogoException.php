@@ -37,4 +37,13 @@ final class CatalogoException extends GrupoOlympoException
     {
         return new self("No se pudo duplicar: {$razon}");
     }
+
+    /**
+     * El producto que se crea desde la entrada o el Excel (11-dic-2026): la
+     * razón va completa, para que se corrija ahí mismo.
+     */
+    public static function altaInvalida(string $razon): self
+    {
+        return new self($razon);
+    }
 }

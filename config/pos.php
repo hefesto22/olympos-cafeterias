@@ -176,6 +176,15 @@ return [
             'tipo_por_defecto' => 'abarrote',
 
             /*
+             * 11-dic-2026: el producto que se crea sin salir de la entrada (y
+             * el que llega en el Excel de la primera carga). Cómo se vende →
+             * el tipo de donde salen sus presentaciones: por unidad, con su
+             * caja o su fardo; por libra, con su arroba o su quintal. Sin
+             * esta clave, el código desconocido solo se avisa.
+             */
+            'alta_rapida' => ['Unidad' => 'abarrote', 'Libra' => 'granel'],
+
+            /*
              * 6-dic-2026: "los precios de venta siempre cerrados al lempira
              * más cercano": .50 o más sube, .49 o menos baja (138.50 → 139;
              * 138.49 → 138). Solo el precio que calcula el sistema; el que la

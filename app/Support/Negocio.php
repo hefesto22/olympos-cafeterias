@@ -160,6 +160,32 @@ final class Negocio
     }
 
     /**
+     * Las formas de vender del producto que se crea desde la entrada o desde
+     * el Excel (11-dic-2026): «Unidad» → el slug del tipo de producto. Vacío
+     * si el negocio no lo usa.
+     *
+     * @return array<string, string>
+     */
+    public function altaRapida(): array
+    {
+        $formas = $this->definicion['alta_rapida'] ?? [];
+
+        if (! is_array($formas)) {
+            return [];
+        }
+
+        $salida = [];
+
+        foreach ($formas as $nombre => $tipo) {
+            if (is_string($tipo) && $tipo !== '') {
+                $salida[(string) $nombre] = $tipo;
+            }
+        }
+
+        return $salida;
+    }
+
+    /**
      * Cómo se cierra un precio que calcula el sistema: a qué múltiplo
      * (`paso`) y hacia dónde (`arriba` o al más `cercano`). Sin configurar,
      * hacia arriba a L 0.50 (6-dic-2026).

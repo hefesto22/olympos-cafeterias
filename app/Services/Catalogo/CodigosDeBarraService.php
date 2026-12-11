@@ -92,6 +92,40 @@ final class CodigosDeBarraService
     }
 
     /**
+     * Le suma un código a una presentación que ya existe (11-dic-2026): el
+     * Welches que llegó con otra etiqueta se escanea en la entrada y se le
+     * agrega al que ya está, sin abrir el producto. Si la presentación no
+     * tenía código, este pasa a ser su principal; si no, queda como otro.
+     */
+    public function agregarOtro(Variante $variante, string $codigo): void
+    {
+        $normalizado = CodigoBarras::normalizar($codigo);
+
+        if ($normalizado === '') {
+            return;
+        }
+
+        $mensaje = $this->conflicto($normalizado, $variante->id);
+
+        if ($mensaje !== null) {
+            throw CatalogoException::codigoDuplicado($normalizado, self::nombreDe(
+                CodigoBarra::query()->where('codigo', $normalizado)->with('variante.producto:id,nombre')->firstOrFail()->variante
+            ));
+        }
+
+        if (CodigoBarra::query()->where('codigo', $normalizado)->exists()) {
+            return;
+        }
+
+        CodigoBarra::query()->create([
+            'variante_id'  => $variante->id,
+            'codigo'       => $normalizado,
+            'tipo'         => self::tipoDe($normalizado),
+            'es_principal' => ! $variante->codigosBarra()->where('es_principal', true)->exists(),
+        ]);
+    }
+
+    /**
      * Deja los códigos de varias variantes de un producto como dice el
      * formulario, todo junto (6-dic-2026). Por fila: `principal` (null = no
      * tocarlo; vacío = sin principal) y `extras`, los otros códigos (null =

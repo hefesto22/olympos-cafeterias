@@ -19,6 +19,12 @@
     reparte en esa proporción (lo calcula el servidor: RepartoDeCombo); vacío,
     cada uno entra con su último costo.
 
+    EL CÓDIGO QUE NO EXISTE (11-dic-2026): se abre «Producto nuevo» con lo
+    básico —nombre, categoría, ISV, si el código es de la unidad o de la caja,
+    lo que llegó, costo, ganancia y precio—; «Crear y agregar» lo crea y mete
+    la línea. «Ya lo tengo con otro código» le suma el código escaneado a uno
+    que ya existe. El precio con ganancia lo calcula el servidor (bcmath).
+
     El input NO va atado con wire:model: el lector teclea más rápido que
     cualquier round-trip, y el Enter tiene que agregar, no guardar la entrada.
     Las sugerencias van por un método #[Renderless]: no redibujan la tabla en
@@ -35,6 +41,8 @@
         pedido: 0,
         caja: null,
         combo: null,
+        nuevo: null,
+        tNuevo: null,
 
         foco() { this.$nextTick(() => this.$refs.campo?.focus()) },
 
@@ -60,7 +68,8 @@
             this.error = r.estado === 'error';
             if (r.estado === 'caja') { this.abrirCaja(r.caja); return; }
             if (r.estado === 'combo') { this.abrirCombo(r.combo); return; }
-            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; this.combo = null; }
+            if (r.estado === 'nuevo') { this.abrirNuevo(r.nuevo); return; }
+            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; this.combo = null; this.nuevo = null; }
             if (r.estado === 'varios') { this.opciones = r.opciones; this.sel = 0; }
             if (r.estado === 'error') { this.opciones = []; this.$refs.campo.select(); }
         },
@@ -160,6 +169,124 @@
         },
 
         cancelarCombo() { this.combo = null; this.aviso = ''; this.foco(); },
+
+        abrirNuevo(n) {
+            this.opciones = [];
+            this.$refs.campo.value = '';
+            this.caja = null;
+            this.combo = null;
+            const forma = n.formas[0];
+            this.nuevo = {
+                ...n,
+                nombre: '', categoria: '', forma: forma.nombre, tasa: n.tasa,
+                deEmpaque: n.de_empaque && forma.empaques.length > 0,
+                empaque: this.empaqueInicial(forma),
+                trae: '', codigoUnidad: '', llegaron: n.cantidad, costo: '', ganancia: n.ganancia,
+                precio: '', precioEmpaque: '', sug: {}, error: '',
+                buscando: false, busqueda: '', resultados: [], sel: 0,
+            };
+            setTimeout(() => this.$refs.nombreNuevo?.focus(), 60);
+        },
+
+        empaqueInicial(forma) { return forma.empaques.includes('Caja') ? 'Caja' : (forma.empaques[0] ?? '') },
+
+        formaNuevo() { return this.nuevo.formas.find(f => f.nombre === this.nuevo.forma) ?? this.nuevo.formas[0] },
+
+        cambiarForma(nombre) {
+            this.nuevo.forma = nombre;
+            const forma = this.formaNuevo();
+            if (! forma.empaques.includes(this.nuevo.empaque)) this.nuevo.empaque = this.empaqueInicial(forma);
+            if (forma.empaques.length === 0) this.nuevo.deEmpaque = false;
+            this.recalcularNuevo();
+        },
+
+        {{-- Caja → cajas, Quintal → quintales, Cartón → cartones. --}}
+        plural(palabra) {
+            const p = (palabra ?? '').toLowerCase();
+            if (/[aeiouáéíóú]$/.test(p)) return p + 's';
+            if (/ón$/.test(p)) return p.replace(/ón$/, 'ones');
+            if (/[lrndz]$/.test(p)) return p + 'es';
+            return p + 's';
+        },
+
+        {{-- «de la caja», «del fardo». --}}
+        delEmpaque() {
+            const p = (this.nuevo?.empaque ?? '').toLowerCase();
+            return (/a$/.test(p) ? 'de la ' : 'del ') + p;
+        },
+
+        queLlego() { return this.nuevo.deEmpaque ? this.plural(this.nuevo.empaque) : this.plural(this.nuevo.forma) },
+
+        enLaBase() {
+            const llegaron = parseFloat(String(this.nuevo.llegaron).replace(',', '.')) || 0;
+            const trae = parseFloat(String(this.nuevo.trae).replace(',', '.')) || 0;
+            if (! this.nuevo.deEmpaque || llegaron <= 0 || trae <= 0) return '';
+            return `= ${Math.round(llegaron * trae * 1000) / 1000} ${this.plural(this.nuevo.forma)}`;
+        },
+
+        conGanancia() { return String(this.nuevo?.ganancia ?? '').trim() !== '' },
+
+        recalcularNuevo() {
+            clearTimeout(this.tNuevo);
+            this.tNuevo = setTimeout(async () => {
+                const n = this.nuevo;
+                if (n === null) return;
+                const s = await $wire.preciosDelNuevo(n.costo, n.ganancia, n.tasa, n.trae, n.deEmpaque);
+                if (this.nuevo !== n) return;
+                n.sug = s;
+                if (this.conGanancia()) { n.precio = s.precio ?? ''; n.precioEmpaque = s.empaque ?? ''; }
+            }, 250);
+        },
+
+        ayudaPrecio(cerrado, exacto) {
+            if (! this.conGanancia()) return 'Escribilo a mano o poné la ganancia.';
+            if (! cerrado) return 'Sale de la ganancia al escribir el costo.';
+            return exacto && exacto !== cerrado ? `Sale de la ganancia: ${exacto} cerrado a ${cerrado}` : 'Sale de la ganancia.';
+        },
+
+        async crearNuevo() {
+            if (this.nuevo === null || this.ocupado) return;
+            const n = this.nuevo;
+            this.ocupado = true;
+            n.error = '';
+            try {
+                const r = await $wire.crearNuevo({
+                    codigo: n.codigo, nombre: n.nombre, categoria: n.categoria, forma: n.forma, tasa: n.tasa,
+                    de_empaque: n.deEmpaque, empaque: n.empaque, trae: n.trae, codigo_unidad: n.codigoUnidad,
+                    llegaron: n.llegaron, costo: n.costo, ganancia: n.ganancia, precio: n.precio, precio_empaque: n.precioEmpaque,
+                });
+                if (r.estado === 'error') { n.error = r.mensaje; } else { this.nuevo = null; this.mostrar(r); }
+            } finally { this.ocupado = false; if (this.nuevo === null) this.foco(); }
+        },
+
+        cancelarNuevo() { this.nuevo = null; this.aviso = ''; this.foco(); },
+
+        abrirBusqueda() {
+            this.nuevo.buscando = true;
+            this.nuevo.error = '';
+            setTimeout(() => this.$refs.buscarExistente?.focus(), 60);
+        },
+
+        buscarExistente(valor) {
+            clearTimeout(this.temporizador);
+            const n = this.nuevo;
+            if (valor.trim().length < 2) { n.resultados = []; return; }
+            this.temporizador = setTimeout(async () => {
+                const lista = await $wire.sugerencias(valor);
+                if (this.nuevo === n) { n.resultados = lista; n.sel = 0; }
+            }, 200);
+        },
+
+        async asignar(id) {
+            if (this.nuevo === null || this.ocupado) return;
+            const n = this.nuevo;
+            this.ocupado = true;
+            n.error = '';
+            try {
+                const r = await $wire.asignarCodigo(id, n.codigo, String(n.llegaron || '1'));
+                if (r.estado === 'error') { n.error = r.mensaje; } else { this.nuevo = null; this.mostrar(r); }
+            } finally { this.ocupado = false; if (this.nuevo === null) this.foco(); }
+        },
     }"
     x-init="foco()"
     class="olympo-escaner"
@@ -383,6 +510,304 @@
                         x-bind:disabled="ocupado"
                         class="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >Agregar a la entrada</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    {{-- Producto nuevo: el código no existe. --}}
+    <template x-if="nuevo">
+        <div
+            x-on:keydown.escape.prevent.stop="nuevo.buscando ? (nuevo.buscando = false) : cancelarNuevo()"
+            class="mt-3 rounded-xl border border-primary-200 bg-primary-50/60 p-4 dark:border-primary-400/20 dark:bg-primary-400/5"
+        >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                    <p class="text-base font-semibold text-gray-950 dark:text-white">Producto nuevo</p>
+                    <p class="text-sm text-gray-600 dark:text-gray-400">
+                        El código <strong class="tabular-nums text-gray-950 dark:text-white" x-text="nuevo.codigo"></strong>
+                        no está en el catálogo. Llenalo acá y la entrada sigue donde iba.
+                    </p>
+                </div>
+
+                <button
+                    type="button"
+                    x-show="nuevo.puede_asignar && ! nuevo.buscando"
+                    x-on:click="abrirBusqueda()"
+                    class="rounded-lg bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-xs ring-1 ring-gray-950/10 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200 dark:ring-white/10"
+                >Ya lo tengo con otro código: agregárselo</button>
+            </div>
+
+            {{-- Ya existe: se busca y se le suma el código. --}}
+            <div x-show="nuevo.buscando" class="mt-4">
+                <label class="block">
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-200">¿A cuál se le agrega este código?</span>
+                    <input
+                        type="text"
+                        x-ref="buscarExistente"
+                        x-model="nuevo.busqueda"
+                        x-on:input="buscarExistente($event.target.value)"
+                        x-on:keydown.enter.prevent.stop="nuevo.resultados.length > 0 && asignar(nuevo.resultados[nuevo.sel].id)"
+                        x-on:keydown.arrow-down.prevent="nuevo.resultados.length > 0 && (nuevo.sel = (nuevo.sel + 1) % nuevo.resultados.length)"
+                        x-on:keydown.arrow-up.prevent="nuevo.resultados.length > 0 && (nuevo.sel = (nuevo.sel - 1 + nuevo.resultados.length) % nuevo.resultados.length)"
+                        placeholder="Escribí el nombre del producto"
+                        autocomplete="off"
+                        class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-white/5 dark:text-white"
+                    />
+                </label>
+
+                <ul class="mt-2 overflow-hidden rounded-lg bg-white ring-1 ring-gray-950/10 dark:bg-gray-900 dark:ring-white/10" x-show="nuevo.resultados.length > 0">
+                    <template x-for="(opcion, i) in nuevo.resultados" :key="opcion.id">
+                        <li>
+                            <button
+                                type="button"
+                                x-on:click="asignar(opcion.id)"
+                                x-on:mouseenter="nuevo.sel = i"
+                                x-bind:class="nuevo.sel === i ? 'bg-primary-50 text-primary-800 dark:bg-primary-400/10 dark:text-primary-200' : 'text-gray-700 dark:text-gray-200'"
+                                class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-start text-sm"
+                            >
+                                <span x-text="opcion.etiqueta" class="truncate"></span>
+                                <span x-show="nuevo.sel === i" class="shrink-0 text-xs text-primary-600 dark:text-primary-300">Enter para agregarle el código</span>
+                            </button>
+                        </li>
+                    </template>
+                </ul>
+
+                <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <p class="text-sm text-gray-600 dark:text-gray-400">El código queda como otro código de esa presentación y la línea entra a la entrada.</p>
+                    <button
+                        type="button"
+                        x-on:click="nuevo.buscando = false"
+                        class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
+                    >Volver a producto nuevo</button>
+                </div>
+            </div>
+
+            {{-- Crear con lo básico. --}}
+            <div x-show="! nuevo.buscando" class="mt-4 space-y-4">
+                <div class="grid gap-3 md:grid-cols-3">
+                    <label class="block md:col-span-2">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Nombre</span>
+                        <input
+                            type="text"
+                            x-ref="nombreNuevo"
+                            x-model="nuevo.nombre"
+                            x-on:keydown.enter.prevent.stop="crearNuevo()"
+                            placeholder="Ej: GALLETA MARÍA 200 G"
+                            autocomplete="off"
+                            @if (\App\Support\Mayusculas::activas()) style="text-transform: uppercase" @endif
+                            class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Categoría</span>
+                        <select
+                            x-model="nuevo.categoria"
+                            class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-gray-900 dark:text-white"
+                        >
+                            <option value="">Elegí…</option>
+                            <template x-for="categoria in nuevo.categorias" :key="categoria.id">
+                                <option x-bind:value="categoria.id" x-text="categoria.nombre"></option>
+                            </template>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="flex flex-wrap items-end gap-x-5 gap-y-3">
+                    <div>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">ISV</span>
+                        <div class="mt-1 flex overflow-hidden rounded-lg ring-1 ring-gray-300 dark:ring-white/10">
+                            <template x-for="tasa in nuevo.tasas" :key="tasa.valor">
+                                <button
+                                    type="button"
+                                    x-on:click="nuevo.tasa = tasa.valor; recalcularNuevo()"
+                                    x-bind:aria-pressed="nuevo.tasa === tasa.valor"
+                                    x-bind:class="nuevo.tasa === tasa.valor ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200'"
+                                    class="px-3 py-2 text-sm font-semibold"
+                                    x-text="tasa.etiqueta"
+                                ></button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div x-show="nuevo.formas.length > 1">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Se vende por</span>
+                        <div class="mt-1 flex overflow-hidden rounded-lg ring-1 ring-gray-300 dark:ring-white/10">
+                            <template x-for="forma in nuevo.formas" :key="forma.nombre">
+                                <button
+                                    type="button"
+                                    x-on:click="cambiarForma(forma.nombre)"
+                                    x-bind:aria-pressed="nuevo.forma === forma.nombre"
+                                    x-bind:class="nuevo.forma === forma.nombre ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200'"
+                                    class="px-3 py-2 text-sm font-semibold"
+                                    x-text="forma.nombre"
+                                ></button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div x-show="formaNuevo().empaques.length > 0">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Este código es de</span>
+                        <div class="mt-1 flex flex-wrap items-center gap-2">
+                            <div class="flex overflow-hidden rounded-lg ring-1 ring-gray-300 dark:ring-white/10">
+                                <button
+                                    type="button"
+                                    x-on:click="nuevo.deEmpaque = false; recalcularNuevo()"
+                                    x-bind:aria-pressed="! nuevo.deEmpaque"
+                                    x-bind:class="! nuevo.deEmpaque ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200'"
+                                    class="px-3 py-2 text-sm font-semibold"
+                                    x-text="'Una ' + nuevo.forma.toLowerCase()"
+                                ></button>
+                                <button
+                                    type="button"
+                                    x-on:click="nuevo.deEmpaque = true; recalcularNuevo()"
+                                    x-bind:aria-pressed="nuevo.deEmpaque"
+                                    x-bind:class="nuevo.deEmpaque ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200'"
+                                    class="px-3 py-2 text-sm font-semibold"
+                                >Un empaque</button>
+                            </div>
+
+                            <template x-if="nuevo.deEmpaque">
+                                <div class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+                                    <select
+                                        x-model="nuevo.empaque"
+                                        aria-label="Qué empaque es"
+                                        class="rounded-lg border border-gray-300 bg-white py-2 ps-3 pe-8 text-sm font-semibold text-gray-950 dark:border-white/10 dark:bg-gray-900 dark:text-white"
+                                    >
+                                        <template x-for="empaque in formaNuevo().empaques" :key="empaque">
+                                            <option x-bind:value="empaque" x-text="empaque"></option>
+                                        </template>
+                                    </select>
+                                    <span>de</span>
+                                    <input
+                                        type="text"
+                                        inputmode="decimal"
+                                        x-model="nuevo.trae"
+                                        x-on:input="recalcularNuevo()"
+                                        x-on:keydown.enter.prevent.stop="crearNuevo()"
+                                        aria-label="Cuántas trae"
+                                        placeholder="24"
+                                        class="w-20 rounded-lg border border-gray-300 bg-white px-3 py-2 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                                    />
+                                    <span x-text="plural(nuevo.forma)"></span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <label class="block min-w-56 flex-1" x-show="nuevo.deEmpaque">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'Código de la ' + nuevo.forma.toLowerCase()"></span>
+                        <span class="text-xs text-gray-500 dark:text-gray-400"> si trae el suyo</span>
+                        <input
+                            type="text"
+                            x-model="nuevo.codigoUnidad"
+                            x-on:keydown.enter.prevent.stop
+                            placeholder="Escanealo o dejalo vacío"
+                            autocomplete="off"
+                            class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+                </div>
+
+                <div class="grid gap-3 border-t border-dashed border-primary-200 pt-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-primary-400/20">
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Llegaron</span>
+                        <span class="mt-1 flex items-center gap-2">
+                            <input
+                                type="text"
+                                inputmode="decimal"
+                                x-model="nuevo.llegaron"
+                                x-on:keydown.enter.prevent.stop="crearNuevo()"
+                                class="block w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                            />
+                            <span class="text-sm text-gray-600 dark:text-gray-400" x-text="queLlego()"></span>
+                        </span>
+                        <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="enLaBase()"></span>
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="nuevo.costo_etiqueta + ' de cada ' + (nuevo.deEmpaque ? nuevo.empaque.toLowerCase() : nuevo.forma.toLowerCase())"></span>
+                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/20 dark:border-white/10 dark:bg-white/5">
+                            <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                            <input
+                                type="text"
+                                inputmode="decimal"
+                                x-model="nuevo.costo"
+                                x-on:input="recalcularNuevo()"
+                                x-on:keydown.enter.prevent.stop="crearNuevo()"
+                                placeholder="Como en la factura"
+                                class="block w-full border-0 bg-transparent py-2 pe-3 text-end text-sm tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                            />
+                        </span>
+                        <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-show="nuevo.deEmpaque && nuevo.sug.unidad" x-text="'= ' + nuevo.sug.unidad + ' la ' + nuevo.forma.toLowerCase()"></span>
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Ganancia %</span>
+                        <input
+                            type="text"
+                            inputmode="decimal"
+                            x-model="nuevo.ganancia"
+                            x-on:input="recalcularNuevo()"
+                            x-on:keydown.enter.prevent.stop="crearNuevo()"
+                            placeholder="Sin ganancia"
+                            class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'Precio de la ' + nuevo.forma.toLowerCase()"></span>
+                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white dark:border-white/10 dark:bg-white/5" x-bind:class="conGanancia() ? 'bg-gray-50 dark:bg-white/0' : ''">
+                            <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                            <input
+                                type="text"
+                                inputmode="decimal"
+                                x-model="nuevo.precio"
+                                x-bind:readonly="conGanancia()"
+                                x-on:keydown.enter.prevent.stop="crearNuevo()"
+                                class="block w-full border-0 bg-transparent py-2 pe-3 text-end text-sm font-semibold tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                            />
+                        </span>
+                        <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="ayudaPrecio(nuevo.sug.precio, nuevo.sug.precio_exacto)"></span>
+                    </label>
+
+                    <label class="block" x-show="nuevo.deEmpaque">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'Precio ' + delEmpaque() + (nuevo.trae ? ' de ' + nuevo.trae : '')"></span>
+                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white dark:border-white/10 dark:bg-white/5" x-bind:class="conGanancia() ? 'bg-gray-50 dark:bg-white/0' : ''">
+                            <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                            <input
+                                type="text"
+                                inputmode="decimal"
+                                x-model="nuevo.precioEmpaque"
+                                x-bind:readonly="conGanancia()"
+                                x-on:keydown.enter.prevent.stop="crearNuevo()"
+                                class="block w-full border-0 bg-transparent py-2 pe-3 text-end text-sm font-semibold tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                            />
+                        </span>
+                        <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="ayudaPrecio(nuevo.sug.empaque, nuevo.sug.empaque_exacto)"></span>
+                    </label>
+                </div>
+
+                <p x-show="nuevo.error !== ''" x-text="nuevo.error" class="text-sm font-medium text-danger-600 dark:text-danger-400" role="alert"></p>
+
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <p class="min-w-0 flex-1 text-sm text-gray-600 dark:text-gray-400">Se crea con lo básico. La foto, los sabores y otros códigos se completan después en Catálogo → Productos.</p>
+
+                    <div class="flex gap-2">
+                        <button
+                            type="button"
+                            x-on:click="cancelarNuevo()"
+                            class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
+                        >Cancelar</button>
+                        <button
+                            type="button"
+                            x-on:click="crearNuevo()"
+                            x-bind:disabled="ocupado"
+                            class="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+                            x-text="'Crear y agregar ' + (nuevo.llegaron || '1') + ' ' + queLlego()"
+                        ></button>
+                    </div>
                 </div>
             </div>
         </div>

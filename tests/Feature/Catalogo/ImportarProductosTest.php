@@ -1,0 +1,430 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Domain\Exceptions\CatalogoException;
+use App\Filament\Resources\Productos\Pages\ImportarProductos;
+use App\Filament\Resources\Productos\Pages\ListProductos;
+use App\Models\Categoria;
+use App\Models\CodigoBarra;
+use App\Models\Entrada;
+use App\Models\Existencia;
+use App\Models\Producto;
+use App\Models\TipoProducto;
+use App\Models\Unidad;
+use App\Models\User;
+use App\Models\Variante;
+use App\Services\Catalogo\ImportarProductosService;
+use Database\Seeders\PerfilAbarroteriaSeeder;
+use Database\Seeders\TiendaSeeder;
+use Filament\Facades\Filament;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+
+/*
+|--------------------------------------------------------------------------
+| LA PRIMERA CARGA DEL CATÁLOGO DESDE EXCEL (11-dic-2026)
+|--------------------------------------------------------------------------
+| Se baja la plantilla, se llena y se sube. Se ve fila por fila qué entra y
+| qué está mal; con un solo error no entra nada. Una categoría que no existe
+| y un código que ya está en el catálogo son error (Mauricio, 11-dic-2026).
+|
+| GOLDEN, a mano (costo con ISV, cierre al lempira, .50 sube):
+|   JABÓN AVENA   18.40 × 1.20 = 22.08 → L 22.00 · caja de 48: 1,059.84 → L 1,060.00
+|   CAFÉ MOLIDO   96.60 × 1.15 = 111.09 → L 111.00
+|   AZÚCAR (ex.)  14.00 × 1.15 = 16.10 → L 16.00 · arroba de 25: 402.50 → L 403.00
+|   LECHE (ex.)   31.50 × 1.12 = 35.28 → L 35.00 · fardo de 12: 423.36 → L 423.00
+|   Existencia    36 × 18.40 + 12 × 96.60 + 100 × 14.00 = L 3,221.60 con ISV
+*/
+
+/**
+ * Un Excel como lo llenaría la dueña. Las celdas que son números en PHP se
+ * escriben como número, igual que Excel cuando la columna no es texto.
+ *
+ * @param list<array<string, string|int|float>> $filas
+ * @param array<string, string>|null $encabezados
+ */
+function ipExcel(array $filas, ?array $encabezados = null): string
+{
+    $libro = new Spreadsheet;
+    $hoja = $libro->getActiveSheet()->setTitle('Productos');
+    $encabezados ??= ImportarProductosService::columnas();
+    $claves = array_keys($encabezados);
+
+    foreach (array_values($encabezados) as $i => $titulo) {
+        $hoja->setCellValue(Coordinate::stringFromColumnIndex($i + 1).'1', $titulo);
+    }
+
+    foreach ($filas as $n => $fila) {
+        foreach ($fila as $clave => $valor) {
+            $columna = array_search($clave, $claves, true);
+
+            if ($columna === false) {
+                continue;
+            }
+
+            $celda = Coordinate::stringFromColumnIndex($columna + 1).($n + 2);
+
+            is_string($valor)
+                ? $hoja->setCellValueExplicit($celda, $valor, DataType::TYPE_STRING)
+                : $hoja->setCellValue($celda, $valor);
+        }
+    }
+
+    $ruta = tempnam(sys_get_temp_dir(), 'ip').'.xlsx';
+    IOFactory::createWriter($libro, 'Xlsx')->save($ruta);
+
+    return $ruta;
+}
+
+/**
+ * Las cuatro filas buenas del golden.
+ *
+ * @return list<array<string, string|int|float>>
+ */
+function ipBuenas(): array
+{
+    return [
+        ['codigo' => '7422100450017', 'nombre' => 'Jabón de baño avena 120 g', 'categoria' => 'Cuidado personal › Jabón y champú', 'se_vende_por' => 'Unidad', 'presentacion' => 'Caja', 'trae' => 48, 'isv' => '15', 'costo' => 18.40, 'ganancia' => 20, 'existencia' => 36],
+        ['codigo' => '7501055300075', 'nombre' => 'Café molido 400 g', 'categoria' => 'Abarrotes › Café y bebidas en polvo', 'isv' => 15, 'costo' => '96.60', 'ganancia' => 15, 'existencia' => 12],
+        ['nombre' => 'Azúcar blanca', 'categoria' => 'Granos básicos > Azúcar y sal', 'se_vende_por' => 'Libra', 'presentacion' => 'arroba', 'trae' => 25, 'isv' => 'Exento', 'costo' => 14, 'ganancia' => 15, 'existencia' => 100],
+        ['codigo' => '7422000300114', 'nombre' => 'Leche entera 1 L', 'categoria' => 'Leche', 'presentacion' => 'Fardo', 'trae' => 12, 'codigo_presentacion' => '17422000300111', 'isv' => 'exento', 'costo' => 31.5, 'ganancia' => 12],
+    ];
+}
+
+/**
+ * @param list<array<string, string|int|float>> $filas
+ *
+ * @return array<string, mixed>
+ */
+function ipRevisar(array $filas): array
+{
+    return app(ImportarProductosService::class)->revisar(ipExcel($filas));
+}
+
+/**
+ * @param array<string, mixed> $revision
+ *
+ * @return array<string, mixed>
+ */
+function ipFila(array $revision, int $numero): array
+{
+    foreach ($revision['filas'] as $fila) {
+        if ($fila['fila'] === $numero) {
+            return $fila;
+        }
+    }
+
+    throw new RuntimeException("No hay fila {$numero}");
+}
+
+function ipExistente(string $nombre, string $codigo): Variante
+{
+    $producto = Producto::create([
+        'tipo_producto_id' => TipoProducto::where('slug', 'articulo')->firstOrFail()->id,
+        'categoria_id'     => Categoria::where('slug', 'gaseosas')->firstOrFail()->id,
+        'unidad_id'        => Unidad::where('nombre', 'Unidad')->firstOrFail()->id,
+        'nombre'           => $nombre,
+        'slug'             => Str::slug($nombre).'-'.Str::lower(Str::random(5)),
+        'activo'           => true,
+    ]);
+
+    $variante = Variante::create([
+        'producto_id'         => $producto->id,
+        'sku'                 => Str::upper(Str::random(8)),
+        'clave_atributos'     => '',
+        'precio_venta'        => '25.00',
+        'costo'               => '0',
+        'tasa_isv'            => '0.1500',
+        'controla_existencia' => true,
+        'activo'              => true,
+    ]);
+
+    CodigoBarra::create(['variante_id' => $variante->id, 'codigo' => $codigo, 'es_principal' => true]);
+
+    return $variante;
+}
+
+beforeEach(function (): void {
+    $this->seed(TiendaSeeder::class);
+    $this->seed(PerfilAbarroteriaSeeder::class);
+    config(['pos.negocio' => 'abarroteria']);
+    laTienda()->update(['mayusculas' => true]);
+
+    Filament::setCurrentPanel('admin');
+    $this->actingAs(elCajero());
+});
+
+it('la plantilla trae las columnas, los códigos como texto y las listas de esta tienda', function (): void {
+    $libro = app(ImportarProductosService::class)->plantilla();
+    $hoja = $libro->getSheetByName('Productos');
+
+    $encabezados = [];
+
+    foreach (range(1, count(ImportarProductosService::columnas())) as $i) {
+        $encabezados[] = $hoja?->getCell(Coordinate::stringFromColumnIndex($i).'1')->getValue();
+    }
+
+    expect($encabezados)->toBe(array_values(ImportarProductosService::columnas()))
+        ->and($encabezados[8])->toBe('Costo con ISV')
+        ->and($hoja?->getStyle('A2')->getNumberFormat()->getFormatCode())->toBe('@')
+        ->and($hoja?->getStyle('G500')->getNumberFormat()->getFormatCode())->toBe('@')
+        ->and($hoja?->getCell('D2')->getDataValidation()->getFormula1())->toStartWith('Listas!')
+        ->and($libro->getSheetByName('Instrucciones'))->not->toBeNull();
+
+    $listas = $libro->getSheetByName('Listas');
+    $categorias = array_column($listas?->rangeToArray('A2:A80') ?? [], 0);
+
+    expect($categorias)->toContain('Panadería y snacks › Galletas', 'Granos básicos › Azúcar y sal')
+        ->and($listas?->getCell('B2')->getValue())->toBe('Unidad')
+        ->and($listas?->getCell('B3')->getValue())->toBe('Libra');
+});
+
+it('revisa cada fila y calcula el precio vacío con la ganancia (golden)', function (): void {
+    $revision = ipRevisar(ipBuenas());
+
+    expect($revision['error'])->toBeNull()
+        ->and($revision['total'])->toBe(4)
+        ->and($revision['con_error'])->toBe(0)
+        ->and($revision['listas'])->toBe(4)
+        ->and($revision['con_existencia'])->toBe(3)
+        ->and($revision['valor'])->toBe('3221.60');
+
+    $jabon = ipFila($revision, 2);
+    $azucar = ipFila($revision, 4);
+    $leche = ipFila($revision, 5);
+
+    expect($jabon['ver']['nombre'])->toBe('JABÓN DE BAÑO AVENA 120 G')
+        ->and($jabon['ver']['precio'])->toBe('22.00')
+        ->and($jabon['ver']['presentacion'])->toBe('Caja de 48')
+        ->and($jabon['ver']['precio_presentacion'])->toBe('1,060.00')
+        ->and($jabon['calculado'])->toBe(['precio', 'precio_presentacion'])
+        ->and($jabon['notas'])->toContain('Precio vacío: se calculó.')
+        ->and(ipFila($revision, 3)['ver']['precio'])->toBe('111.00')
+        ->and(ipFila($revision, 3)['ver']['se_vende_por'])->toBe('Unidad')
+        ->and($azucar['ver']['precio'])->toBe('16.00')
+        ->and($azucar['ver']['precio_presentacion'])->toBe('403.00')
+        ->and($azucar['ver']['existencia'])->toBe('100 lb')
+        ->and($azucar['ver']['isv'])->toBe('Exento')
+        ->and($azucar['notas'])->toContain('Sin código: se busca por nombre en caja.')
+        ->and($leche['ver']['categoria'])->toBe('Lácteos, huevos y embutidos › Leche')
+        ->and($leche['ver']['precio'])->toBe('35.00')
+        ->and($leche['ver']['precio_presentacion'])->toBe('423.00');
+});
+
+it('marca cada error en su casilla y con su porqué', function (): void {
+    ipExistente('GASEOSA COLA 600 ML', '7421000112233');
+
+    $revision = ipRevisar([
+        ...ipBuenas(),
+        // 6: Excel le comió el cero al UPC.
+        ['codigo' => 41800300012, 'nombre' => 'Jugo de manzana 1 L', 'categoria' => 'Jugos', 'costo' => 41.40, 'ganancia' => 15],
+        // 7: el UPC de 12 dígitos como texto: se completa.
+        ['codigo' => '012000001291', 'nombre' => 'Pepsi lata 355 ml', 'categoria' => 'Gaseosas', 'presentacion' => 'Six pack', 'trae' => 6, 'costo' => 17.25, 'ganancia' => 20],
+        // 8: ya está en el catálogo.
+        ['codigo' => '7421000112233', 'nombre' => 'Gaseosa cola 600 ml nueva', 'categoria' => 'Gaseosas', 'precio' => 25],
+        // 9: categoría que no existe.
+        ['codigo' => '7421234500018', 'nombre' => 'Desodorante roll-on 50 ml', 'categoria' => 'Cuidado personal › Desodorantes', 'precio' => 76],
+        // 10: existencia sin costo.
+        ['codigo' => '7421000187654', 'nombre' => 'Churritos picantes 45 g', 'categoria' => 'Boquitas', 'precio' => 8, 'existencia' => 60],
+        // 11 y 12: el mismo código dos veces.
+        ['codigo' => '7421000190011', 'nombre' => 'Salsa de tomate 400 g', 'categoria' => 'Condimentos y salsas', 'precio' => 35],
+        ['codigo' => '7421000190011', 'nombre' => 'Salsa de tomate 200 g', 'categoria' => 'Condimentos y salsas', 'precio' => 20],
+        // 13: el nombre de la fila 3, otra vez.
+        ['nombre' => 'CAFÉ MOLIDO 400 G', 'categoria' => 'Abarrotes › Café y bebidas en polvo', 'precio' => 111],
+    ]);
+
+    expect($revision['total'])->toBe(12)
+        ->and($revision['con_error'])->toBe(8)
+        ->and($revision['productos'])->toBe([])
+        ->and(ipFila($revision, 6)['mal'])->toBe(['codigo'])
+        ->and(ipFila($revision, 6)['errores'][0])->toContain('11 dígitos')
+        ->and(ipFila($revision, 7)['errores'])->toBe([])
+        ->and(ipFila($revision, 7)['ver']['codigo'])->toBe('0012000001291')
+        ->and(ipFila($revision, 7)['notas'])->toContain('Se guarda como 0012000001291.')
+        ->and(ipFila($revision, 7)['ver']['precio'])->toBe('21.00')
+        ->and(ipFila($revision, 8)['errores'][0])->toContain('Ya está en el catálogo como «GASEOSA COLA 600 ML»')
+        ->and(ipFila($revision, 9)['mal'])->toBe(['categoria'])
+        ->and(ipFila($revision, 9)['errores'][0])->toBe('No existe esa categoría.')
+        ->and(ipFila($revision, 10)['mal'])->toBe(['costo'])
+        ->and(ipFila($revision, 10)['errores'][0])->toBe('Trae existencia y no tiene costo.')
+        ->and(ipFila($revision, 11)['errores'][0])->toBe('El código se repite en la fila 12.')
+        ->and(ipFila($revision, 12)['errores'][0])->toBe('El código se repite en la fila 11.')
+        ->and(ipFila($revision, 3)['errores'][0])->toBe('El nombre se repite en la fila 13.')
+        ->and(ipFila($revision, 13)['errores'][0])->toBe('El nombre se repite en la fila 3.');
+});
+
+it('lee el ISV, la forma de vender y la presentación como los escribe la gente', function (array $fila, ?string $error): void {
+    $revision = ipRevisar([['codigo' => '7422999000017', 'nombre' => 'Prueba', 'categoria' => 'Galletas', 'costo' => 10, 'ganancia' => 20, ...$fila]]);
+    $errores = ipFila($revision, 2)['errores'];
+
+    $error === null
+        ? expect($errores)->toBe([])
+        : expect($errores[0] ?? '')->toContain($error);
+})->with([
+    'ISV 15 %'               => [['isv' => '15 %'], null],
+    'ISV 0.15'               => [['isv' => 0.15], null],
+    'ISV 18'                 => [['isv' => '18'], null],
+    'ISV 12 no existe'       => [['isv' => '12'], 'El ISV es 15, 18 o Exento'],
+    'lb es libra'            => [['se_vende_por' => 'lb'], null],
+    'unidades'               => [['se_vende_por' => 'UNIDADES'], null],
+    'kilo no'                => [['se_vende_por' => 'Kilo'], 'Se vende por Unidad o Libra'],
+    'quintal es de libra'    => [['presentacion' => 'Quintal', 'trae' => 100], 'no es una presentación de Unidad'],
+    'caja sin trae'          => [['presentacion' => 'Caja'], 'cuántas trae'],
+    'trae sin presentación'  => [['trae' => 12], 'Falta la presentación'],
+    'costo con letras'       => [['costo' => 'diez'], 'El costo va en lempiras'],
+    'existencia de unidad'   => [['existencia' => 2.5], 'va entera'],
+    'sin precio ni ganancia' => [['ganancia' => ''], 'Falta el precio'],
+    'precio con L y comas'   => [['ganancia' => '', 'precio' => 'L 1,250.00'], null],
+]);
+
+it('la categoría por su nombre solo vale si no se repite', function (): void {
+    $otra = Categoria::create(['nombre' => 'Galletas', 'slug' => 'galletas-de-perro', 'parent_id' => Categoria::where('slug', 'mascotas')->value('id'), 'activa' => true]);
+
+    $revision = ipRevisar([['nombre' => 'Galleta de perro', 'categoria' => 'Galletas', 'precio' => 30]]);
+
+    expect(ipFila($revision, 2)['errores'][0])->toContain('Hay 2 categorías «Galletas»')
+        ->and($otra->exists)->toBeTrue();
+});
+
+it('un archivo que no es la plantilla o que viene vacío lo dice', function (): void {
+    $sinNombre = app(ImportarProductosService::class)->revisar(ipExcel([['codigo' => '1']], ['codigo' => 'Código', 'precio' => 'Precio']));
+    $vacio = ipRevisar([]);
+
+    expect($sinNombre['error'])->toContain('falta la columna «Nombre»')
+        ->and($vacio['error'])->toContain('no trae productos');
+});
+
+it('importar crea todo y la existencia entra en una entrada CARGA INICIAL (golden)', function (): void {
+    $resultado = app(ImportarProductosService::class)->importar(ipExcel(ipBuenas()), laTienda(), elCajero(), 'inventario.xlsx');
+
+    expect($resultado['productos'])->toBe(4)
+        ->and($resultado['entrada'])->toBeInstanceOf(Entrada::class);
+
+    /** @var Entrada $entrada */
+    $entrada = $resultado['entrada'];
+
+    expect($entrada->documento_proveedor)->toBe('CARGA INICIAL')
+        ->and($entrada->notas)->toContain('inventario.xlsx')
+        ->and($entrada->lineas()->count())->toBe(3)
+        ->and($entrada->total)->toBe('3221.60');
+
+    $jabon = Producto::where('nombre', 'JABÓN DE BAÑO AVENA 120 G')->firstOrFail();
+    $unidad = $jabon->variantes()->whereNull('variante_base_id')->firstOrFail();
+    $caja = $jabon->variantes()->whereNotNull('variante_base_id')->firstOrFail();
+
+    expect($jabon->ganancia)->toBe('20.00')
+        ->and($unidad->precio_venta)->toBe('22.00')
+        ->and($unidad->costo)->toBe('16.0000')
+        ->and($caja->nombre_variante)->toBe('Caja')
+        ->and($caja->factor_base)->toBe('48.000')
+        ->and($caja->precio_venta)->toBe('1060.00')
+        ->and(CodigoBarra::where('codigo', '7422100450017')->value('variante_id'))->toBe($unidad->id);
+
+    $existencia = Existencia::where('variante_id', $unidad->id)->firstOrFail();
+
+    expect($existencia->cantidad)->toBe('36.000')
+        ->and($existencia->costo_promedio)->toBe('16.0000');
+
+    $azucar = Producto::where('nombre', 'AZÚCAR BLANCA')->firstOrFail();
+    $libra = $azucar->variantes()->whereNull('variante_base_id')->firstOrFail();
+
+    expect($azucar->unidad->nombre)->toBe('Libra')
+        ->and($libra->precio_venta)->toBe('16.00')
+        ->and($azucar->variantes()->whereNotNull('variante_base_id')->value('precio_venta'))->toBe('403.00')
+        ->and(Existencia::where('variante_id', $libra->id)->value('cantidad'))->toBe('100.000');
+
+    $leche = Producto::where('nombre', 'LECHE ENTERA 1 L')->firstOrFail();
+
+    expect(CodigoBarra::where('codigo', '17422000300111')->value('variante_id'))->toBe($leche->variantes()->whereNotNull('variante_base_id')->value('id'))
+        ->and(Existencia::where('variante_id', $leche->variantes()->whereNull('variante_base_id')->value('id'))->value('cantidad'))->toBe('0.000');
+});
+
+it('con un error no importa nada', function (): void {
+    expect(fn () => app(ImportarProductosService::class)->importar(ipExcel([...ipBuenas(), ['nombre' => 'Sin categoría', 'precio' => 5]]), laTienda(), elCajero(), 'x.xlsx'))
+        ->toThrow(CatalogoException::class, 'Hay 1 fila con error');
+
+    expect(Producto::count())->toBe(0)
+        ->and(Entrada::count())->toBe(0);
+});
+
+it('si alguien cargó un código entre la revisión y el clic, no queda nada a medias', function (): void {
+    $ruta = ipExcel(ipBuenas());
+
+    expect(app(ImportarProductosService::class)->revisar($ruta)['con_error'])->toBe(0);
+
+    ipExistente('LECHE DE OTRO', '7422000300114');
+
+    expect(fn () => app(ImportarProductosService::class)->importar($ruta, laTienda(), elCajero(), 'x.xlsx'))
+        ->toThrow(CatalogoException::class);
+
+    expect(Producto::count())->toBe(1)
+        ->and(Entrada::count())->toBe(0);
+});
+
+it('el Excel con los errores trae la columna Errores y las casillas en rojo', function (): void {
+    $ruta = ipExcel([...ipBuenas(), ['codigo' => 41800300012, 'nombre' => 'Jugo', 'categoria' => 'Jugos', 'precio' => 48]]);
+    $servicio = app(ImportarProductosService::class);
+    $hoja = $servicio->conErrores($ruta, $servicio->revisar($ruta)['filas'])->getSheetByName('Productos');
+
+    expect($hoja?->getCell('N1')->getValue())->toBe('Errores')
+        ->and($hoja?->getCell('N6')->getValue())->toContain('11 dígitos')
+        ->and($hoja?->getCell('N2')->getValue())->toBeNull()
+        ->and($hoja?->getStyle('A6')->getFill()->getStartColor()->getRGB())->toBe('FEE2E2');
+});
+
+it('la pantalla: sube, muestra la revisión e importa', function (): void {
+    $archivo = UploadedFile::fake()->createWithContent('inventario-la-hondurena.xlsx', (string) file_get_contents(ipExcel(ipBuenas())));
+
+    Livewire::test(ImportarProductos::class)
+        ->assertSee('La plantilla trae estas columnas')
+        ->set('archivo', $archivo)
+        ->assertHasNoErrors()
+        ->assertSee('JABÓN DE BAÑO AVENA 120 G')
+        ->assertSee('Todo listo')
+        ->assertSee('Importar 4 productos')
+        ->call('importar')
+        ->assertRedirect();
+
+    expect(Producto::count())->toBe(4);
+});
+
+it('la pantalla con errores abre en «Solo con error» y deja bajar el Excel marcado', function (): void {
+    $archivo = UploadedFile::fake()->createWithContent('inventario.xlsx', (string) file_get_contents(ipExcel([...ipBuenas(), ['nombre' => 'Sin categoría', 'precio' => 5]])));
+
+    Livewire::test(ImportarProductos::class)
+        ->set('archivo', $archivo)
+        ->assertSet('soloErrores', true)
+        ->assertSee('Hay 1 fila con error.')
+        ->assertSee('Falta la categoría.')
+        ->assertDontSee('JABÓN DE BAÑO AVENA 120 G')
+        ->call('bajarErrores')
+        ->assertFileDownloaded('inventario-con-errores.xlsx')
+        ->call('importar');
+
+    expect(Producto::count())->toBe(0);
+});
+
+it('sin permiso para crear productos no hay importación', function (): void {
+    Permission::findOrCreate('ViewAny:Producto', 'web');
+    $rol = Role::findOrCreate('solo-ver-productos', 'web');
+    $rol->syncPermissions(['ViewAny:Producto']);
+    $usuario = User::factory()->create();
+    $usuario->assignRole($rol);
+    $this->actingAs($usuario);
+
+    expect(ImportarProductos::canAccess())->toBeFalse();
+
+    $this->actingAs(elCajero());
+
+    expect(ImportarProductos::canAccess())->toBeTrue();
+
+    Livewire::test(ListProductos::class)->assertActionVisible('importar');
+});
