@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services\Catalogo;
 
 use App\Domain\Catalogo\ProductoNuevo;
+use App\Domain\Catalogo\SaborNuevo;
 use App\Domain\Exceptions\CatalogoException;
+use App\Domain\Inventario\CostoDeEntrada;
 use App\Domain\Inventario\LineaDeEntrada;
 use App\Domain\ValueObjects\CodigoBarras;
 use App\Models\Categoria;
@@ -15,6 +17,7 @@ use App\Models\Producto;
 use App\Models\Tienda;
 use App\Models\Unidad;
 use App\Models\User;
+use App\Models\Variante;
 use App\Services\Inventario\RegistrarEntradaService;
 use App\Support\Cantidad;
 use App\Support\CostoConIsv;
@@ -47,13 +50,22 @@ use Throwable;
  *   · una categoría que no existe es ERROR, no se crea sola: un error de dedo
  *     llenaría el catálogo de categorías repetidas;
  *   · un código que ya está en el catálogo es ERROR: la importación es para
- *     productos nuevos; lo que ya existe se cambia en el producto.
+ *     productos nuevos; lo que ya existe se cambia en el producto;
+ *   · los SABORES van una fila por sabor con el mismo nombre (la malteada de
+ *     vainilla, fresa y chocolate), y el COMBO dice qué trae en «Combo de»:
+ *     «1 CHAMPU 700 ML + 1 ACONDICIONADOR 300 ML».
  *
  * Los códigos son texto (§9.F4): la plantilla trae esas columnas como texto,
  * y uno de 11 dígitos se avisa porque es el UPC al que Excel le comió el
- * cero. Cada fila sale por AltaDeProductoService, igual que el producto nuevo
- * de la entrada; la existencia entra en UNA entrada «CARGA INICIAL» al costo
- * de cada fila, así el kardex la cuenta y se puede anular entera.
+ * cero. Cada producto sale por AltaDeProductoService, igual que el producto
+ * nuevo de la entrada; la existencia entra en UNA entrada «CARGA INICIAL» al
+ * costo de cada fila, así el kardex la cuenta y se puede anular entera.
+ *
+ * @phpstan-type Forma array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool, sabor: ?int}
+ * @phpstan-type Parte array{cantidad: string, nombre: string, sabor: string}
+ * @phpstan-type Vista array{fila: int, ver: array<string, string>, calculado: list<string>, mal: list<string>, errores: list<string>, notas: list<string>}
+ * @phpstan-type Datos array{nombre: string, sabor: string, categoria: ?int, vende_por: ?string, forma: ?Forma, tasa: ?string, ganancia: ?string, costo: ?string, costo_base: ?string, precio: ?string, codigo: ?string, empaque: ?string, trae: ?string, codigo_empaque: ?string, precio_empaque: ?string, existencia: ?string, partes: list<Parte>, textos: array<string, string>}
+ * @phpstan-type Leida array{vista: Vista, datos: Datos}
  */
 final class ImportarProductosService
 {
@@ -77,6 +89,7 @@ final class ImportarProductosService
         return [
             'codigo'              => 'Código',
             'nombre'              => 'Nombre',
+            'sabor'               => 'Sabor',
             'categoria'           => 'Categoría',
             'se_vende_por'        => 'Se vende por',
             'presentacion'        => 'Presentación',
@@ -88,7 +101,18 @@ final class ImportarProductosService
             'precio'              => 'Precio',
             'precio_presentacion' => 'Precio de la presentación',
             'existencia'          => 'Existencia',
+            'combo'               => 'Combo de',
         ];
+    }
+
+    /**
+     * La letra de la columna en la plantilla: «A» para el código.
+     */
+    public static function letra(string $clave): string
+    {
+        $indice = array_search($clave, array_keys(self::columnas()), true);
+
+        return Coordinate::stringFromColumnIndex(($indice === false ? 0 : $indice) + 1);
     }
 
     // ── Revisar ──────────────────────────────────────────────────────────
@@ -96,14 +120,15 @@ final class ImportarProductosService
     /**
      * Lee el archivo y revisa cada fila sin escribir nada.
      *
-     * `filas` es lo que se ve en la tabla; `productos`, lo que se crearía,
-     * por número de fila (solo las que están bien).
+     * `filas` es lo que se ve en la tabla; `productos`, lo que se crearía
+     * (vacío si hay un solo error): un producto por nombre, con sus sabores.
      *
      * @return array{
      *     error: ?string,
      *     filas: list<array{fila: int, ver: array<string, string>, calculado: list<string>, mal: list<string>, errores: list<string>, notas: list<string>}>,
-     *     productos: array<int, array{producto: ProductoNuevo, existencia: ?string, costo: ?string}>,
+     *     productos: list<array{filas: list<int>, producto: ProductoNuevo, existencias: list<array{sabor: string, existencia: string, costo: string}>, partes: list<array{cantidad: string, nombre: string, sabor: string}>}>,
      *     total: int,
+     *     productos_total: int,
      *     listas: int,
      *     con_error: int,
      *     con_existencia: int,
@@ -112,7 +137,7 @@ final class ImportarProductosService
      */
     public function revisar(string $ruta): array
     {
-        $vacio = ['error' => null, 'filas' => [], 'productos' => [], 'total' => 0, 'listas' => 0, 'con_error' => 0, 'con_existencia' => 0, 'valor' => '0.00'];
+        $vacio = ['error' => null, 'filas' => [], 'productos' => [], 'total' => 0, 'productos_total' => 0, 'listas' => 0, 'con_error' => 0, 'con_existencia' => 0, 'valor' => '0.00'];
 
         try {
             $hoja = self::hojaDeProductos(IOFactory::load($ruta));
@@ -137,35 +162,44 @@ final class ImportarProductosService
         }
 
         $contexto = $this->contexto($crudas);
-        $filas = [];
-        $productos = [];
-        $valor = '0';
+        $leidas = [];
 
         foreach ($crudas as $numero => $celdas) {
-            $revisada = $this->revisarFila($numero, $celdas, $contexto);
+            $leidas[$numero] = $this->leerFila($numero, $celdas, $contexto);
+        }
 
-            $filas[] = $revisada['vista'];
+        [$grupos, $marcas] = $this->revisarGrupos($leidas);
 
-            if ($revisada['producto'] !== null) {
-                $productos[$numero] = $revisada['producto'];
+        foreach ([...$marcas, ...$this->revisarCombos($leidas, $grupos)] as [$n, $clave, $mensaje]) {
+            $leida = $leidas[$n];
+            $leida['vista'] = self::conMarca($leida['vista'], $clave, $mensaje);
+            $leidas[$n] = $leida;
+        }
 
-                if ($revisada['producto']['existencia'] !== null) {
-                    $valor = Dinero::sumar($valor, Dinero::multiplicar($revisada['producto']['existencia'], $revisada['producto']['costo'] ?? '0'));
-                }
+        $filas = array_values(array_map(static fn (array $l): array => $l['vista'], $leidas));
+        $conError = count(array_filter($filas, static fn (array $f): bool => $f['errores'] !== []));
+        $valor = '0';
+        $conExistencia = 0;
+
+        foreach ($leidas as $leida) {
+            if ($leida['datos']['existencia'] !== null) {
+                $conExistencia++;
+                // Lo mismo que dirá la entrada: cada línea redondeada al centavo.
+                $valor = Dinero::sumar($valor, CostoDeEntrada::importe($leida['datos']['existencia'], $leida['datos']['costo'] ?? '0', '0'));
             }
         }
 
-        $conError = count(array_filter($filas, static fn (array $f): bool => $f['errores'] !== []));
-
         return [
-            'error'          => null,
-            'filas'          => $filas,
-            'productos'      => $conError === 0 ? $productos : [],
-            'total'          => count($filas),
-            'listas'         => count($filas) - $conError,
-            'con_error'      => $conError,
-            'con_existencia' => count(array_filter($productos, static fn (array $p): bool => $p['existencia'] !== null)),
-            'valor'          => Dinero::redondear($valor),
+            'error'     => null,
+            'filas'     => $filas,
+            'productos' => $conError === 0 ? $this->armar($leidas, $grupos) : [],
+            'total'     => count($filas),
+            // Los sabores son filas del mismo producto.
+            'productos_total' => count($grupos),
+            'listas'          => count($filas) - $conError,
+            'con_error'       => $conError,
+            'con_existencia'  => $conExistencia,
+            'valor'           => Dinero::redondear($valor),
         ];
     }
 
@@ -174,7 +208,8 @@ final class ImportarProductosService
     /**
      * Crea todos los productos y su existencia inicial, todo o nada. Se
      * vuelve a revisar el archivo: entre la vista previa y el clic alguien
-     * pudo haber cargado uno de esos códigos.
+     * pudo haber cargado uno de esos códigos. Los combos van al final: lo que
+     * traen tiene que existir primero.
      *
      * @return array{productos: int, entrada: ?Entrada}
      */
@@ -197,18 +232,37 @@ final class ImportarProductosService
 
         return DB::transaction(function () use ($revision, $tienda, $usuario, $archivo): array {
             $lineas = [];
+            $combos = array_filter($revision['productos'], static fn (array $p): bool => $p['partes'] !== []);
+            $sueltos = array_filter($revision['productos'], static fn (array $p): bool => $p['partes'] === []);
 
-            foreach ($revision['productos'] as $numero => $fila) {
-                try {
-                    $producto = $this->alta->crear($fila['producto']);
-                } catch (CatalogoException $e) {
-                    throw CatalogoException::altaInvalida("Fila {$numero}: {$e->getMessage()}");
+            foreach ($sueltos as $entrada) {
+                $producto = $this->crear($entrada['producto'], $entrada['filas']);
+
+                foreach ($entrada['existencias'] as $existencia) {
+                    $lineas[] = new LineaDeEntrada($this->baseDe($producto, $existencia['sabor'])->id, $existencia['existencia'], $existencia['costo']);
+                }
+            }
+
+            foreach ($combos as $entrada) {
+                $partes = [];
+
+                foreach ($entrada['partes'] as $parte) {
+                    $producto = Producto::query()->whereRaw('lower(nombre) = ?', [mb_strtolower($parte['nombre'])])->firstOrFail();
+                    $partes[] = ['variante_id' => $this->baseDe($producto, $parte['sabor'])->id, 'cantidad' => $parte['cantidad']];
                 }
 
-                if ($fila['existencia'] !== null) {
-                    [$base] = $this->alta->presentacionesDe($producto);
-                    $lineas[] = new LineaDeEntrada($base->id, $fila['existencia'], $fila['costo'] ?? '0');
-                }
+                $datos = $entrada['producto'];
+
+                $this->crear(new ProductoNuevo(
+                    nombre: $datos->nombre,
+                    categoriaId: $datos->categoriaId,
+                    seVendePor: $datos->seVendePor,
+                    tasaIsv: $datos->tasaIsv,
+                    ganancia: $datos->ganancia,
+                    precio: $datos->precio,
+                    codigo: $datos->codigo,
+                    combo: $partes,
+                ), $entrada['filas']);
             }
 
             $entrada = $lineas === [] ? null : $this->entradas->registrar(
@@ -224,6 +278,36 @@ final class ImportarProductosService
         });
     }
 
+    /**
+     * @param list<int> $filas
+     */
+    private function crear(ProductoNuevo $datos, array $filas): Producto
+    {
+        try {
+            return $this->alta->crear($datos);
+        } catch (CatalogoException $e) {
+            throw CatalogoException::altaInvalida((count($filas) === 1 ? 'Fila ' : 'Filas ').implode(', ', $filas).": {$e->getMessage()}");
+        }
+    }
+
+    /**
+     * Donde entra la existencia: la unidad del producto, o la del sabor.
+     */
+    private function baseDe(Producto $producto, string $sabor): Variante
+    {
+        if ($sabor === '') {
+            return $this->alta->presentacionesDe($producto)[0];
+        }
+
+        $base = $this->alta->basesPorSabor($producto)[mb_strtolower($sabor)] ?? null;
+
+        if (! $base instanceof Variante) {
+            throw CatalogoException::altaInvalida("«{$producto->nombre}» no tiene el sabor «{$sabor}».");
+        }
+
+        return $base;
+    }
+
     // ── La plantilla ─────────────────────────────────────────────────────
 
     /**
@@ -236,16 +320,17 @@ final class ImportarProductosService
     {
         $libro = new Spreadsheet;
         $hoja = $libro->getActiveSheet()->setTitle('Productos');
-        $columnas = array_values(self::columnas());
-        $ultima = Coordinate::stringFromColumnIndex(count($columnas));
+        $columnas = self::columnas();
+        $ultima = self::letra((string) array_key_last($columnas));
         $filas = self::FILAS_DE_PLANTILLA + 1;
 
-        foreach ($columnas as $i => $titulo) {
-            $hoja->setCellValue(Coordinate::stringFromColumnIndex($i + 1).'1', $titulo);
-            $hoja->getColumnDimension(Coordinate::stringFromColumnIndex($i + 1))->setWidth(match ($i) {
-                1, 2    => 34,
-                0, 6    => 18,
-                default => 14,
+        foreach (array_keys($columnas) as $clave) {
+            $letra = self::letra($clave);
+            $hoja->setCellValue("{$letra}1", $columnas[$clave]);
+            $hoja->getColumnDimension($letra)->setWidth(match ($clave) {
+                'nombre', 'categoria', 'combo'  => 34,
+                'codigo', 'codigo_presentacion' => 18,
+                default                         => 14,
             });
         }
 
@@ -254,8 +339,10 @@ final class ImportarProductosService
         $hoja->freezePane('A2');
 
         // §9.F4: los códigos como texto, para que Excel no se coma el cero.
-        $hoja->getStyle("A2:A{$filas}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
-        $hoja->getStyle("G2:G{$filas}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
+        foreach (['codigo', 'codigo_presentacion'] as $clave) {
+            $letra = self::letra($clave);
+            $hoja->getStyle("{$letra}2:{$letra}{$filas}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
+        }
 
         $listas = $libro->createSheet()->setTitle('Listas');
         $formas = $this->alta->formas();
@@ -273,10 +360,12 @@ final class ImportarProductosService
         $this->columnaDeLista($listas, 'C', 'Presentaciones', $empaques);
         $this->columnaDeLista($listas, 'D', 'ISV', ['15', '18', 'Exento']);
 
-        $this->lista($hoja, "C2:C{$filas}", 'Listas!$A$2:$A$'.max(2, count($categorias['por_ruta_texto']) + 1), DataValidation::STYLE_WARNING, 'Elegí una categoría de la lista.');
-        $this->lista($hoja, "D2:D{$filas}", 'Listas!$B$2:$B$'.(count($formas) + 1), DataValidation::STYLE_STOP, 'Se vende por '.$this->alta->listaDeFormas().'.');
-        $this->lista($hoja, "E2:E{$filas}", 'Listas!$C$2:$C$'.(count($empaques) + 1), DataValidation::STYLE_WARNING, 'Elegí una presentación de la lista.');
-        $this->lista($hoja, "H2:H{$filas}", '"15,18,Exento"', DataValidation::STYLE_STOP, 'El ISV es 15, 18 o Exento.');
+        $rango = static fn (string $clave): string => self::letra($clave).'2:'.self::letra($clave).$filas;
+
+        $this->lista($hoja, $rango('categoria'), 'Listas!$A$2:$A$'.max(2, count($categorias['por_ruta_texto']) + 1), DataValidation::STYLE_WARNING, 'Elegí una categoría de la lista.');
+        $this->lista($hoja, $rango('se_vende_por'), 'Listas!$B$2:$B$'.(count($formas) + 1), DataValidation::STYLE_STOP, 'Se vende por '.$this->alta->listaDeFormas().'.');
+        $this->lista($hoja, $rango('presentacion'), 'Listas!$C$2:$C$'.(count($empaques) + 1), DataValidation::STYLE_WARNING, 'Elegí una presentación de la lista.');
+        $this->lista($hoja, $rango('isv'), '"15,18,Exento"', DataValidation::STYLE_STOP, 'El ISV es 15, 18 o Exento.');
 
         $this->instrucciones($libro->createSheet()->setTitle('Instrucciones'));
         $libro->setActiveSheetIndex(0);
@@ -359,6 +448,7 @@ final class ImportarProductosService
             str_starts_with($t, 'codigo') && str_contains($t, 'presentacion')    => 'codigo_presentacion',
             str_starts_with($t, 'codigo')                                        => 'codigo',
             str_starts_with($t, 'nombre')                                        => 'nombre',
+            str_starts_with($t, 'sabor') || str_starts_with($t, 'variedad')      => 'sabor',
             str_starts_with($t, 'categoria')                                     => 'categoria',
             str_starts_with($t, 'se vende') || $t === 'unidad'                   => 'se_vende_por',
             str_starts_with($t, 'precio') && str_contains($t, 'presentacion')    => 'precio_presentacion',
@@ -369,6 +459,7 @@ final class ImportarProductosService
             str_starts_with($t, 'costo')                                         => 'costo',
             str_starts_with($t, 'ganancia') || str_starts_with($t, 'margen')     => 'ganancia',
             str_starts_with($t, 'existencia') || str_starts_with($t, 'cantidad') => 'existencia',
+            str_starts_with($t, 'combo')                                         => 'combo',
             default                                                              => null,
         };
     }
@@ -439,7 +530,7 @@ final class ImportarProductosService
         return is_float($valor) ? NumeroEscrito::deFlotante($valor) : trim((string) $valor);
     }
 
-    // ── Revisión de cada fila ────────────────────────────────────────────
+    // ── Lo que se consulta una vez ───────────────────────────────────────
 
     /**
      * Lo que se consulta una sola vez para todo el archivo: categorías,
@@ -448,7 +539,7 @@ final class ImportarProductosService
      *
      * @param array<int, array<string, array{texto: string, numero: bool}>> $crudas
      *
-     * @return array{categorias: array{por_ruta: array<string, array{id: int, nombre: string}>, por_nombre: array<string, list<array{id: int, nombre: string}>>, por_ruta_texto: array<string, int>}, formas: array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool}>, alias: array<string, string>, abreviaturas: array<string, string>, codigos_en_catalogo: array<string, string>, nombres_en_catalogo: array<string, true>, codigos_en_archivo: array<string, list<int>>, nombres_en_archivo: array<string, list<int>>}
+     * @return array{categorias: array{por_ruta: array<string, array{id: int, nombre: string}>, por_nombre: array<string, list<array{id: int, nombre: string}>>, por_ruta_texto: array<string, int>}, formas: array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool, sabor: ?int}>, alias: array<string, string>, abreviaturas: array<string, string>, codigos_en_catalogo: array<string, string>, nombres_en_catalogo: array<string, true>, codigos_en_archivo: array<string, list<int>>}
      */
     private function contexto(array $crudas): array
     {
@@ -475,18 +566,16 @@ final class ImportarProductosService
             foreach (['codigo', 'codigo_presentacion'] as $clave) {
                 $codigo = CodigoBarras::normalizar($celdas[$clave]['texto']);
 
-                if ($codigo !== '' && ($clave === 'codigo' || $celdas['presentacion']['texto'] !== '')) {
-                    // El mismo código para la unidad y su caja es uno solo.
-                    if (! in_array($numero, $codigos[$codigo] ?? [], true)) {
-                        $codigos[$codigo][] = $numero;
-                    }
+                // El mismo código para la unidad y su caja es uno solo.
+                if ($codigo !== '' && ($clave === 'codigo' || $celdas['presentacion']['texto'] !== '') && ! in_array($numero, $codigos[$codigo] ?? [], true)) {
+                    $codigos[$codigo][] = $numero;
                 }
             }
 
             $nombre = mb_strtolower(AltaDeProductoService::nombreLimpio($celdas['nombre']['texto']));
 
             if ($nombre !== '') {
-                $nombres[$nombre][] = $numero;
+                $nombres[$nombre] = true;
             }
         }
 
@@ -514,52 +603,58 @@ final class ImportarProductosService
             'codigos_en_catalogo' => $enCatalogo,
             'nombres_en_catalogo' => $nombresEnCatalogo,
             'codigos_en_archivo'  => $codigos,
-            'nombres_en_archivo'  => $nombres,
         ];
     }
 
+    // ── Cada fila ────────────────────────────────────────────────────────
+
     /**
-     * @param array<string, array{texto: string, numero: bool}> $celdas
-     * @param array{categorias: array{por_ruta: array<string, array{id: int, nombre: string}>, por_nombre: array<string, list<array{id: int, nombre: string}>>, por_ruta_texto: array<string, int>}, formas: array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool}>, alias: array<string, string>, abreviaturas: array<string, string>, codigos_en_catalogo: array<string, string>, nombres_en_catalogo: array<string, true>, codigos_en_archivo: array<string, list<int>>, nombres_en_archivo: array<string, list<int>>} $contexto
+     * Lo que dice la fila, ya leído, y lo que se ve de ella en la tabla.
      *
-     * @return array{vista: array{fila: int, ver: array<string, string>, calculado: list<string>, mal: list<string>, errores: list<string>, notas: list<string>}, producto: ?array{producto: ProductoNuevo, existencia: ?string, costo: ?string}}
+     * @param array<string, array{texto: string, numero: bool}> $celdas
+     * @param array{categorias: array{por_ruta: array<string, array{id: int, nombre: string}>, por_nombre: array<string, list<array{id: int, nombre: string}>>, por_ruta_texto: array<string, int>}, formas: array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool, sabor: ?int}>, alias: array<string, string>, abreviaturas: array<string, string>, codigos_en_catalogo: array<string, string>, nombres_en_catalogo: array<string, true>, codigos_en_archivo: array<string, list<int>>} $contexto
+     *
+     * @return Leida
      */
-    private function revisarFila(int $numero, array $celdas, array $contexto): array
+    private function leerFila(int $numero, array $celdas, array $contexto): array
     {
-        $errores = [];
-        $notas = [];
-        $mal = [];
-        $calculado = [];
-        $ver = array_map(static fn (array $c): string => $c['texto'], $celdas);
-
-        $marcar = static function (string $clave, string $mensaje) use (&$errores, &$mal): void {
-            $errores[] = $mensaje;
-            $mal[] = $clave;
+        $vista = [
+            'fila'      => $numero,
+            'ver'       => array_map(static fn (array $c): string => $c['texto'], $celdas),
+            'calculado' => [],
+            'mal'       => [],
+            'errores'   => [],
+            'notas'     => [],
+        ];
+        $marcar = static function (string $clave, string $mensaje) use (&$vista): void {
+            $vista['errores'][] = $mensaje;
+            $vista['mal'][] = $clave;
         };
+        $esCombo = $celdas['combo']['texto'] !== '';
 
-        // El nombre.
+        // El nombre y el sabor.
         $nombre = AltaDeProductoService::nombreLimpio($celdas['nombre']['texto']);
-        $ver['nombre'] = (string) Mayusculas::aplicar($nombre);
+        $sabor = AltaDeProductoService::nombreLimpio($celdas['sabor']['texto']);
+        $vista['ver']['nombre'] = (string) Mayusculas::aplicar($nombre);
+        $vista['ver']['sabor'] = (string) Mayusculas::aplicar($sabor);
 
         if ($nombre === '') {
             $marcar('nombre', 'Falta el nombre.');
         } elseif (isset($contexto['nombres_en_catalogo'][mb_strtolower($nombre)])) {
             $marcar('nombre', 'Ya hay un producto que se llama así en el catálogo.');
-        } elseif (($otra = self::otraFila($contexto['nombres_en_archivo'][mb_strtolower($nombre)] ?? [], $numero)) !== null) {
-            $marcar('nombre', "El nombre se repite en la fila {$otra}.");
         }
 
         // La categoría.
         $categoria = $this->categoriaDe($celdas['categoria']['texto'], $contexto['categorias']);
 
         if (is_array($categoria)) {
-            $ver['categoria'] = $categoria['nombre'];
+            $vista['ver']['categoria'] = $categoria['nombre'];
         } else {
             $marcar('categoria', $categoria);
         }
 
-        // Cómo se vende.
-        $vendePor = $celdas['se_vende_por']['texto'] === ''
+        // Cómo se vende. Un combo, como la unidad: descuenta de lo que trae.
+        $vendePor = $celdas['se_vende_por']['texto'] === '' || $esCombo
             ? (string) array_key_first($contexto['formas'])
             : ($contexto['alias'][self::normal($celdas['se_vende_por']['texto'])] ?? null);
         $forma = $vendePor !== null ? ($contexto['formas'][$vendePor] ?? null) : null;
@@ -567,7 +662,11 @@ final class ImportarProductosService
         if ($forma === null) {
             $marcar('se_vende_por', 'Se vende por '.$this->alta->listaDeFormas().'.');
         } else {
-            $ver['se_vende_por'] = (string) $vendePor;
+            $vista['ver']['se_vende_por'] = $esCombo ? 'Combo' : (string) $vendePor;
+        }
+
+        if ($sabor !== '' && $forma !== null && $forma['sabor'] === null) {
+            $marcar('sabor', "Lo que se vende por {$vendePor} no lleva sabores.");
         }
 
         // El código.
@@ -576,16 +675,16 @@ final class ImportarProductosService
         if ($problemaDeCodigo !== null) {
             $marcar('codigo', $problemaDeCodigo);
         } elseif ($codigo !== null) {
-            $ver['codigo'] = $codigo;
+            $vista['ver']['codigo'] = $codigo;
             $repetido = $this->codigoRepetido($codigo, $numero, $contexto);
 
             if ($repetido !== null) {
                 $marcar('codigo', $repetido);
             } elseif ($notaDeCodigo !== null) {
-                $notas[] = $notaDeCodigo;
+                $vista['notas'][] = $notaDeCodigo;
             }
-        } else {
-            $notas[] = 'Sin código: se busca por nombre en caja.';
+        } elseif (! $esCombo) {
+            $vista['notas'][] = 'Sin código: se busca por nombre en caja.';
         }
 
         // El ISV.
@@ -594,7 +693,7 @@ final class ImportarProductosService
         if ($tasa === null) {
             $marcar('isv', 'El ISV es 15, 18 o Exento.');
         } else {
-            $ver['isv'] = Dinero::esCero($tasa) ? 'Exento' : rtrim(rtrim(Dinero::redondear(Dinero::multiplicar($tasa, '100')), '0'), '.').' %';
+            $vista['ver']['isv'] = Dinero::esCero($tasa) ? 'Exento' : rtrim(rtrim(Dinero::redondear(Dinero::multiplicar($tasa, '100')), '0'), '.').' %';
         }
 
         // Los números.
@@ -609,11 +708,11 @@ final class ImportarProductosService
         }
 
         if ($costo !== null) {
-            $ver['costo'] = self::monto($costo);
+            $vista['ver']['costo'] = self::monto($costo);
         }
 
         if ($ganancia !== null) {
-            $ver['ganancia'] = Cantidad::formatear($ganancia).' %';
+            $vista['ver']['ganancia'] = Cantidad::formatear($ganancia).' %';
         }
 
         if ($existencia !== null && Dinero::esCero($existencia)) {
@@ -624,61 +723,81 @@ final class ImportarProductosService
             $marcar('existencia', 'La existencia de lo que se vende por unidad va entera.');
         }
 
-        if ($existencia !== null && ($costo === null || Dinero::esCero($costo))) {
+        if ($existencia !== null && ! $esCombo && ($costo === null || Dinero::esCero($costo))) {
             $marcar('costo', 'Trae existencia y no tiene costo.');
         }
 
         if ($existencia !== null && $vendePor !== null) {
             $abreviatura = $forma !== null && $forma['decimales'] ? ($contexto['abreviaturas'][$vendePor] ?? '') : '';
-            $ver['existencia'] = trim(Cantidad::formatear($existencia).' '.$abreviatura);
+            $vista['ver']['existencia'] = trim(Cantidad::formatear($existencia).' '.$abreviatura);
         }
 
         $costoBase = $costo !== null && $tasa !== null ? CostoConIsv::paraGuardar($costo, $tasa) : null;
         $puedeCalcular = $costoBase !== null && ! Dinero::esCero($costoBase) && $ganancia !== null && $tasa !== null;
 
         // El precio: el escrito, o el que dan el costo y la ganancia.
-        if ($precio === null && ! in_array('precio', $mal, true)) {
+        if ($precio === null && ! in_array('precio', $vista['mal'], true)) {
             if ($puedeCalcular) {
                 $precio = $this->alta->sugeridos($costoBase, $ganancia, $tasa)['precio'];
-                $calculado[] = 'precio';
-                $notas[] = 'Precio vacío: se calculó.';
+                $vista['calculado'][] = 'precio';
+                $vista['notas'][] = 'Precio vacío: se calculó.';
             } else {
                 $marcar('precio', 'Falta el precio (o el costo y la ganancia para calcularlo).');
             }
         }
 
         if ($precio !== null) {
-            $ver['precio'] = self::monto($precio);
+            $vista['ver']['precio'] = self::monto($precio);
         }
 
-        // La presentación: la caja, el fardo, el quintal.
-        [$empaque, $trae, $codigoEmpaque, $precioEmpaque] = $this->revisarPresentacion($numero, $celdas, $contexto, $forma, $vendePor, $codigo, $marcar, $ver, $calculado, $notas, [
-            'costo' => $costoBase, 'ganancia' => $ganancia, 'tasa' => $tasa, 'puede' => $puedeCalcular,
-        ]);
+        // Un combo: qué trae, y lo que no lleva.
+        $partes = [];
 
-        $vista = ['fila' => $numero, 'ver' => $ver, 'calculado' => $calculado, 'mal' => array_values(array_unique($mal)), 'errores' => $errores, 'notas' => $notas];
+        if ($esCombo) {
+            $partes = self::partesDeCombo($celdas['combo']['texto']);
 
-        if ($errores !== [] || $forma === null || $vendePor === null || ! is_array($categoria) || $tasa === null || $precio === null) {
-            return ['vista' => $vista, 'producto' => null];
+            if ($partes === []) {
+                $marcar('combo', 'Escribí qué trae así: 1 CHAMPU 700 ML + 1 ACONDICIONADOR 300 ML.');
+            } else {
+                $vista['ver']['combo'] = implode(' + ', array_map(static fn (array $p): string => Cantidad::formatear($p['cantidad']).' '.Mayusculas::aplicar($p['nombre']).($p['sabor'] !== '' ? ' · '.Mayusculas::aplicar($p['sabor']) : ''), $partes));
+            }
+
+            foreach (['sabor' => 'sabor', 'presentacion' => 'presentación', 'trae' => 'presentación', 'codigo_presentacion' => 'presentación', 'precio_presentacion' => 'presentación', 'existencia' => 'existencia propia'] as $clave => $que) {
+                if ($celdas[$clave]['texto'] !== '') {
+                    $marcar($clave, "Un combo no lleva {$que}: descuenta de lo que trae.");
+                }
+            }
+
+            $empaque = $trae = $codigoEmpaque = $precioEmpaque = null;
+            $existencia = null;
+        } else {
+            // La presentación: la caja, el fardo, el quintal.
+            [$empaque, $trae, $codigoEmpaque, $precioEmpaque] = $this->revisarPresentacion($numero, $celdas, $contexto, $forma, $vendePor, $codigo, $marcar, $vista, [
+                'costo' => $costoBase, 'ganancia' => $ganancia, 'tasa' => $tasa, 'puede' => $puedeCalcular,
+            ]);
         }
 
-        return ['vista' => $vista, 'producto' => [
-            'producto' => new ProductoNuevo(
-                nombre: $nombre,
-                categoriaId: $categoria['id'],
-                seVendePor: $vendePor,
-                tasaIsv: $tasa,
-                ganancia: $ganancia,
-                precio: $precio,
-                costo: $costoBase,
-                codigo: $codigo,
-                empaque: $empaque,
-                trae: $trae,
-                codigoEmpaque: $codigoEmpaque,
-                precioEmpaque: $precioEmpaque,
-            ),
-            'existencia' => $existencia !== null ? Cantidad::formatear($existencia) : null,
-            'costo'      => $costo,
+        $vista['mal'] = array_values(array_unique($vista['mal']));
+
+        return ['vista' => $vista, 'datos' => [
+            'nombre'         => $nombre,
+            'sabor'          => $sabor,
+            'categoria'      => is_array($categoria) ? $categoria['id'] : null,
+            'vende_por'      => $vendePor,
+            'forma'          => $forma,
+            'tasa'           => $tasa,
+            'ganancia'       => $ganancia,
+            'costo'          => $costo,
+            'costo_base'     => $costoBase,
+            'precio'         => $precio,
+            'codigo'         => $codigo,
+            'empaque'        => $empaque,
+            'trae'           => $trae,
+            'codigo_empaque' => $codigoEmpaque,
+            'precio_empaque' => $precioEmpaque,
+            'existencia'     => $existencia !== null ? Cantidad::formatear($existencia) : null,
+            'partes'         => $partes,
+            'textos'         => array_map(static fn (array $c): string => self::normal($c['texto']), $celdas),
         ]];
     }
 
@@ -690,14 +809,12 @@ final class ImportarProductosService
      * @param array{codigos_en_catalogo: array<string, string>, codigos_en_archivo: array<string, list<int>>} $contexto
      * @param ?array{empaques: array<string, int>, decimales: bool} $forma
      * @param callable(string, string): void $marcar
-     * @param array<string, string> $ver
-     * @param list<string> $calculado
-     * @param list<string> $notas
+     * @param Vista $vista
      * @param array{costo: ?string, ganancia: ?string, tasa: ?string, puede: bool} $cuenta
      *
      * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string}
      */
-    private function revisarPresentacion(int $numero, array $celdas, array $contexto, ?array $forma, ?string $vendePor, ?string $codigo, callable $marcar, array &$ver, array &$calculado, array &$notas, array $cuenta): array
+    private function revisarPresentacion(int $numero, array $celdas, array $contexto, ?array $forma, ?string $vendePor, ?string $codigo, callable $marcar, array &$vista, array $cuenta): array
     {
         $nombre = $celdas['presentacion']['texto'];
         $traeEscrito = $celdas['trae']['texto'];
@@ -736,7 +853,7 @@ final class ImportarProductosService
             return [$empaque, null, null, null];
         }
 
-        $ver['presentacion'] = $empaque.' de '.Cantidad::formatear($trae);
+        $vista['ver']['presentacion'] = $empaque.' de '.Cantidad::formatear($trae);
 
         // Su código: el mismo de la unidad vale (lo comparten).
         [$codigoEmpaque, $problema] = self::leerCodigo($celdas['codigo_presentacion']);
@@ -744,7 +861,7 @@ final class ImportarProductosService
         if ($problema !== null) {
             $marcar('codigo_presentacion', $problema);
         } elseif ($codigoEmpaque !== null && $codigoEmpaque !== $codigo) {
-            $ver['codigo_presentacion'] = $codigoEmpaque;
+            $vista['ver']['codigo_presentacion'] = $codigoEmpaque;
             $repetido = $this->codigoRepetido($codigoEmpaque, $numero, $contexto);
 
             if ($repetido !== null) {
@@ -760,16 +877,270 @@ final class ImportarProductosService
             $precio = null;
         } elseif ($precio === null && $cuenta['puede'] && $cuenta['costo'] !== null && $cuenta['ganancia'] !== null && $cuenta['tasa'] !== null) {
             $precio = $this->alta->sugeridos($cuenta['costo'], $cuenta['ganancia'], $cuenta['tasa'], $trae)['empaque'];
-            $calculado[] = 'precio_presentacion';
+            $vista['calculado'][] = 'precio_presentacion';
         } elseif ($precio === null) {
             $marcar('precio_presentacion', "Falta el precio de {$empaque} (o el costo y la ganancia para calcularlo).");
         }
 
         if ($precio !== null) {
-            $ver['precio_presentacion'] = self::monto($precio);
+            $vista['ver']['precio_presentacion'] = self::monto($precio);
         }
 
         return [$empaque, $trae, $codigoEmpaque !== $codigo ? $codigoEmpaque : null, $precio];
+    }
+
+    // ── Entre filas ──────────────────────────────────────────────────────
+
+    /**
+     * Las filas del mismo nombre: un nombre sin sabor va una sola vez; con
+     * sabor, cada fila es un sabor y todas dicen lo mismo de categoría, forma
+     * de vender, presentación, ISV y ganancia.
+     *
+     * @param array<int, Leida> $leidas
+     *
+     * @return array{0: array<string, list<int>>, 1: list<array{0: int, 1: string, 2: string}>} los nombres en minúsculas → filas, y los errores (fila, columna, mensaje)
+     */
+    private function revisarGrupos(array $leidas): array
+    {
+        $grupos = [];
+        $marcas = [];
+
+        foreach ($leidas as $numero => $leida) {
+            $nombre = mb_strtolower($leida['datos']['nombre']);
+
+            if ($nombre !== '') {
+                $grupos[$nombre][] = $numero;
+            }
+        }
+
+        $encabezados = self::columnas();
+
+        foreach ($grupos as $filas) {
+            if (count($filas) < 2) {
+                continue;
+            }
+
+            $conSabor = array_filter($filas, static fn (int $n): bool => $leidas[$n]['datos']['sabor'] !== '' && $leidas[$n]['datos']['partes'] === []);
+
+            // El mismo nombre dos veces, sin sabores que los distingan.
+            if (count($conSabor) !== count($filas)) {
+                foreach ($filas as $n) {
+                    $marcas[] = [$n, 'nombre', 'El nombre se repite en la fila '.self::otra($filas, $n).'.'];
+                }
+
+                continue;
+            }
+
+            $primera = $filas[0];
+            $sabores = [];
+
+            foreach ($filas as $n) {
+                $sabor = mb_strtolower($leidas[$n]['datos']['sabor']);
+
+                if (isset($sabores[$sabor])) {
+                    $marcas[] = [$n, 'sabor', "El sabor se repite en la fila {$sabores[$sabor]}."];
+                }
+
+                $sabores[$sabor] ??= $n;
+
+                if ($n === $primera) {
+                    continue;
+                }
+
+                foreach (['categoria', 'se_vende_por', 'presentacion', 'trae', 'isv', 'ganancia'] as $clave) {
+                    if ($leidas[$n]['datos']['textos'][$clave] !== $leidas[$primera]['datos']['textos'][$clave]) {
+                        $marcas[] = [$n, $clave, "No dice lo mismo que la fila {$primera} en «{$encabezados[$clave]}»: los sabores van iguales."];
+                    }
+                }
+            }
+        }
+
+        return [$grupos, $marcas];
+    }
+
+    /**
+     * Lo que trae cada combo tiene que estar en el archivo o en el catálogo,
+     * y si tiene sabores, decir cuál.
+     *
+     * @param array<int, Leida> $leidas
+     * @param array<string, list<int>> $grupos
+     *
+     * @return list<array{0: int, 1: string, 2: string}> los errores: fila, columna, mensaje
+     */
+    private function revisarCombos(array $leidas, array $grupos): array
+    {
+        $marcas = [];
+
+        foreach ($leidas as $numero => $leida) {
+            foreach ($leida['datos']['partes'] as $parte) {
+                $nombre = mb_strtolower(AltaDeProductoService::nombreLimpio($parte['nombre']));
+                $sabor = mb_strtolower($parte['sabor']);
+                $filas = $grupos[$nombre] ?? [];
+
+                if ($filas !== []) {
+                    if ($leidas[$filas[0]]['datos']['partes'] !== []) {
+                        $marcas[] = [$numero, 'combo', "«{$parte['nombre']}» también es un combo: un combo no va adentro de otro."];
+
+                        continue;
+                    }
+
+                    $sabores = array_map(static fn (int $n): string => mb_strtolower($leidas[$n]['datos']['sabor']), $filas);
+                    $problema = self::problemaDeSabor($parte['nombre'], $sabor, array_values(array_filter($sabores)));
+                } else {
+                    $producto = Producto::query()->whereRaw('lower(nombre) = ?', [$nombre])->first();
+                    $problema = $producto instanceof Producto
+                        ? self::problemaDeSabor($parte['nombre'], $sabor, array_keys($this->alta->basesPorSabor($producto)))
+                        : "«{$parte['nombre']}» no está en el archivo ni en el catálogo.";
+                }
+
+                if ($problema !== null) {
+                    $marcas[] = [$numero, 'combo', $problema];
+                }
+            }
+        }
+
+        return $marcas;
+    }
+
+    /**
+     * @param list<string> $sabores los del producto, en minúsculas
+     */
+    private static function problemaDeSabor(string $nombre, string $sabor, array $sabores): ?string
+    {
+        return match (true) {
+            $sabores === [] && $sabor !== ''                      => "«{$nombre}» no tiene sabores: quitá «· {$sabor}».",
+            $sabores !== [] && $sabor === ''                      => "«{$nombre}» tiene sabores: escribí cuál, como «1 {$nombre} · ".Str::upper($sabores[0]).'».',
+            $sabores !== [] && ! in_array($sabor, $sabores, true) => "«{$nombre}» no tiene el sabor «{$sabor}».",
+            default                                               => null,
+        };
+    }
+
+    /**
+     * Los productos que se crearían: uno por nombre, con sus sabores; los
+     * combos con lo que traen por nombre (se resuelve al importar).
+     *
+     * @param array<int, Leida> $leidas
+     * @param array<string, list<int>> $grupos
+     *
+     * @return list<array{filas: list<int>, producto: ProductoNuevo, existencias: list<array{sabor: string, existencia: string, costo: string}>, partes: list<array{cantidad: string, nombre: string, sabor: string}>}>
+     */
+    private function armar(array $leidas, array $grupos): array
+    {
+        $salida = [];
+
+        foreach ($grupos as $filas) {
+            $primera = $leidas[$filas[0]]['datos'];
+            $conSabores = $primera['sabor'] !== '';
+            $sabores = [];
+            $existencias = [];
+
+            foreach ($filas as $n) {
+                $datos = $leidas[$n]['datos'];
+
+                if ($conSabores) {
+                    $sabores[] = new SaborNuevo(
+                        nombre: $datos['sabor'],
+                        precio: (string) $datos['precio'],
+                        costo: $datos['costo_base'],
+                        codigo: $datos['codigo'],
+                        codigoEmpaque: $datos['codigo_empaque'],
+                        precioEmpaque: $datos['precio_empaque'],
+                    );
+                }
+
+                if ($datos['existencia'] !== null) {
+                    $existencias[] = ['sabor' => $datos['sabor'], 'existencia' => $datos['existencia'], 'costo' => (string) $datos['costo']];
+                }
+            }
+
+            $salida[] = [
+                'filas'    => $filas,
+                'producto' => new ProductoNuevo(
+                    nombre: $primera['nombre'],
+                    categoriaId: (int) $primera['categoria'],
+                    seVendePor: (string) $primera['vende_por'],
+                    tasaIsv: (string) $primera['tasa'],
+                    ganancia: $primera['ganancia'],
+                    precio: (string) $primera['precio'],
+                    costo: $primera['costo_base'],
+                    codigo: $conSabores ? null : $primera['codigo'],
+                    empaque: $primera['empaque'],
+                    trae: $primera['trae'],
+                    codigoEmpaque: $conSabores ? null : $primera['codigo_empaque'],
+                    precioEmpaque: $conSabores ? null : $primera['precio_empaque'],
+                    sabores: $sabores,
+                ),
+                'existencias' => $existencias,
+                'partes'      => $primera['partes'],
+            ];
+        }
+
+        return $salida;
+    }
+
+    // ── Piezas de la revisión ────────────────────────────────────────────
+
+    /**
+     * @param Vista $vista
+     *
+     * @return Vista
+     */
+    private static function conMarca(array $vista, string $clave, string $mensaje): array
+    {
+        $vista['errores'][] = $mensaje;
+
+        if (! in_array($clave, $vista['mal'], true)) {
+            $vista['mal'][] = $clave;
+        }
+
+        return $vista;
+    }
+
+    /**
+     * @param list<int> $filas
+     */
+    private static function otra(array $filas, int $numero): int
+    {
+        foreach ($filas as $fila) {
+            if ($fila !== $numero) {
+                return $fila;
+            }
+        }
+
+        return $numero;
+    }
+
+    /**
+     * «1 CHAMPU 700 ML + 2 x JABÓN + MALTEADA SULA · VAINILLA»: cantidad
+     * (1 si no dice), nombre y, después de «·», el sabor. Vacío si no se
+     * entiende.
+     *
+     * @return list<array{cantidad: string, nombre: string, sabor: string}>
+     */
+    private static function partesDeCombo(string $texto): array
+    {
+        $partes = [];
+
+        foreach (preg_split('/\s*[+;]\s*/u', trim($texto)) ?: [] as $pedazo) {
+            if (trim($pedazo) === '') {
+                continue;
+            }
+
+            if (preg_match('/^\s*(?:(\d+(?:[.,]\d+)?)\s*(?:[x×*]\s*)?)?(.+?)\s*$/iu', $pedazo, $m) !== 1) {
+                return [];
+            }
+
+            $cantidad = Cantidad::leer($m[1] !== '' ? $m[1] : '1');
+            [$nombre, $sabor] = array_pad(array_map('trim', preg_split('/\s+·\s+|\s+-\s+/u', $m[2], 2) ?: [$m[2]]), 2, '');
+
+            if ($cantidad === null || $nombre === '') {
+                return [];
+            }
+
+            $partes[] = ['cantidad' => $cantidad, 'nombre' => $nombre, 'sabor' => $sabor];
+        }
+
+        return $partes;
     }
 
     /**
@@ -816,23 +1187,9 @@ final class ImportarProductosService
             return "Ya está en el catálogo como «{$contexto['codigos_en_catalogo'][$codigo]}». Quitala del Excel.";
         }
 
-        $otra = self::otraFila($contexto['codigos_en_archivo'][$codigo] ?? [], $numero);
+        $filas = $contexto['codigos_en_archivo'][$codigo] ?? [];
 
-        return $otra !== null ? "El código se repite en la fila {$otra}." : null;
-    }
-
-    /**
-     * @param list<int> $filas
-     */
-    private static function otraFila(array $filas, int $numero): ?int
-    {
-        foreach ($filas as $fila) {
-            if ($fila !== $numero) {
-                return $fila;
-            }
-        }
-
-        return null;
+        return count($filas) > 1 ? 'El código se repite en la fila '.self::otra($filas, $numero).'.' : null;
     }
 
     /**
@@ -1004,6 +1361,7 @@ final class ImportarProductosService
             ['Columna', 'Qué va'],
             ['Código', 'El código de barras de la unidad (o de la libra). Opcional: sin código se busca por nombre en caja.'],
             ['Nombre', 'Obligatorio. No puede repetirse con uno que ya está en el catálogo.'],
+            ['Sabor', 'Opcional. Una fila por sabor con el MISMO nombre: cada sabor con su código, su costo, su precio y su existencia. Categoría, presentación, ISV y ganancia van iguales en todas.'],
             ['Categoría', 'Obligatoria. Elegila de la lista (hoja «Listas»). Si no existe, creala primero en Catálogo → Categorías.'],
             ['Se vende por', $this->alta->listaDeFormas().'. Vacío = '.(string) array_key_first($this->alta->formas()).'.'],
             ['Presentación', 'Opcional: Caja, Fardo, Six pack… (o Arroba, Quintal si se vende por libra).'],
@@ -1011,10 +1369,11 @@ final class ImportarProductosService
             ['Código de la presentación', 'El código de la caja o el fardo, si trae el suyo.'],
             ['ISV', '15, 18 o Exento. Vacío = 15.'],
             [CostoConIsv::etiqueta(), 'De UNA unidad (o libra), como viene en la factura. Obligatorio si trae existencia.'],
-            ['Ganancia %', 'Ej: 20. Con costo y ganancia, el precio vacío se calcula y se cierra al lempira.'],
+            ['Ganancia %', 'Ej: 15. Con costo y ganancia, el precio vacío se calcula y se cierra al lempira.'],
             ['Precio', 'De la unidad (o libra), con ISV incluido. Vacío = se calcula con la ganancia.'],
             ['Precio de la presentación', 'Vacío = se calcula con la ganancia.'],
             ['Existencia', 'Lo que hay hoy, en unidades (o libras). Entra al inventario como «CARGA INICIAL» al costo de la fila.'],
+            ['Combo de', 'Solo para combos de productos distintos: qué trae, separado por «+». Ej: 1 CHAMPU 700 ML + 1 ACONDICIONADOR 300 ML. Con sabor: 1 MALTEADA SULA · VAINILLA. Un combo no lleva existencia: descuenta de lo que trae.'],
             ['', ''],
             ['Ejemplo', ''],
             ['Código', '7421000112233'],
@@ -1036,8 +1395,8 @@ final class ImportarProductosService
 
         $hoja->getStyle('A1')->getFont()->setBold(true)->setSize(14);
         $hoja->getStyle('A6:B6')->getFont()->setBold(true);
-        $hoja->getStyle('A21')->getFont()->setBold(true);
+        $hoja->getStyle('A23')->getFont()->setBold(true);
         $hoja->getColumnDimension('A')->setWidth(28);
-        $hoja->getColumnDimension('B')->setWidth(100);
+        $hoja->getColumnDimension('B')->setWidth(110);
     }
 }

@@ -76,7 +76,10 @@
             <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <div class="rounded-xl bg-white p-4 shadow-xs ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
                     <p class="text-xs font-semibold text-gray-500 dark:text-gray-400">En el archivo</p>
-                    <p class="text-2xl font-extrabold text-gray-950 dark:text-white">{{ number_format($revision['total']) }} <span class="text-sm font-semibold text-gray-500">productos</span></p>
+                    <p class="text-2xl font-extrabold text-gray-950 dark:text-white">{{ number_format($revision['productos_total']) }} <span class="text-sm font-semibold text-gray-500">{{ $revision['productos_total'] === 1 ? 'producto' : 'productos' }}</span></p>
+                    @if ($revision['productos_total'] !== $revision['total'])
+                        <p class="text-xs text-gray-500 dark:text-gray-400">{{ number_format($revision['total']) }} filas: los sabores van una por fila</p>
+                    @endif
                 </div>
                 <div class="rounded-xl bg-white p-4 shadow-xs ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
                     <p class="text-xs font-semibold text-gray-500 dark:text-gray-400">Listos</p>
@@ -96,7 +99,7 @@
                         @if ($revision['con_error'] > 0)
                             <span class="text-sm font-semibold text-gray-500">Se calcula sin errores</span>
                         @else
-                            {{ number_format($revision['con_existencia']) }} {{ $revision['con_existencia'] === 1 ? 'producto' : 'productos' }} · {{ \App\Support\Dinero::formatear($revision['valor']) }}
+                            {{ number_format($revision['con_existencia']) }} {{ $revision['con_existencia'] === 1 ? 'fila' : 'filas' }} · {{ \App\Support\Dinero::formatear($revision['valor']) }}
                             <span class="text-xs font-semibold text-gray-500">{{ str_contains($this->etiquetaDeCosto(), 'ISV') ? 'con ISV' : '' }}</span>
                         @endif
                     </p>
@@ -151,10 +154,18 @@
                                 <td class="{{ $base }} {{ $celda($fila, 'codigo') }} font-mono text-xs">
                                     {!! $ver['codigo'] !== '' ? e($ver['codigo']) : '<span class="text-gray-400">sin código</span>' !!}
                                 </td>
-                                <td class="{{ $base }} {{ $celda($fila, 'nombre') }} font-semibold text-gray-950 dark:text-white">{{ $ver['nombre'] }}</td>
+                                <td class="{{ $base }} {{ $celda($fila, 'nombre') }} {{ $celda($fila, 'sabor') }}">
+                                    <span class="block font-semibold text-gray-950 dark:text-white">{{ $ver['nombre'] }}</span>
+                                    @if (($ver['sabor'] ?? '') !== '')
+                                        <span class="block text-xs text-gray-600 dark:text-gray-400">Sabor: {{ $ver['sabor'] }}</span>
+                                    @endif
+                                </td>
                                 <td class="{{ $base }} {{ $celda($fila, 'categoria') }}">{{ $ver['categoria'] }}</td>
-                                <td class="{{ $base }} {{ $celda($fila, 'se_vende_por') }} {{ $celda($fila, 'presentacion') }} {{ $celda($fila, 'trae') }} {{ $celda($fila, 'codigo_presentacion') }} {{ $celda($fila, 'precio_presentacion') }}">
+                                <td class="{{ $base }} {{ $celda($fila, 'se_vende_por') }} {{ $celda($fila, 'combo') }} {{ $celda($fila, 'presentacion') }} {{ $celda($fila, 'trae') }} {{ $celda($fila, 'codigo_presentacion') }} {{ $celda($fila, 'precio_presentacion') }}">
                                     <span class="block">{{ $ver['se_vende_por'] !== '' ? $ver['se_vende_por'] : '—' }}</span>
+                                    @if (($ver['combo'] ?? '') !== '')
+                                        <span @class(['block text-xs', 'text-gray-600 dark:text-gray-400' => ! in_array('combo', $fila['mal'], true)])>{{ $ver['combo'] }}</span>
+                                    @endif
                                     @if ($ver['presentacion'] !== '' || $ver['trae'] !== '')
                                         <span class="block text-xs">{{ $ver['presentacion'] !== '' ? $ver['presentacion'] : '—' }}{{ $ver['presentacion'] !== '' && ! str_contains($ver['presentacion'], ' de ') && $ver['trae'] !== '' ? ' de '.$ver['trae'] : '' }}</span>
                                         @if ($ver['precio_presentacion'] !== '')
@@ -202,7 +213,7 @@
                 @else
                     <p class="min-w-0 flex-1 leading-relaxed">
                         <strong class="text-success-300">Todo listo.</strong>
-                        Entran {{ number_format($revision['total']) }} {{ $revision['total'] === 1 ? 'producto' : 'productos' }}{{ $revision['con_existencia'] > 0 ? ' y la existencia de '.number_format($revision['con_existencia']).' en una entrada «CARGA INICIAL»' : '' }}.
+                        Entran {{ number_format($revision['productos_total']) }} {{ $revision['productos_total'] === 1 ? 'producto' : 'productos' }}{{ $revision['con_existencia'] > 0 ? ' y su existencia, en una entrada «CARGA INICIAL»' : '' }}.
                     </p>
                 @endif
 
@@ -217,11 +228,11 @@
                         wire:click="importar"
                         wire:loading.attr="disabled"
                         wire:target="importar"
-                        wire:confirm="¿Importar {{ number_format($revision['total']) }} productos? Se crean todos juntos o ninguno."
+                        wire:confirm="¿Importar {{ number_format($revision['productos_total']) }} productos? Se crean todos juntos o ninguno."
                         @disabled($revision['con_error'] > 0)
                         class="rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-primary-500 disabled:cursor-not-allowed disabled:bg-gray-600 disabled:text-gray-300"
                     >
-                        <span wire:loading.remove wire:target="importar">Importar {{ number_format($revision['total']) }} {{ $revision['total'] === 1 ? 'producto' : 'productos' }}</span>
+                        <span wire:loading.remove wire:target="importar">Importar {{ number_format($revision['productos_total']) }} {{ $revision['productos_total'] === 1 ? 'producto' : 'productos' }}</span>
                         <span wire:loading wire:target="importar">Importando…</span>
                     </button>
                 </div>

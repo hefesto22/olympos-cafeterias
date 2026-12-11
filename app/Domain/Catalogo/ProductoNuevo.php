@@ -13,6 +13,11 @@ namespace App\Domain\Catalogo;
  * Montos como texto (§8.3 #1). El costo va SIN ISV y por unidad de la base
  * (la unidad o la libra): quien lo arma ya lo convirtió de como venía en la
  * factura.
+ *
+ * Con `sabores` (la malteada de vainilla, fresa y chocolate) el código, el
+ * costo y los precios van en cada sabor, y los de arriba no se usan. Con
+ * `combo` es un combo de productos distintos: no lleva existencia propia ni
+ * presentaciones, descuenta de lo que trae.
  */
 final readonly class ProductoNuevo
 {
@@ -24,6 +29,8 @@ final readonly class ProductoNuevo
      * @param ?string $costo el de la base, sin ISV
      * @param ?string $empaque el nombre de la presentación grande: «Caja», «Fardo», «Quintal»
      * @param ?string $trae cuántas unidades (o libras) trae el empaque
+     * @param list<SaborNuevo> $sabores
+     * @param list<array{variante_id: int, cantidad: string}> $combo lo que trae el combo
      */
     public function __construct(
         public string $nombre,
@@ -38,5 +45,7 @@ final readonly class ProductoNuevo
         public ?string $trae = null,
         public ?string $codigoEmpaque = null,
         public ?string $precioEmpaque = null,
+        public array $sabores = [],
+        public array $combo = [],
     ) {}
 }

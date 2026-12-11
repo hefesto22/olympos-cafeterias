@@ -40,12 +40,20 @@ use Illuminate\Support\Facades\Schema;
  * la configuración. Los correlativos vuelven a cero: el primer ticket real es
  * el 000001. Con --producto borra además ese producto de prueba.
  *
+ * Con --todos-los-productos (11-dic-2026) borra TODO el catálogo de productos
+ * —presentaciones, códigos, sabores sueltos y fotos— para volver a cargarlo
+ * desde Excel. Quedan las categorías, los tipos y las unidades.
+ *
+ * En la Mac de desarrollo (APP_ENV=local) no se revisa la antigüedad de las
+ * ventas ni el CAI: ahí todo es de prueba. En la tienda sí.
+ *
  * Antes: respaldo (instalacion/windows/respaldo.ps1).
  */
 final class LimpiarPruebasCommand extends Command
 {
     protected $signature = 'pos:limpiar-pruebas
         {--producto=* : Nombre exacto de un producto de prueba para borrarlo también}
+        {--todos-los-productos : Borra también todo el catálogo de productos, para volver a cargarlo desde Excel}
         {--force : Sin preguntar (para pruebas automáticas)}';
 
     protected $description = 'Borra las ventas y movimientos de prueba antes de abrir la tienda';
@@ -60,28 +68,37 @@ final class LimpiarPruebasCommand extends Command
             return self::FAILURE;
         }
 
+        $local = app()->environment('local');
         $vieja = Venta::query()->min('fecha_operacion');
 
-        if ($vieja !== null && Carbon::parse((string) $vieja)->lt(Carbon::today()->subDays(self::DIAS_MAXIMOS))) {
+        if (! $local && $vieja !== null && Carbon::parse((string) $vieja)->lt(Carbon::today()->subDays(self::DIAS_MAXIMOS))) {
             $this->error('Hay ventas de hace más de '.self::DIAS_MAXIMOS.' días: eso ya no es prueba. No se borra nada.');
 
             return self::FAILURE;
         }
 
-        if (Venta::query()->whereNotNull('numero_fiscal')->exists()) {
+        if (! $local && Venta::query()->whereNotNull('numero_fiscal')->exists()) {
             $this->error('Hay ventas con número de factura del CAI: esos números ya existen para el SAR. No se borra nada.');
 
             return self::FAILURE;
         }
+
+        if ($local) {
+            $this->warn('APP_ENV=local: no se revisa la antigüedad de las ventas ni el CAI.');
+        }
+
+        $todos = (bool) $this->option('todos-los-productos');
 
         /** @var list<string> $nombres */
         $nombres = array_values(array_filter(array_map(
             static fn (mixed $nombre): string => trim((string) $nombre),
             (array) $this->option('producto'),
         )));
-        $productos = $nombres === []
-            ? collect()
-            : DB::table('productos')->whereIn(DB::raw('lower(nombre)'), array_map('mb_strtolower', $nombres))->pluck('id');
+        $productos = match (true) {
+            $todos          => DB::table('productos')->pluck('id'),
+            $nombres === [] => collect(),
+            default         => DB::table('productos')->whereIn(DB::raw('lower(nombre)'), array_map('mb_strtolower', $nombres))->pluck('id'),
+        };
 
         $this->table(['Qué', 'Cuántos'], [
             ['Ventas', Venta::query()->count()],
@@ -93,10 +110,10 @@ final class LimpiarPruebasCommand extends Command
             ['Lotes', Lote::query()->count()],
             ['Gastos', Gasto::query()->count()],
             ['Abonos a crédito', AbonoCredito::query()->count()],
-            ['Productos de prueba', $productos->count()],
+            [$todos ? 'Productos (TODO el catálogo)' : 'Productos de prueba', $productos->count()],
         ]);
 
-        if ($nombres !== [] && $productos->count() !== count($nombres)) {
+        if (! $todos && $nombres !== [] && $productos->count() !== count($nombres)) {
             $this->warn('Alguno de los productos no existe con ese nombre exacto: '.implode(', ', $nombres));
         }
 
@@ -106,7 +123,7 @@ final class LimpiarPruebasCommand extends Command
             return self::SUCCESS;
         }
 
-        DB::transaction(function () use ($productos): void {
+        DB::transaction(function () use ($productos, $todos): void {
             // Los dos libros append-only se abren solo dentro de esta transacción.
             DB::statement('ALTER TABLE movimientos_inventario DISABLE TRIGGER movimientos_inventario_append_only');
             DB::statement('ALTER TABLE movimientos_credito DISABLE TRIGGER movimientos_credito_append_only');
@@ -140,6 +157,14 @@ final class LimpiarPruebasCommand extends Command
                 DB::table('productos')->whereIn('id', $productos)->delete();
             }
 
+            // Los sabores que quedaron sin producto: el Excel los vuelve a crear.
+            if ($todos) {
+                DB::table('atributo_valores')
+                    ->whereIn('atributo_id', DB::table('atributos')->where('valores_libres', true)->select('id'))
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('variante_valores')->whereColumn('variante_valores.atributo_valor_id', 'atributo_valores.id'))
+                    ->delete();
+            }
+
             // Que tampoco quede en la bitácora.
             $bitacora = (string) config('activitylog.table_name', 'activity_log');
 
@@ -147,11 +172,14 @@ final class LimpiarPruebasCommand extends Command
                 DB::table($bitacora)->whereIn('subject_type', [
                     Venta::class, CajaSesion::class, Entrada::class, Gasto::class, Devolucion::class,
                     AbonoCredito::class, Carrito::class, Existencia::class, Lote::class,
+                    ...($todos ? [Producto::class, Variante::class] : []),
                 ])->delete();
             }
         });
 
-        $this->info('Listo: la tienda quedó en cero. El primer ticket real será el 000001.');
+        $this->info($todos
+            ? 'Listo: la tienda quedó en cero y sin productos. Cargalos con Productos → Importar desde Excel.'
+            : 'Listo: la tienda quedó en cero. El primer ticket real será el 000001.');
 
         return self::SUCCESS;
     }

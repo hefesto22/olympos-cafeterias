@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Catalogo;
 
 use App\Domain\Catalogo\ProductoNuevo;
+use App\Domain\Catalogo\SaborNuevo;
 use App\Domain\Exceptions\CatalogoException;
 use App\Domain\ValueObjects\CodigoBarras;
 use App\Models\Atributo;
@@ -30,27 +31,36 @@ use Illuminate\Support\Str;
  * categoría, ISV, si se vende por unidad o por libra, su caja o su quintal,
  * ganancia y precio— y salen igual que del formulario del producto.
  *
+ * También los dos casos que el súper ya tiene (11-dic-2026): la malteada con
+ * SABORES (cada sabor con su código, su existencia y su caja) y el COMBO de
+ * productos distintos (el champú y el acondicionador), que no lleva
+ * existencia propia y descuenta de lo que trae.
+ *
  * No escribe variantes ni códigos por su cuenta: arma la matriz y la guarda
- * GuardarMatrizVariantesService, la misma puerta del formulario (§11). Las
- * presentaciones salen del tipo que dice `alta_rapida` en config/pos.php:
- * agregar otra forma de vender es configuración, no código (§1.1).
+ * GuardarMatrizVariantesService, la misma puerta del formulario (§11); lo que
+ * trae el combo lo guarda SurtidoService. Las presentaciones salen del tipo
+ * que dice `alta_rapida` en config/pos.php: agregar otra forma de vender es
+ * configuración, no código (§1.1).
  */
 final class AltaDeProductoService
 {
-    /** @var array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool}>|null */
+    /** @var array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool, sabor: ?int}>|null */
     private ?array $formas = null;
 
     public function __construct(
         private readonly GuardarMatrizVariantesService $matriz,
         private readonly CodigosDeBarraService $codigos,
+        private readonly GenerarVariantesService $generador,
+        private readonly SurtidoService $surtido,
     ) {}
 
     /**
      * Cómo se puede vender un producto nuevo en este negocio, ya resuelto en
-     * ids: «Unidad» con sus empaques (Caja, Fardo…), «Libra» con los suyos
-     * (Arroba, Quintal). Vacío si el negocio no lo configura o falta su tipo.
+     * ids: «Unidad» con sus empaques (Caja, Fardo…) y su atributo de sabor,
+     * «Libra» con los suyos (Arroba, Quintal). Vacío si el negocio no lo
+     * configura o falta su tipo.
      *
-     * @return array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool}>
+     * @return array<string, array{tipo: int, unidad: int, base: int, empaques: array<string, int>, decimales: bool, sabor: ?int}>
      */
     public function formas(): array
     {
@@ -80,6 +90,12 @@ final class AltaDeProductoService
                 continue;
             }
 
+            $sabor = Atributo::query()
+                ->where('tipo_producto_id', $tipo->id)
+                ->where('genera_variante', true)
+                ->where('valores_libres', true)
+                ->value('id');
+
             $base = null;
             $empaques = [];
 
@@ -98,11 +114,22 @@ final class AltaDeProductoService
                     'base'      => $base,
                     'empaques'  => $empaques,
                     'decimales' => (bool) $unidad->permite_fraccion,
+                    'sabor'     => is_numeric($sabor) ? (int) $sabor : null,
                 ];
             }
         }
 
         return $this->formas = $formas;
+    }
+
+    /**
+     * El tipo de producto de los combos de este negocio, o null si no tiene.
+     */
+    public function tipoDeCombo(): ?int
+    {
+        $id = TipoProducto::query()->where('es_surtido', true)->where('activo', true)->orderBy('id')->value('id');
+
+        return is_numeric($id) ? (int) $id : null;
     }
 
     /**
@@ -129,78 +156,41 @@ final class AltaDeProductoService
         $nombre = self::nombreLimpio($datos->nombre);
         $forma = $this->formas()[$datos->seVendePor] ?? null;
 
-        if ($nombre === '') {
-            return 'Falta el nombre.';
+        $comun = match (true) {
+            $nombre === ''                                                                                                         => 'Falta el nombre.',
+            $forma === null                                                                                                        => 'Se vende por '.$this->listaDeFormas().'.',
+            self::nombreOcupado($nombre)                                                                                           => "Ya hay un producto que se llama «{$nombre}».",
+            ! Categoria::query()->whereKey($datos->categoriaId)->exists()                                                          => 'No existe esa categoría.',
+            ! is_numeric($datos->tasaIsv) || Dinero::esNegativo($datos->tasaIsv) || Dinero::comparar($datos->tasaIsv, '1', 4) >= 0 => 'El ISV es 15 %, 18 % o exento.',
+            $datos->ganancia !== null && (! is_numeric($datos->ganancia) || Dinero::esNegativo($datos->ganancia))                  => 'La ganancia va en porcentaje, sin signo menos.',
+            default                                                                                                                => null,
+        };
+
+        if ($comun !== null || $forma === null) {
+            return $comun;
         }
 
-        if ($forma === null) {
-            return 'Se vende por '.$this->listaDeFormas().'.';
+        if ($datos->combo !== []) {
+            return $this->problemaDeCombo($datos);
         }
 
-        if (self::nombreOcupado($nombre)) {
-            return "Ya hay un producto que se llama «{$nombre}».";
+        $problema = $this->problemaDeEmpaque($datos, $forma);
+
+        if ($problema !== null) {
+            return $problema;
         }
 
-        if (! Categoria::query()->whereKey($datos->categoriaId)->exists()) {
-            return 'No existe esa categoría.';
+        if ($datos->sabores !== []) {
+            return $this->problemaDeSabores($datos, $forma);
         }
 
-        if (! is_numeric($datos->tasaIsv) || Dinero::esNegativo($datos->tasaIsv) || Dinero::comparar($datos->tasaIsv, '1', 4) >= 0) {
-            return 'El ISV es 15 %, 18 % o exento.';
-        }
-
-        if ($datos->ganancia !== null && (! is_numeric($datos->ganancia) || Dinero::esNegativo($datos->ganancia))) {
-            return 'La ganancia va en porcentaje, sin signo menos.';
-        }
-
-        if (! is_numeric($datos->precio) || Dinero::comparar($datos->precio, '0') <= 0) {
-            return 'Falta el precio de venta.';
-        }
-
-        if ($datos->costo !== null && (! is_numeric($datos->costo) || Dinero::esNegativo($datos->costo))) {
-            return 'El costo va en lempiras, sin signo menos.';
-        }
-
-        $codigo = self::codigo($datos->codigo);
-
-        if ($codigo !== null && ($conflicto = $this->codigos->conflicto($codigo, null)) !== null) {
-            return $conflicto;
-        }
-
-        if ($datos->empaque === null) {
-            return null;
-        }
-
-        if ($this->empaqueDe($forma, $datos->empaque) === null) {
-            return "«{$datos->empaque}» no es una presentación de {$datos->seVendePor}: ".implode(', ', array_keys($forma['empaques'])).'.';
-        }
-
-        $trae = Cantidad::leer((string) $datos->trae);
-
-        if ($trae === null || Dinero::comparar($trae, '1', Cantidad::ESCALA) <= 0) {
-            return "Decí cuántas trae {$datos->empaque}: más de una.";
-        }
-
-        if (! $forma['decimales'] && Cantidad::tieneDecimales($trae)) {
-            return "{$datos->empaque} trae unidades enteras.";
-        }
-
-        if (! is_numeric($datos->precioEmpaque) || Dinero::comparar($datos->precioEmpaque, '0') <= 0) {
-            return "Falta el precio de {$datos->empaque}.";
-        }
-
-        $codigoEmpaque = self::codigo($datos->codigoEmpaque);
-
-        if ($codigoEmpaque !== null && $codigoEmpaque !== $codigo && ($conflicto = $this->codigos->conflicto($codigoEmpaque, null)) !== null) {
-            return $conflicto;
-        }
-
-        return null;
+        return $this->problemaDePrecioYCodigos($datos->precio, $datos->costo, $datos->codigo, $datos->empaque, $datos->precioEmpaque, $datos->codigoEmpaque);
     }
 
     /**
-     * Crea el producto con su base y, si trae, su empaque enganchado. Todo o
-     * nada: si el código ya lo tiene otro, no queda el producto a medias.
+     * Crea el producto con su base y, si trae, su empaque enganchado; con
+     * sabores, una base y un empaque por sabor; un combo, con lo que trae.
+     * Todo o nada: si el código ya lo tiene otro, no queda nada a medias.
      */
     public function crear(ProductoNuevo $datos): Producto
     {
@@ -213,43 +203,11 @@ final class AltaDeProductoService
         $forma = $this->formas()[$datos->seVendePor];
         $nombre = self::nombreLimpio($datos->nombre);
         $tasa = Dinero::redondear($datos->tasaIsv, 4);
-        $costo = $datos->costo !== null ? Dinero::redondear($datos->costo, 4) : '0';
-        $claveBase = Variante::construirClaveAtributos([$forma['base']]);
+        $combo = $datos->combo !== [];
 
-        $filas = [[
-            'clave'               => $claveBase,
-            'valores'             => [$forma['base']],
-            'codigo'              => self::codigo($datos->codigo) ?? '',
-            'base'                => null,
-            'factor_base'         => '1',
-            'precio_venta'        => Dinero::redondear($datos->precio),
-            'costo'               => $costo,
-            'tasa_isv'            => $tasa,
-            'controla_existencia' => true,
-            'activo'              => true,
-        ]];
-
-        if ($datos->empaque !== null) {
-            $valor = (int) $this->empaqueDe($forma, $datos->empaque);
-            $trae = (string) Cantidad::leer((string) $datos->trae);
-
-            $filas[] = [
-                'clave'               => Variante::construirClaveAtributos([$valor]),
-                'valores'             => [$valor],
-                'codigo'              => self::codigo($datos->codigoEmpaque) ?? '',
-                'base'                => $claveBase,
-                'factor_base'         => $trae,
-                'precio_venta'        => Dinero::redondear((string) $datos->precioEmpaque),
-                'costo'               => Dinero::redondear(Dinero::multiplicar($costo, $trae), 4),
-                'tasa_isv'            => $tasa,
-                'controla_existencia' => true,
-                'activo'              => true,
-            ];
-        }
-
-        return DB::transaction(function () use ($datos, $forma, $nombre, $filas): Producto {
+        return DB::transaction(function () use ($datos, $forma, $nombre, $tasa, $combo): Producto {
             $producto = Producto::query()->create([
-                'tipo_producto_id' => $forma['tipo'],
+                'tipo_producto_id' => $combo ? $this->tipoDeCombo() : $forma['tipo'],
                 'categoria_id'     => $datos->categoriaId,
                 'unidad_id'        => $forma['unidad'],
                 'nombre'           => $nombre,
@@ -260,6 +218,39 @@ final class AltaDeProductoService
                 'ganancia'             => $datos->ganancia !== null ? Dinero::redondear($datos->ganancia) : null,
             ]);
 
+            if ($combo) {
+                $this->matriz->guardar($producto, [self::fila([], $datos->codigo, $datos->precio, '0', $tasa, existencia: false)]);
+                $this->surtido->guardarDeProducto($producto, array_map(
+                    static fn (array $parte): array => ['componente_id' => $parte['variante_id'], 'cantidad' => $parte['cantidad']],
+                    $datos->combo,
+                ));
+
+                return $producto;
+            }
+
+            $sabores = $datos->sabores !== []
+                ? $datos->sabores
+                : [new SaborNuevo('', $datos->precio, $datos->costo, $datos->codigo, $datos->codigoEmpaque, $datos->precioEmpaque)];
+            $filas = [];
+
+            foreach ($sabores as $sabor) {
+                $valores = $sabor->nombre === '' ? [] : [(int) $this->generador->valorLibre((int) $forma['sabor'], $sabor->nombre)];
+                $costo = $sabor->costo !== null ? Dinero::redondear($sabor->costo, 4) : '0';
+                $claveBase = Variante::construirClaveAtributos([$forma['base'], ...$valores]);
+
+                $filas[] = self::fila([$forma['base'], ...$valores], $sabor->codigo, $sabor->precio, $costo, $tasa);
+
+                if ($datos->empaque !== null) {
+                    $trae = (string) Cantidad::leer((string) $datos->trae);
+
+                    $filas[] = [
+                        ...self::fila([(int) $this->empaqueDe($forma, $datos->empaque), ...$valores], $sabor->codigoEmpaque, (string) $sabor->precioEmpaque, Dinero::redondear(Dinero::multiplicar($costo, $trae), 4), $tasa),
+                        'base'        => $claveBase,
+                        'factor_base' => $trae,
+                    ];
+                }
+            }
+
             $this->matriz->guardar($producto, $filas);
 
             return $producto;
@@ -267,7 +258,8 @@ final class AltaDeProductoService
     }
 
     /**
-     * La base (la unidad o la libra) y el empaque, si tiene.
+     * La base (la unidad o la libra) y el empaque, si tiene. Con sabores, los
+     * del primero: para cada sabor, `basesPorSabor`.
      *
      * @return array{0: Variante, 1: ?Variante}
      */
@@ -278,6 +270,34 @@ final class AltaDeProductoService
         $base = $variantes->first(static fn (Variante $v): bool => $v->variante_base_id === null);
 
         return [$base, $variantes->first(static fn (Variante $v): bool => $v->variante_base_id !== null)];
+    }
+
+    /**
+     * La unidad de cada sabor, por el sabor en minúsculas: donde entra su
+     * existencia.
+     *
+     * @return array<string, Variante>
+     */
+    public function basesPorSabor(Producto $producto): array
+    {
+        $salida = [];
+
+        $bases = Variante::query()
+            ->where('producto_id', $producto->id)
+            ->whereNull('variante_base_id')
+            ->where('activo', true)
+            ->with('valores.atributo:id,valores_libres')
+            ->get();
+
+        foreach ($bases as $base) {
+            foreach ($base->valores as $valor) {
+                if ($valor->atributo instanceof Atributo && $valor->atributo->valores_libres) {
+                    $salida[mb_strtolower($valor->valor)] = $base;
+                }
+            }
+        }
+
+        return $salida;
     }
 
     /**
@@ -325,6 +345,165 @@ final class AltaDeProductoService
     public static function nombreOcupado(string $nombre): bool
     {
         return Producto::query()->whereRaw('lower(nombre) = ?', [mb_strtolower(self::nombreLimpio($nombre))])->exists();
+    }
+
+    // ── Lo que se revisa ─────────────────────────────────────────────────
+
+    /**
+     * @param array{empaques: array<string, int>, decimales: bool} $forma
+     */
+    private function problemaDeEmpaque(ProductoNuevo $datos, array $forma): ?string
+    {
+        if ($datos->empaque === null) {
+            return null;
+        }
+
+        if ($this->empaqueDe($forma, $datos->empaque) === null) {
+            return "«{$datos->empaque}» no es una presentación de {$datos->seVendePor}: ".implode(', ', array_keys($forma['empaques'])).'.';
+        }
+
+        $trae = Cantidad::leer((string) $datos->trae);
+
+        if ($trae === null || Dinero::comparar($trae, '1', Cantidad::ESCALA) <= 0) {
+            return "Decí cuántas trae {$datos->empaque}: más de una.";
+        }
+
+        if (! $forma['decimales'] && Cantidad::tieneDecimales($trae)) {
+            return "{$datos->empaque} trae unidades enteras.";
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{sabor: ?int} $forma
+     */
+    private function problemaDeSabores(ProductoNuevo $datos, array $forma): ?string
+    {
+        if ($forma['sabor'] === null) {
+            return "Lo que se vende por {$datos->seVendePor} no lleva sabores.";
+        }
+
+        $vistos = [];
+        $codigos = [];
+
+        foreach ($datos->sabores as $sabor) {
+            $nombre = mb_strtolower(self::nombreLimpio($sabor->nombre));
+
+            if ($nombre === '') {
+                return 'Falta el nombre de un sabor.';
+            }
+
+            if (isset($vistos[$nombre])) {
+                return "El sabor «{$sabor->nombre}» está dos veces.";
+            }
+
+            $vistos[$nombre] = true;
+
+            // La unidad y su caja pueden compartir código; dos sabores, no.
+            foreach (array_unique(array_filter([self::codigo($sabor->codigo), self::codigo($sabor->codigoEmpaque)])) as $codigo) {
+                if (isset($codigos[$codigo])) {
+                    return "El código {$codigo} está en dos sabores.";
+                }
+
+                $codigos[$codigo] = true;
+            }
+
+            $problema = $this->problemaDePrecioYCodigos($sabor->precio, $sabor->costo, $sabor->codigo, $datos->empaque, $sabor->precioEmpaque, $sabor->codigoEmpaque);
+
+            if ($problema !== null) {
+                return "{$sabor->nombre}: {$problema}";
+            }
+        }
+
+        return null;
+    }
+
+    private function problemaDePrecioYCodigos(string $precio, ?string $costo, ?string $codigo, ?string $empaque, ?string $precioEmpaque, ?string $codigoEmpaque): ?string
+    {
+        if (! is_numeric($precio) || Dinero::comparar($precio, '0') <= 0) {
+            return 'Falta el precio de venta.';
+        }
+
+        if ($costo !== null && (! is_numeric($costo) || Dinero::esNegativo($costo))) {
+            return 'El costo va en lempiras, sin signo menos.';
+        }
+
+        $codigo = self::codigo($codigo);
+
+        if ($codigo !== null && ($conflicto = $this->codigos->conflicto($codigo, null)) !== null) {
+            return $conflicto;
+        }
+
+        if ($empaque === null) {
+            return null;
+        }
+
+        if (! is_numeric($precioEmpaque) || Dinero::comparar($precioEmpaque, '0') <= 0) {
+            return "Falta el precio de {$empaque}.";
+        }
+
+        $codigoEmpaque = self::codigo($codigoEmpaque);
+
+        if ($codigoEmpaque !== null && $codigoEmpaque !== $codigo && ($conflicto = $this->codigos->conflicto($codigoEmpaque, null)) !== null) {
+            return $conflicto;
+        }
+
+        return null;
+    }
+
+    private function problemaDeCombo(ProductoNuevo $datos): ?string
+    {
+        if ($this->tipoDeCombo() === null) {
+            return 'Este negocio no tiene el tipo de producto «Combo».';
+        }
+
+        if ($datos->empaque !== null || $datos->sabores !== []) {
+            return 'Un combo no lleva presentación ni sabores: descuenta de lo que trae.';
+        }
+
+        foreach ($datos->combo as $parte) {
+            $variante = Variante::query()->with('producto:id,nombre')->find($parte['variante_id']);
+
+            if (! $variante instanceof Variante || ! $variante->activo) {
+                return 'Uno de los productos del combo no existe.';
+            }
+
+            if (! $variante->controla_existencia || $variante->variante_base_id !== null || $variante->esSurtida()) {
+                return "«{$variante->producto->nombre}» no puede ir en un combo: tiene que ser un producto suelto con existencia.";
+            }
+
+            if (Cantidad::leer($parte['cantidad']) === null) {
+                return 'Cada producto del combo tiene que traer más de cero.';
+            }
+        }
+
+        return $this->problemaDePrecioYCodigos($datos->precio, null, $datos->codigo, null, null, null);
+    }
+
+    // ── Piezas ───────────────────────────────────────────────────────────
+
+    /**
+     * Una fila de la matriz para GuardarMatrizVariantesService.
+     *
+     * @param list<int> $valores
+     *
+     * @return array<string, mixed>
+     */
+    private static function fila(array $valores, ?string $codigo, string $precio, string $costo, string $tasa, bool $existencia = true): array
+    {
+        return [
+            'clave'               => Variante::construirClaveAtributos($valores),
+            'valores'             => $valores,
+            'codigo'              => self::codigo($codigo) ?? '',
+            'base'                => null,
+            'factor_base'         => '1',
+            'precio_venta'        => Dinero::redondear($precio),
+            'costo'               => $costo,
+            'tasa_isv'            => $tasa,
+            'controla_existencia' => $existencia,
+            'activo'              => true,
+        ];
     }
 
     private static function codigo(?string $codigo): ?string

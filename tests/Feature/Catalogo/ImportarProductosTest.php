@@ -173,10 +173,10 @@ it('la plantilla trae las columnas, los códigos como texto y las listas de esta
     }
 
     expect($encabezados)->toBe(array_values(ImportarProductosService::columnas()))
-        ->and($encabezados[8])->toBe('Costo con ISV')
+        ->and($encabezados[9])->toBe('Costo con ISV')
         ->and($hoja?->getStyle('A2')->getNumberFormat()->getFormatCode())->toBe('@')
-        ->and($hoja?->getStyle('G500')->getNumberFormat()->getFormatCode())->toBe('@')
-        ->and($hoja?->getCell('D2')->getDataValidation()->getFormula1())->toStartWith('Listas!')
+        ->and($hoja?->getStyle('H500')->getNumberFormat()->getFormatCode())->toBe('@')
+        ->and($hoja?->getCell('E2')->getDataValidation()->getFormula1())->toStartWith('Listas!$B')
         ->and($libro->getSheetByName('Instrucciones'))->not->toBeNull();
 
     $listas = $libro->getSheetByName('Listas');
@@ -374,9 +374,9 @@ it('el Excel con los errores trae la columna Errores y las casillas en rojo', fu
     $servicio = app(ImportarProductosService::class);
     $hoja = $servicio->conErrores($ruta, $servicio->revisar($ruta)['filas'])->getSheetByName('Productos');
 
-    expect($hoja?->getCell('N1')->getValue())->toBe('Errores')
-        ->and($hoja?->getCell('N6')->getValue())->toContain('11 dígitos')
-        ->and($hoja?->getCell('N2')->getValue())->toBeNull()
+    expect($hoja?->getCell('P1')->getValue())->toBe('Errores')
+        ->and($hoja?->getCell('P6')->getValue())->toContain('11 dígitos')
+        ->and($hoja?->getCell('P2')->getValue())->toBeNull()
         ->and($hoja?->getStyle('A6')->getFill()->getStartColor()->getRGB())->toBe('FEE2E2');
 });
 
@@ -428,3 +428,152 @@ it('sin permiso para crear productos no hay importación', function (): void {
 
     Livewire::test(ListProductos::class)->assertActionVisible('importar');
 });
+
+/*
+| SABORES Y COMBOS (11-dic-2026): la malteada Sula y la promoción de champú y
+| acondicionador.
+|
+| GOLDEN, a mano (exento, ganancia 15 %):
+|   MALTEADA  10.75 × 1.15 = 12.3625 → L 12.00 · caja de 24: 296.70 → L 297.00
+|   COMBO     1,000.00 con ISV × 1.15 = L 1,150.00
+*/
+
+/**
+ * @return list<array<string, string|int|float>>
+ */
+function ipMalteadas(): array
+{
+    $fila = ['nombre' => 'Malteada Sula pajilla 100 ml', 'categoria' => 'Leche', 'presentacion' => 'Caja', 'trae' => 24, 'isv' => 'Exento', 'costo' => 10.75, 'ganancia' => 15, 'existencia' => 32];
+
+    return [
+        [...$fila, 'sabor' => 'Vainilla', 'codigo' => '7421000300011', 'codigo_presentacion' => '17421000300018'],
+        [...$fila, 'sabor' => 'Fresa', 'codigo' => '7421000300028', 'codigo_presentacion' => '17421000300025'],
+        [...$fila, 'sabor' => 'Chocolate', 'codigo' => '7421000300035', 'codigo_presentacion' => '17421000300032', 'existencia' => 30],
+    ];
+}
+
+/**
+ * @return list<array<string, string|int|float>>
+ */
+function ipPromo(string $trae = '1 Champu 700 ml + 1 Acondicionador 300 ml'): array
+{
+    return [
+        ['nombre' => 'Champu 700 ml', 'categoria' => 'Jabón y champú', 'precio' => 750, 'ganancia' => 15],
+        ['nombre' => 'Acondicionador 300 ml', 'categoria' => 'Jabón y champú', 'precio' => 450, 'ganancia' => 15],
+        ['codigo' => '7401000000034', 'nombre' => 'Promo champu + acondicionador', 'categoria' => 'Jabón y champú', 'costo' => 1000, 'ganancia' => 15, 'combo' => $trae],
+    ];
+}
+
+it('los sabores: tres filas con el mismo nombre son UN producto, cada sabor con su código, su caja y su existencia (golden)', function (): void {
+    $revision = ipRevisar(ipMalteadas());
+
+    expect($revision['con_error'])->toBe(0)
+        ->and($revision['total'])->toBe(3)
+        ->and($revision['productos_total'])->toBe(1)
+        ->and($revision['productos'])->toHaveCount(1)
+        ->and(ipFila($revision, 2)['ver']['sabor'])->toBe('VAINILLA')
+        ->and(ipFila($revision, 2)['ver']['precio'])->toBe('12.00')
+        ->and(ipFila($revision, 2)['ver']['precio_presentacion'])->toBe('297.00');
+
+    $resultado = app(ImportarProductosService::class)->importar(ipExcel(ipMalteadas()), laTienda(), elCajero(), 'sula.xlsx');
+
+    expect($resultado['productos'])->toBe(1);
+
+    $malteada = Producto::where('nombre', 'MALTEADA SULA PAJILLA 100 ML')->firstOrFail();
+    $unidades = $malteada->variantes()->whereNull('variante_base_id')->get();
+    $cajas = $malteada->variantes()->whereNotNull('variante_base_id')->get();
+    $vainilla = Variante::findOrFail(CodigoBarra::where('codigo', '7421000300011')->value('variante_id'));
+    $cajaVainilla = Variante::findOrFail(CodigoBarra::where('codigo', '17421000300018')->value('variante_id'));
+    $chocolate = Variante::findOrFail(CodigoBarra::where('codigo', '7421000300035')->value('variante_id'));
+
+    expect($malteada->tipoProducto->slug)->toBe('abarrote')
+        ->and($unidades)->toHaveCount(3)
+        ->and($cajas)->toHaveCount(3)
+        ->and(mb_strtoupper((string) $vainilla->nombre_variante))->toBe('VAINILLA · UNIDAD')
+        ->and($vainilla->precio_venta)->toBe('12.00')
+        ->and($cajaVainilla->variante_base_id)->toBe($vainilla->id)
+        ->and($cajaVainilla->factor_base)->toBe('24.000')
+        ->and($cajaVainilla->precio_venta)->toBe('297.00')
+        ->and(Existencia::where('variante_id', $vainilla->id)->value('cantidad'))->toBe('32.000')
+        ->and(Existencia::where('variante_id', $chocolate->id)->value('cantidad'))->toBe('30.000')
+        ->and(Existencia::where('variante_id', $vainilla->id)->value('costo_promedio'))->toBe('10.7500');
+});
+
+it('los sabores van iguales: una caja distinta o un sabor repetido se marcan', function (): void {
+    $filas = ipMalteadas();
+    $filas[1]['trae'] = 12;
+    $filas[2]['sabor'] = 'vainilla';
+
+    $revision = ipRevisar($filas);
+
+    expect(ipFila($revision, 3)['mal'])->toBe(['trae'])
+        ->and(ipFila($revision, 3)['errores'][0])->toContain('No dice lo mismo que la fila 2 en «Trae»')
+        ->and(ipFila($revision, 4)['errores'][0])->toBe('El sabor se repite en la fila 2.')
+        ->and(ipFila($revision, 2)['errores'])->toBe([]);
+});
+
+it('el mismo nombre con una fila sin sabor es un nombre repetido, y por libra no hay sabores', function (): void {
+    $filas = ipMalteadas();
+    $filas[2]['sabor'] = '';
+
+    $revision = ipRevisar([...$filas, ['nombre' => 'Frijol rojo', 'sabor' => 'Seda', 'categoria' => 'Frijoles', 'se_vende_por' => 'Libra', 'precio' => 18]]);
+
+    expect(ipFila($revision, 4)['errores'][0])->toBe('El nombre se repite en la fila 2.')
+        ->and(ipFila($revision, 5)['mal'])->toBe(['sabor'])
+        ->and(ipFila($revision, 5)['errores'][0])->toBe('Lo que se vende por Libra no lleva sabores.');
+});
+
+it('el combo: trae productos del archivo y no lleva existencia propia (golden)', function (): void {
+    $revision = ipRevisar(ipPromo());
+    $combo = ipFila($revision, 4);
+
+    expect($revision['con_error'])->toBe(0)
+        ->and($combo['ver']['se_vende_por'])->toBe('Combo')
+        ->and($combo['ver']['combo'])->toBe('1 CHAMPU 700 ML + 1 ACONDICIONADOR 300 ML')
+        ->and($combo['ver']['precio'])->toBe('1,150.00');
+
+    app(ImportarProductosService::class)->importar(ipExcel(ipPromo()), laTienda(), elCajero(), 'promo.xlsx');
+
+    $promo = Producto::where('nombre', 'PROMO CHAMPU + ACONDICIONADOR')->firstOrFail();
+    $variante = $promo->variantes()->sole();
+    $champu = Producto::where('nombre', 'CHAMPU 700 ML')->firstOrFail()->variantes()->sole();
+    $acondicionador = Producto::where('nombre', 'ACONDICIONADOR 300 ML')->firstOrFail()->variantes()->sole();
+
+    expect($promo->tipoProducto->es_surtido)->toBeTrue()
+        ->and($variante->controla_existencia)->toBeFalse()
+        ->and($variante->precio_venta)->toBe('1150.00')
+        ->and(CodigoBarra::where('codigo', '7401000000034')->value('variante_id'))->toBe($variante->id)
+        ->and($variante->componentes()->pluck('cantidad', 'componente_id')->all())->toEqual([$champu->id => '1.000', $acondicionador->id => '1.000'])
+        ->and($champu->precio_venta)->toBe('750.00')
+        ->and($acondicionador->precio_venta)->toBe('450.00');
+});
+
+it('el combo puede traer un sabor y lo que ya está en el catálogo', function (): void {
+    $gaseosa = ipExistente('GASEOSA COLA 600 ML', '7421000112233');
+
+    app(ImportarProductosService::class)->importar(ipExcel([
+        ...ipMalteadas(),
+        ['nombre' => 'Combo merienda', 'categoria' => 'Leche', 'precio' => 40, 'combo' => '2 x Malteada Sula pajilla 100 ml · Fresa + 1 Gaseosa cola 600 ml'],
+    ]), laTienda(), elCajero(), 'x.xlsx');
+
+    $fresa = Variante::findOrFail(CodigoBarra::where('codigo', '7421000300028')->value('variante_id'));
+    $combo = Producto::where('nombre', 'COMBO MERIENDA')->firstOrFail()->variantes()->sole();
+
+    expect($combo->componentes()->pluck('cantidad', 'componente_id')->all())->toEqual([$fresa->id => '2.000', $gaseosa->id => '1.000']);
+});
+
+it('lo que no se entiende del combo se marca', function (string $trae, array $extra, string $error): void {
+    $filas = ipPromo($trae);
+    $filas[2] = [...$filas[2], ...$extra];
+    $revision = ipRevisar([...ipMalteadas(), ...$filas]);
+    $combo = $revision['filas'][array_key_last($revision['filas'])];
+
+    expect(implode(' ', $combo['errores']))->toContain($error);
+})->with([
+    'no existe'          => ['1 Champu 700 ml + 1 Peine', [], '«Peine» no está en el archivo ni en el catálogo'],
+    'sabor sin decir'    => ['1 Champu 700 ml + 1 Malteada Sula pajilla 100 ml', [], 'tiene sabores: escribí cuál'],
+    'sabor que no tiene' => ['1 Malteada Sula pajilla 100 ml · Mora', [], 'no tiene el sabor «mora»'],
+    'con existencia'     => ['1 Champu 700 ml', ['existencia' => 5], 'Un combo no lleva existencia propia'],
+    'con presentación'   => ['1 Champu 700 ml', ['presentacion' => 'Caja', 'trae' => 6], 'Un combo no lleva presentación'],
+    'sin nada'           => [' + ', [], 'Escribí qué trae así'],
+]);

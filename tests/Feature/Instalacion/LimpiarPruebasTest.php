@@ -5,9 +5,12 @@ declare(strict_types=1);
 use App\Domain\Venta\PagoDeVenta;
 use App\Enums\FormaPago;
 use App\Models\CajaSesion;
+use App\Models\Categoria;
+use App\Models\CodigoBarra;
 use App\Models\Correlativo;
 use App\Models\MovimientoCredito;
 use App\Models\Producto;
+use App\Models\Variante;
 use App\Models\Venta;
 use App\Services\Caja\CerrarCajaService;
 use Database\Seeders\PerfilCafeteriaSeeder;
@@ -77,4 +80,34 @@ it('no borra nada si ya hay ventas de hace más de una semana', function (): voi
     $this->artisan('pos:limpiar-pruebas', ['--force' => true])->assertFailed();
 
     expect(Venta::query()->count())->toBe(1);
+});
+
+it('con --todos-los-productos deja el catálogo vacío para volver a cargarlo desde Excel', function (): void {
+    $turno = turnoAbierto();
+    ventaDeEnsayo($turno);
+    unaVariante('20.00');
+    app(CerrarCajaService::class)->cerrar($turno, elCajero(), '500.00');
+    $categorias = Categoria::query()->count();
+
+    $this->artisan('pos:limpiar-pruebas', ['--force' => true, '--todos-los-productos' => true])
+        ->expectsOutputToContain('Importar desde Excel')
+        ->assertSuccessful();
+
+    expect(Producto::withTrashed()->count())->toBe(0)
+        ->and(Variante::withTrashed()->count())->toBe(0)
+        ->and(CodigoBarra::query()->count())->toBe(0)
+        ->and(Venta::query()->count())->toBe(0)
+        ->and(Categoria::query()->count())->toBe($categorias);
+});
+
+it('en la Mac de desarrollo (local) las ventas viejas no frenan la limpieza', function (): void {
+    app()->detectEnvironment(fn (): string => 'local');
+
+    $turno = turnoAbierto();
+    ventaDeEnsayo($turno)->update(['fecha_operacion' => now()->subDays(10)->toDateString()]);
+    app(CerrarCajaService::class)->cerrar($turno, elCajero(), '500.00');
+
+    $this->artisan('pos:limpiar-pruebas', ['--force' => true])->assertSuccessful();
+
+    expect(Venta::query()->count())->toBe(0);
 });
