@@ -91,10 +91,14 @@ class PerfilAbarroteriaSeeder extends Seeder
             // Tela, lazo, manguera, cadena: por yarda o metro, y el rollo
             // entero como empaque (5-dic-2026).
             'medida' => 'Por medida (yarda, metro)',
+            // Combos y canastas de productos distintos (6-dic-2026): no
+            // lleva existencia propia, descuenta de cada producto que trae.
+            // La caja surtida de UN producto con sabores va en ese producto.
+            'surtido' => 'Combo o canasta (productos distintos)',
         ] as $slug => $nombre) {
             $tipos[$slug] = TipoProducto::updateOrCreate(
                 ['slug' => $slug],
-                ['nombre' => $nombre, 'orden' => count($tipos), 'activo' => true]
+                ['nombre' => $nombre, 'orden' => count($tipos), 'activo' => true, 'es_surtido' => $slug === 'surtido']
             );
         }
 
@@ -122,6 +126,10 @@ class PerfilAbarroteriaSeeder extends Seeder
                 ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
                     'Unidad', 'Bolsa', 'Paquete', 'Six pack', 'Docena', 'Cartón', 'Fardo', 'Caja', 'Bulto',
                 ]],
+                // 6-dic-2026: la malteada de vainilla, chocolate y fresa en UN
+                // producto. Cada sabor con su código y su existencia; los
+                // valores se escriben en el producto, no hay lista fija.
+                ['nombre' => 'Sabor o variedad', 'genera_variante' => true, 'valores_libres' => true, 'valores' => []],
             ],
             'granel' => [
                 // Las medidas con que se compra y se vende el grano en el país.
@@ -140,16 +148,13 @@ class PerfilAbarroteriaSeeder extends Seeder
             foreach ($atributos as $orden => $datos) {
                 $atributo = Atributo::updateOrCreate(
                     ['tipo_producto_id' => $tipos[$slugTipo]->id, 'nombre' => $datos['nombre']],
-                    ['orden' => $orden, 'genera_variante' => $datos['genera_variante']]
+                    ['orden' => $orden, 'genera_variante' => $datos['genera_variante'], 'valores_libres' => $datos['valores_libres'] ?? false]
                 );
 
                 foreach ($datos['valores'] as $ordenValor => $valor) {
-                    AtributoValor::updateOrCreate(
-                        ['atributo_id' => $atributo->id, 'valor' => $valor],
-                        // De la presentación chica a la grande: así sale en la
-                        // matriz y en la pantalla de venta.
-                        ['orden' => $ordenValor]
-                    );
+                    // De la presentación chica a la grande: así sale en la
+                    // matriz y en la pantalla de venta.
+                    AtributoValor::sembrar($atributo->id, $valor, $ordenValor);
                 }
             }
         }

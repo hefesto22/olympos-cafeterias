@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Productos\Tables;
 
+use App\Filament\Resources\Productos\Actions\DuplicarProductoAction;
 use App\Models\Producto;
 use App\Support\Negocio;
 use Filament\Actions\BulkActionGroup;
@@ -79,6 +80,8 @@ class ProductosTable
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make(),
+                // Otro sabor igual, con su nombre y su código (6-dic-2026).
+                DuplicarProductoAction::make(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([

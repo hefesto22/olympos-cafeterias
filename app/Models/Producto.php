@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Traits\GuardaEnMayusculas;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -38,6 +39,7 @@ use Illuminate\Support\Carbon;
  */
 class Producto extends Model
 {
+    use GuardaEnMayusculas;
     use HasAuditFields;
     use SoftDeletes;
 
@@ -159,5 +161,15 @@ class Producto extends Model
     public function scopeActivos(Builder $query): Builder
     {
         return $query->where('activo', true);
+    }
+
+    /**
+     * Lo que se guarda en mayúsculas si la tienda lo pide (6-dic-2026).
+     *
+     * @return list<string>
+     */
+    public function camposEnMayusculas(): array
+    {
+        return ['nombre', 'descripcion'];
     }
 }

@@ -23,6 +23,7 @@ use App\Models\Tienda;
 use App\Models\Unidad;
 use App\Models\User;
 use App\Models\Variante;
+use App\Models\VarianteComponente;
 use App\Models\Venta;
 use App\Services\Caja\AbrirCajaService;
 use App\Services\Caja\CerrarCajaService;
@@ -33,6 +34,7 @@ use App\Support\BuscarPorPalabras;
 use App\Support\Cantidad;
 use App\Support\DiaDeCaja;
 use App\Support\Dinero;
+use App\Support\Mayusculas;
 use App\Support\Negocio;
 use App\Support\Permisos;
 use BackedEnum;
@@ -2578,25 +2580,51 @@ class PuntoDeVentaPage extends Page
         }
 
         $variantes = Variante::query()
-            ->with(['base:id,controla_existencia', 'producto:id,nombre,unidad_id', 'producto.unidad:id,nombre,abreviatura'])
+            ->with([
+                'base:id,controla_existencia',
+                'producto:id,nombre,unidad_id',
+                'producto.unidad:id,nombre,abreviatura',
+                // La caja surtida descuenta de lo que trae (6-dic-2026).
+                'componentes.componente:id,producto_id,variante_base_id,factor_base,controla_existencia',
+                'componentes.componente.base:id,controla_existencia',
+                'componentes.componente.producto:id,nombre,unidad_id',
+                'componentes.componente.producto.unidad:id,nombre,abreviatura',
+            ])
             ->whereIn('id', array_unique(array_map(static fn (array $l): int => (int) $l['variante_id'], $this->lineas)))
             ->get(['id', 'producto_id', 'variante_base_id', 'factor_base', 'controla_existencia'])
             ->keyBy('id');
 
         $pedido = [];
-        $baseDeLinea = [];
+        /** @var array<int, list<array{0: int, 1: Variante}>> $basesDeLinea lo que descuenta cada línea */
+        $basesDeLinea = [];
 
         foreach ($this->lineas as $i => $linea) {
             $variante = $variantes->get((int) $linea['variante_id']);
 
-            if (! $variante instanceof Variante || ! $variante->varianteDeExistencia()->controla_existencia) {
+            if (! $variante instanceof Variante) {
                 continue;
             }
 
-            $baseId = $variante->varianteDeExistencia()->id;
-            $factor = $variante->variante_base_id !== null ? $variante->factor_base : '1';
-            $pedido[$baseId] = Dinero::sumar($pedido[$baseId] ?? '0', Dinero::multiplicar($linea['cantidad'], $factor));
-            $baseDeLinea[$i] = [$baseId, $variante];
+            // Cada producto que trae la caja, por las cajas; o la línea misma.
+            $partes = $variante->componentes->isNotEmpty()
+                ? $variante->componentes
+                    ->filter(static fn (VarianteComponente $c): bool => $c->componente instanceof Variante)
+                    ->map(static fn (VarianteComponente $c): array => [$c->componente, Dinero::multiplicar($linea['cantidad'], $c->cantidad)])
+                    ->values()
+                    ->all()
+                : [[$variante, $linea['cantidad']]];
+
+            foreach ($partes as [$parte, $cantidad]) {
+                /** @var Variante $parte */
+                if (! $parte->varianteDeExistencia()->controla_existencia) {
+                    continue;
+                }
+
+                $baseId = $parte->varianteDeExistencia()->id;
+                $factor = $parte->variante_base_id !== null ? $parte->factor_base : '1';
+                $pedido[$baseId] = Dinero::sumar($pedido[$baseId] ?? '0', Dinero::multiplicar($cantidad, $factor));
+                $basesDeLinea[$i][] = [$baseId, $parte];
+            }
         }
 
         if ($pedido === []) {
@@ -2611,27 +2639,42 @@ class PuntoDeVentaPage extends Page
         $bloquea = ! $this->tienda()->permitir_existencia_negativa;
         $avisos = [];
 
-        foreach ($baseDeLinea as $i => [$baseId, $variante]) {
-            $disponible = (string) ($hay[$baseId] ?? '0');
+        foreach ($basesDeLinea as $i => $bases) {
+            $esSurtida = $variantes->get((int) $this->lineas[$i]['variante_id'])?->componentes->isNotEmpty() === true;
 
-            if (Dinero::comparar($pedido[$baseId], $disponible, 3) <= 0) {
-                continue;
+            foreach ($bases as [$baseId, $variante]) {
+                $disponible = (string) ($hay[$baseId] ?? '0');
+
+                if (Dinero::comparar($pedido[$baseId], $disponible, 3) <= 0) {
+                    continue;
+                }
+
+                $unidad = $variante->producto->unidad;
+                $cuanto = $unidad instanceof Unidad ? $unidad->enTexto($disponible) : Cantidad::formatear($disponible);
+                $nombre = $variante->producto->nombre;
+
+                $sinNada = Dinero::comparar($disponible, '0', 3) <= 0;
+
+                $avisos[$i] = $esSurtida
+                    ? [
+                        'texto' => $sinNada
+                            ? ($bloquea ? "No hay «{$nombre}» para la caja" : "El sistema dice que no hay «{$nombre}»: se vende igual")
+                            : ($bloquea ? "De «{$nombre}» solo hay {$cuanto}" : "De «{$nombre}» el sistema dice que hay {$cuanto}: se vende igual"),
+                        'bloquea' => $bloquea,
+                        'rechazo' => "La caja trae «{$nombre}» y ".($sinNada ? 'no hay en existencia' : "solo hay {$cuanto}").'. Para venderla, registrá la entrada o ajustá el inventario.',
+                    ]
+                    : [
+                        'texto' => $sinNada
+                            ? ($bloquea ? 'No hay en existencia' : 'El sistema dice que no hay: se vende igual')
+                            : ($bloquea ? "Solo hay {$cuanto} disponibles" : "El sistema dice que hay {$cuanto}: se vende igual"),
+                        'bloquea' => $bloquea,
+                        'rechazo' => $sinNada
+                            ? 'No hay «'.$nombre.'» en existencia. Para venderlo, registrá la entrada o ajustá el inventario.'
+                            : "Solo hay {$cuanto} de «".$nombre.'». Para vender más, primero ajustá el inventario.',
+                    ];
+
+                break;
             }
-
-            $unidad = $variante->producto->unidad;
-            $cuanto = $unidad instanceof Unidad ? $unidad->enTexto($disponible) : Cantidad::formatear($disponible);
-
-            $sinNada = Dinero::comparar($disponible, '0', 3) <= 0;
-
-            $avisos[$i] = [
-                'texto' => $sinNada
-                    ? ($bloquea ? 'No hay en existencia' : 'El sistema dice que no hay: se vende igual')
-                    : ($bloquea ? "Solo hay {$cuanto} disponibles" : "El sistema dice que hay {$cuanto}: se vende igual"),
-                'bloquea' => $bloquea,
-                'rechazo' => $sinNada
-                    ? 'No hay «'.$variante->producto->nombre.'» en existencia. Para venderlo, registrá la entrada o ajustá el inventario.'
-                    : "Solo hay {$cuanto} de «".$variante->producto->nombre.'». Para vender más, primero ajustá el inventario.',
-            ];
         }
 
         return $avisos;
@@ -2664,6 +2707,15 @@ class PuntoDeVentaPage extends Page
     }
 
     private ?Tienda $tiendaMemo = null;
+
+    /**
+     * El nombre del cliente se ve en mayúsculas mientras se escribe, si la
+     * tienda lo pide (6-dic-2026). Se guarda así en el modelo y en la venta.
+     */
+    public function enMayusculas(): bool
+    {
+        return Mayusculas::activas();
+    }
 
     /**
      * Se consulta varias veces por render (modo de venta, CAI, factura a

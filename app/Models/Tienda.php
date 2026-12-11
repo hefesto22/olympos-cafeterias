@@ -37,6 +37,7 @@ use Illuminate\Support\Carbon;
  * @property bool $factura_a_pedido
  * @property int $ancho_ticket
  * @property bool $imprimir_al_cobrar Abre la impresión del ticket al cobrar (5-dic-2026)
+ * @property bool $mayusculas Productos, clientes y proveedores en mayúsculas (6-dic-2026)
  * @property ModoVenta $modo_venta
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -68,6 +69,7 @@ class Tienda extends Model
         'ancho_ticket',
         'imprimir_al_cobrar',
         'modo_venta',
+        'mayusculas',
     ];
 
     /**
@@ -98,6 +100,7 @@ class Tienda extends Model
             'factura_a_pedido'              => 'boolean',
             'ancho_ticket'                  => 'integer',
             'imprimir_al_cobrar'            => 'boolean',
+            'mayusculas'                    => 'boolean',
             'modo_venta'                    => ModoVenta::class,
             // decimal:2 devuelve string — §8.3 #1 prohíbe float para dinero.
             'redondeo_efectivo' => 'decimal:2',

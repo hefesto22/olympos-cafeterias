@@ -160,14 +160,18 @@ class ExistenciaResource extends Resource
                     ->weight('medium')
                     ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state))
                     ->description(fn (Existencia $record): ?string => self::textoDePrecio($record)),
+                // 10-dic-2026: se escribe con ISV y se guarda sin él; acá se
+                // ve lo guardado, y el nombre lo dice.
                 TextColumn::make('costo_promedio')
-                    ->label('Costo')
+                    ->label(fn (): string => Negocio::actual()->costoConIsv() ? 'Costo sin ISV' : 'Costo')
                     ->alignEnd()
                     ->color('gray')
-                    ->tooltip('Promedio de lo que se pagó en las entradas. Se recalcula con cada entrada.')
+                    ->tooltip(fn (): string => Negocio::actual()->costoConIsv()
+                        ? 'Promedio de lo que se pagó en las entradas, sin el ISV: el margen se mide contra el precio sin ISV. Se recalcula con cada entrada.'
+                        : 'Promedio de lo que se pagó en las entradas. Se recalcula con cada entrada.')
                     ->formatStateUsing(fn (mixed $state): string => Dinero::formatearCosto($state)),
                 TextColumn::make('valor')
-                    ->label('Valor al costo')
+                    ->label(fn (): string => Negocio::actual()->costoConIsv() ? 'Valor sin ISV' : 'Valor al costo')
                     ->alignEnd()
                     ->sortable()
                     ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state))

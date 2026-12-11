@@ -128,12 +128,9 @@ class PerfilCafeteriaSeeder extends Seeder
                 );
 
                 foreach ($datos['valores'] as $ordenValor => $valor) {
-                    AtributoValor::updateOrCreate(
-                        ['atributo_id' => $atributo->id, 'valor' => $valor],
-                        // El orden explícito importa: alfabéticamente "12 oz"
-                        // iría antes que "8 oz" y el menú mentiría.
-                        ['orden' => $ordenValor]
-                    );
+                    // El orden explícito importa: alfabéticamente "12 oz"
+                    // iría antes que "8 oz" y el menú mentiría.
+                    AtributoValor::sembrar($atributo->id, $valor, $ordenValor);
                 }
             }
         }

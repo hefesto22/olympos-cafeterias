@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Catalogo;
 
 use App\Domain\Exceptions\InventarioException;
+use App\Models\Atributo;
 use App\Models\AtributoValor;
 use App\Models\Existencia;
 use App\Models\Producto;
@@ -156,6 +157,21 @@ final class GenerarVariantesService
             'variante_base_id' => $base->id,
             'factor_base'      => Dinero::redondear((string) $factorLeido, Cantidad::ESCALA),
         ]);
+
+        /*
+         * 6-dic-2026: la presentación nace suelta y con su fila en cero
+         * (Variante::booted) antes de engancharse. Ya enganchada descuenta de
+         * su base: esa fila vacía sobra y salía en Existencias como otro
+         * producto. Solo se borra si nunca tuvo movimientos.
+         */
+        Existencia::query()
+            ->where('variante_id', $variante->id)
+            ->where('cantidad', 0)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')
+                ->from('movimientos_inventario')
+                ->whereColumn('movimientos_inventario.variante_id', 'existencias.variante_id')
+                ->whereColumn('movimientos_inventario.tienda_id', 'existencias.tienda_id'))
+            ->delete();
     }
 
     /**
@@ -252,11 +268,14 @@ final class GenerarVariantesService
             return null;
         }
 
+        // El sabor va primero (6-dic-2026): «Vainilla · Caja», no «Caja · Vainilla».
         $valores = AtributoValor::query()
-            ->whereIn('id', $atributoValorIds)
-            ->orderBy('atributo_id')
-            ->orderBy('orden')
-            ->pluck('valor')
+            ->join('atributos', 'atributos.id', '=', 'atributo_valores.atributo_id')
+            ->whereIn('atributo_valores.id', $atributoValorIds)
+            ->orderByDesc('atributos.valores_libres')
+            ->orderBy('atributo_valores.atributo_id')
+            ->orderBy('atributo_valores.orden')
+            ->pluck('atributo_valores.valor')
             ->all();
 
         return implode(' · ', $valores);
@@ -294,5 +313,97 @@ final class GenerarVariantesService
         }
 
         return $intento;
+    }
+
+    /**
+     * El id del sabor escrito en el producto (6-dic-2026): «vainilla» encuentra
+     * «Vainilla» si ya existe; si no, lo crea. Los sabores no son una lista
+     * fija como la presentación: cada producto escribe los suyos.
+     */
+    public function valorLibre(int $atributoId, string $texto): ?int
+    {
+        $texto = Str::ucfirst(trim((string) preg_replace('/\s+/u', ' ', $texto)));
+
+        if ($texto === '' || ! Atributo::query()->whereKey($atributoId)->where('valores_libres', true)->exists()) {
+            return null;
+        }
+
+        $existente = AtributoValor::query()
+            ->where('atributo_id', $atributoId)
+            ->whereRaw('lower(valor) = ?', [mb_strtolower($texto)])
+            ->value('id');
+
+        if (is_numeric($existente)) {
+            return (int) $existente;
+        }
+
+        return AtributoValor::query()->firstOrCreate(
+            ['atributo_id' => $atributoId, 'valor' => Str::limit($texto, 60, '')],
+            ['orden' => 0],
+        )->id;
+    }
+
+    /**
+     * Le cambia la combinación a una variante que ya existe, sin perder su
+     * existencia, sus códigos ni sus ventas (6-dic-2026): la «Unidad» de una
+     * malteada con mercadería pasa a ser «Vainilla · Unidad» al agregarle
+     * sabores. Si otra variante del producto ya tiene esa combinación, no
+     * toca nada y devuelve false.
+     *
+     * @param array<int, int> $atributoValorIds
+     */
+    public function reclavar(Variante $variante, array $atributoValorIds): bool
+    {
+        $clave = Variante::construirClaveAtributos($atributoValorIds);
+
+        if ($variante->clave_atributos === $clave) {
+            return true;
+        }
+
+        $ocupada = Variante::withTrashed()
+            ->where('producto_id', $variante->producto_id)
+            ->where('clave_atributos', $clave)
+            ->exists();
+
+        if ($ocupada) {
+            return false;
+        }
+
+        DB::transaction(function () use ($variante, $clave, $atributoValorIds): void {
+            $variante->update([
+                'clave_atributos' => $clave,
+                'nombre_variante' => $this->nombrar($atributoValorIds),
+            ]);
+
+            $variante->valores()->sync($atributoValorIds);
+        });
+
+        return true;
+    }
+
+    /**
+     * La caja surtida de un producto con sabores (6-dic-2026): una variante
+     * más, sin existencia propia, con su clave fija. Lo que trae lo escribe
+     * SurtidoService.
+     *
+     * @param array<string, mixed> $datos precio_venta, costo, tasa_isv, activo
+     */
+    public function surtidaDe(Producto $producto, array $datos): Variante
+    {
+        $variante = Variante::updateOrCreate(
+            ['producto_id' => $producto->id, 'clave_atributos' => Variante::CLAVE_SURTIDA],
+            [
+                ...$datos,
+                'nombre_variante'     => 'Caja surtida',
+                'controla_existencia' => false,
+                'variante_base_id'    => null,
+                'factor_base'         => '1',
+                'sku'                 => $this->skuUnico($producto, Variante::CLAVE_SURTIDA),
+            ]
+        );
+
+        $variante->valores()->sync([]);
+
+        return $variante;
     }
 }

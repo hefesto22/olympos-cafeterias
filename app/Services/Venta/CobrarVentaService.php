@@ -22,11 +22,14 @@ use App\Models\User;
 use App\Models\Variante;
 use App\Models\Venta;
 use App\Models\VentaLinea;
+use App\Models\VentaLineaComponente;
 use App\Models\VentaLineaModificador;
 use App\Services\Credito\CreditoService;
 use App\Services\Inventario\KardexService;
+use App\Support\Cantidad;
 use App\Support\DiaDeCaja;
 use App\Support\Dinero;
+use App\Support\Mayusculas;
 use App\Support\Negocio;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -201,7 +204,7 @@ final class CobrarVentaService
                      * existió. `cliente_id` queda solo para buscar el histórico.
                      */
                     'cliente_id'     => $cliente?->id,
-                    'cliente_nombre' => $cliente instanceof Cliente ? $cliente->nombre : $nombreCliente,
+                    'cliente_nombre' => $cliente instanceof Cliente ? $cliente->nombre : Mayusculas::aplicar($nombreCliente),
                     'cliente_rtn'    => $cliente?->rtn,
                     'cliente_dni'    => $cliente?->rtn === null ? Cliente::normalizarDni($dniCliente ?? $cliente?->dni) : null,
 
@@ -238,12 +241,24 @@ final class CobrarVentaService
 
                 $variantes = $conInventario
                     ? Variante::query()
-                        ->with('base')
+                        ->with(['base', 'componentes.componente.base'])
                         ->findMany(array_map(static fn ($c): int => $c->origen->varianteId, $calculada->lineas))
                         ->keyBy('id')
                     : collect();
 
-                $this->kardex->bloquear($tienda, $variantes->all());
+                // La caja surtida no tiene existencia: se bloquea lo que trae
+                // (6-dic-2026), junto con todo lo demás y en el mismo orden.
+                $aBloquear = $variantes->all();
+
+                foreach ($variantes as $vendida) {
+                    foreach ($vendida->componentes as $componente) {
+                        if ($componente->componente instanceof Variante) {
+                            $aBloquear[] = $componente->componente;
+                        }
+                    }
+                }
+
+                $this->kardex->bloquear($tienda, $aBloquear);
 
                 foreach ($calculada->lineas as $orden => $calc) {
                     /*
@@ -253,8 +268,11 @@ final class CobrarVentaService
                      */
                     $costo = $calc->origen->costoUnitario;
                     $variante = $variantes->get($calc->origen->varianteId);
+                    $sacado = [];
 
-                    if ($variante instanceof Variante && $variante->varianteDeExistencia()->controla_existencia) {
+                    if ($variante instanceof Variante && $variante->componentes->isNotEmpty()) {
+                        [$costo, $sacado] = $this->sacarSurtida($tienda, $variante, $calc->origen->cantidad, $hoy, $cajero, $venta);
+                    } elseif ($variante instanceof Variante && $variante->varianteDeExistencia()->controla_existencia) {
                         $movimiento = $this->kardex->salida(
                             $tienda,
                             $variante,
@@ -291,6 +309,11 @@ final class CobrarVentaService
                         'costo_unitario'     => $costo,
                         'orden'              => $orden,
                     ]);
+
+                    // Lo que sacó la caja surtida, congelado (§8.4).
+                    foreach ($sacado as $fila) {
+                        VentaLineaComponente::create(['venta_linea_id' => $linea->id, ...$fila]);
+                    }
 
                     foreach ($calc->modificadores as $modificador) {
                         VentaLineaModificador::create([
@@ -513,5 +536,44 @@ final class CobrarVentaService
         if (Dinero::comparar($efectivo, $exceso) < 0) {
             throw VentaException::vueltoSinEfectivo($exceso);
         }
+    }
+
+    /**
+     * CAJA SURTIDA (6-dic-2026): "por sabor". La caja no tiene existencia;
+     * sale del kardex cada producto que trae, por las cajas vendidas. El
+     * costo de la línea es la suma de lo que salió, por caja.
+     *
+     * @return array{0: string, 1: list<array{variante_id: int, cantidad: string, costo_unitario: string}>}
+     */
+    private function sacarSurtida(Tienda $tienda, Variante $surtida, string $cajas, Carbon $fecha, User $cajero, Venta $venta): array
+    {
+        $valor = '0';
+        $sacado = [];
+
+        foreach ($surtida->componentes as $componente) {
+            $producto = $componente->componente;
+
+            if (! $producto instanceof Variante) {
+                continue;
+            }
+
+            $cantidad = Dinero::redondear(Dinero::multiplicar($componente->cantidad, $cajas), Cantidad::ESCALA);
+
+            if ($producto->varianteDeExistencia()->controla_existencia) {
+                $movimiento = $this->kardex->salida($tienda, $producto, $cantidad, $fecha, $cajero, $venta);
+                $costoDeEste = Dinero::multiplicar($movimiento->valor, '-1');
+            } else {
+                $costoDeEste = Dinero::multiplicar($producto->costo, $cantidad);
+            }
+
+            $valor = Dinero::sumar($valor, $costoDeEste);
+            $sacado[] = [
+                'variante_id'    => $producto->id,
+                'cantidad'       => $cantidad,
+                'costo_unitario' => Dinero::redondear(Dinero::dividir($costoDeEste, $cantidad), 4),
+            ];
+        }
+
+        return [Dinero::redondear(Dinero::dividir($valor, $cajas), 4), $sacado];
     }
 }

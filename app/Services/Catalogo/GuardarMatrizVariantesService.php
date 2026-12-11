@@ -70,6 +70,22 @@ final class GuardarMatrizVariantesService
             $clavesVigentes[] = $clave;
 
             /*
+             * La fila es una variante que ya existe con OTRA combinación: la
+             * «Unidad» con mercadería que pasa a «Vainilla · Unidad» al
+             * agregarle sabores (6-dic-2026). Se le cambia la clave para que
+             * conserve su existencia, sus códigos y sus ventas.
+             */
+            if (is_numeric($fila['variante_id'] ?? null)) {
+                $existente = Variante::query()
+                    ->where('producto_id', $producto->id)
+                    ->find((int) $fila['variante_id']);
+
+                if ($existente instanceof Variante && $existente->clave_atributos !== $clave) {
+                    $this->generador->reclavar($existente, $valores);
+                }
+            }
+
+            /*
              * Cada fila es UNA combinación ya resuelta. Se pasa como grupos de
              * un solo valor cada uno para que el producto cartesiano devuelva
              * exactamente esa fila: así el servicio generador sigue siendo el
@@ -95,13 +111,21 @@ final class GuardarMatrizVariantesService
          * que todavía no existía cuando se guardó el fardo.
          *
          * Solo se tocan si la fila trae la clave: una matriz armada antes de
-         * estos campos (o un test viejo) no borra códigos que no conoce.
+         * estos campos (o un test viejo) no borra códigos que no conoce. Lo
+         * mismo los otros códigos (6-dic-2026): sin la lista, quedan como
+         * estaban.
          */
+        $codigos = [];
+
         foreach ($guardadas as ['variante' => $variante, 'fila' => $fila]) {
-            if (array_key_exists('codigo', $fila)) {
-                $this->codigos->asignarPrincipal($variante, is_string($fila['codigo']) ? $fila['codigo'] : null);
-            }
+            $codigos[] = [
+                'variante'  => $variante,
+                'principal' => array_key_exists('codigo', $fila) ? (is_string($fila['codigo']) ? $fila['codigo'] : '') : null,
+                'extras'    => self::extrasDe($fila),
+            ];
         }
+
+        $this->codigos->sincronizar($codigos);
 
         foreach ($guardadas as ['variante' => $variante, 'fila' => $fila]) {
             if (! array_key_exists('base', $fila)) {
@@ -120,7 +144,8 @@ final class GuardarMatrizVariantesService
          * tener ventas históricas colgando y borrarlo dejaría líneas apuntando
          * a la nada (§8.4, snapshots inmutables).
          */
-        $this->generador->desactivarSobrantes($producto, $clavesVigentes);
+        // La caja surtida no sale de la matriz: la maneja SurtidoService.
+        $this->generador->desactivarSobrantes($producto, [...$clavesVigentes, Variante::CLAVE_SURTIDA]);
     }
 
     /**
@@ -161,7 +186,8 @@ final class GuardarMatrizVariantesService
     /**
      * Dos filas del mismo producto con el mismo código: se rechaza antes de
      * escribir nada. La base también lo impediría, pero con un error que no
-     * dice qué fila.
+     * dice qué fila. Cuentan también los otros códigos de cada fila; uno que
+     * repite el principal de SU fila no es error: es el mismo.
      *
      * @param array<int, mixed> $matriz
      */
@@ -170,22 +196,43 @@ final class GuardarMatrizVariantesService
         $vistos = [];
 
         foreach ($matriz as $fila) {
-            if (! is_array($fila) || ! is_string($fila['codigo'] ?? null)) {
+            if (! is_array($fila)) {
                 continue;
             }
 
-            $codigo = CodigoBarras::normalizar($fila['codigo']);
+            $deLaFila = is_string($fila['codigo'] ?? null) ? [CodigoBarras::normalizar($fila['codigo'])] : [];
 
-            if ($codigo === '') {
-                continue;
+            foreach (self::extrasDe($fila) ?? [] as $extra) {
+                $deLaFila[] = CodigoBarras::normalizar($extra);
             }
 
-            if (isset($vistos[$codigo])) {
-                throw CatalogoException::codigoRepetidoEnLaMatriz($codigo);
-            }
+            foreach (array_unique(array_filter($deLaFila, static fn (string $c): bool => $c !== '')) as $codigo) {
+                if (isset($vistos[$codigo])) {
+                    throw CatalogoException::codigoRepetidoEnLaMatriz($codigo);
+                }
 
-            $vistos[$codigo] = true;
+                $vistos[$codigo] = true;
+            }
         }
+    }
+
+    /**
+     * Los otros códigos de la fila, o null si la fila no trae la lista.
+     *
+     * @param array<mixed> $fila
+     *
+     * @return list<string>|null
+     */
+    private static function extrasDe(array $fila): ?array
+    {
+        if (! is_array($fila['codigos_extra'] ?? null)) {
+            return null;
+        }
+
+        return array_values(array_filter(
+            array_map(static fn (mixed $c): string => is_scalar($c) ? (string) $c : '', $fila['codigos_extra']),
+            static fn (string $c): bool => trim($c) !== '',
+        ));
     }
 
     /**

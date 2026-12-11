@@ -22,7 +22,9 @@ use Illuminate\Support\Carbon;
  * @property int|null $proveedor_id Del catálogo (3-dic-2026)
  * @property string|null $proveedor Snapshot del nombre al registrar
  * @property string|null $documento_proveedor
- * @property string $total
+ * @property string $total Lo pagado según la factura: la suma de los importes, sin el flete
+ * @property string $flete Repartido en el costo de cada línea (10-dic-2026)
+ * @property string|null $total_factura El que dice la factura del proveedor, para cuadrar
  * @property EstadoEntrada $estado
  * @property string|null $notas
  * @property int $usuario_id
@@ -47,6 +49,8 @@ class Entrada extends Model
         'proveedor',
         'documento_proveedor',
         'total',
+        'flete',
+        'total_factura',
         'estado',
         'notas',
         'usuario_id',
@@ -70,6 +74,8 @@ class Entrada extends Model
         return [
             'fecha_operacion' => 'date',
             'total'           => 'decimal:2',
+            'flete'           => 'decimal:2',
+            'total_factura'   => 'decimal:2',
             'estado'          => EstadoEntrada::class,
             'anulada_en'      => 'datetime',
         ];

@@ -41,6 +41,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $existencia_minima Debajo de esto avisa por agotarse; null = sin aviso (3-dic-2026)
  * @property bool $activo
  * @property-read Variante|null $base
+ * @property-read Collection<int, VarianteComponente> $componentes
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -48,6 +49,12 @@ class Variante extends Model
 {
     use HasAuditFields;
     use SoftDeletes;
+
+    /**
+     * La caja surtida dentro de un producto con sabores (6-dic-2026). No sale
+     * de la combinación de atributos: es una sola por producto.
+     */
+    public const CLAVE_SURTIDA = 'surtida';
 
     protected $table = 'variantes';
 
@@ -239,6 +246,27 @@ class Variante extends Model
         $base = $this->base;
 
         return $base instanceof Variante ? $base : $this;
+    }
+
+    /**
+     * Lo que trae si es una caja surtida (6-dic-2026). Vacío en todo lo demás.
+     *
+     * @return HasMany<VarianteComponente, $this>
+     */
+    public function componentes(): HasMany
+    {
+        return $this->hasMany(VarianteComponente::class, 'variante_id')->orderBy('id');
+    }
+
+    /**
+     * ¿Es una caja surtida? No lleva existencia propia: al venderla sale de
+     * cada producto que trae. Usa la relación si ya viene cargada.
+     */
+    public function esSurtida(): bool
+    {
+        return $this->relationLoaded('componentes')
+            ? $this->componentes->isNotEmpty()
+            : $this->componentes()->exists();
     }
 
     /**

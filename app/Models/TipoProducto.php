@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property string $slug
  * @property int $orden
  * @property bool $activo
+ * @property bool $es_surtido Sus productos traen otros adentro (6-dic-2026)
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -32,14 +33,23 @@ class TipoProducto extends Model
     protected $table = 'tipos_producto';
 
     /** @var list<string> */
-    protected $fillable = ['nombre', 'slug', 'orden', 'activo'];
+    protected $fillable = ['nombre', 'slug', 'orden', 'activo', 'es_surtido'];
 
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
-        return ['activo' => 'boolean', 'orden' => 'integer'];
+        return ['activo' => 'boolean', 'orden' => 'integer', 'es_surtido' => 'boolean'];
+    }
+
+    /**
+     * ¿Los productos de este tipo son cajas surtidas? (6-dic-2026). El
+     * formulario de producto lo pregunta al elegir el tipo.
+     */
+    public static function esSurtido(mixed $id): bool
+    {
+        return is_numeric($id) && (bool) self::query()->whereKey((int) $id)->value('es_surtido');
     }
 
     /**

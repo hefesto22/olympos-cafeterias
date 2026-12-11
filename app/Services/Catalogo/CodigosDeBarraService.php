@@ -21,6 +21,12 @@ use App\Models\Variante;
  * Cuando la dueña reemplaza el código, el anterior queda como secundario de
  * la MISMA variante: la mercadería vieja sigue en el estante con la etiqueta
  * vieja, y tiene que seguir escaneando.
+ *
+ * ── Otros códigos del mismo producto (6-dic-2026) ────────────────────────
+ * "Hay botellas que tienen código distinto": el mismo jugo llega con otra
+ * etiqueta (otro lote, otro proveedor). Los secundarios se ven y se editan en
+ * el producto; todos venden y reciben lo mismo. Uno que la dueña quita de la
+ * lista se borra: ya no escanea.
  */
 final class CodigosDeBarraService
 {
@@ -83,6 +89,101 @@ final class CodigosDeBarraService
             ['codigo' => $normalizado],
             ['variante_id' => $variante->id, 'tipo' => self::tipoDe($normalizado), 'es_principal' => true],
         );
+    }
+
+    /**
+     * Deja los códigos de varias variantes de un producto como dice el
+     * formulario, todo junto (6-dic-2026). Por fila: `principal` (null = no
+     * tocarlo; vacío = sin principal) y `extras`, los otros códigos (null =
+     * no tocarlos). El principal que se reemplaza queda como secundario.
+     *
+     * Juntas y no una por una porque un código puede pasar de una
+     * presentación a otra en el mismo guardado: de la unidad a la caja, o de
+     * principal a la lista de otros.
+     *
+     * @param list<array{variante: Variante, principal: ?string, extras: ?list<string>}> $filas
+     */
+    public function sincronizar(array $filas): void
+    {
+        /** @var array<int, array{variante: Variante, principal: ?string, extras: ?list<string>}> $porVariante */
+        $porVariante = [];
+        /** @var array<string, array{variante: Variante, principal: bool}> $deseados */
+        $deseados = [];
+
+        foreach ($filas as $fila) {
+            $porVariante[$fila['variante']->id] = $fila;
+            $principal = $fila['principal'] !== null ? CodigoBarras::normalizar($fila['principal']) : '';
+
+            if ($principal !== '') {
+                $deseados[$principal] = ['variante' => $fila['variante'], 'principal' => true];
+            }
+        }
+
+        // Los otros después: si uno repite el principal de su fila, gana el principal.
+        foreach ($filas as $fila) {
+            foreach ($fila['extras'] ?? [] as $extra) {
+                $codigo = CodigoBarras::normalizar($extra);
+
+                if ($codigo !== '' && ! isset($deseados[$codigo])) {
+                    $deseados[$codigo] = ['variante' => $fila['variante'], 'principal' => false];
+                }
+            }
+        }
+
+        $ids = array_keys($porVariante);
+
+        // §9.F2: un código de OTRO producto se rechaza diciendo de cuál.
+        if ($deseados !== []) {
+            $ajeno = CodigoBarra::query()
+                ->whereIn('codigo', array_map(strval(...), array_keys($deseados)))
+                ->whereNotIn('variante_id', $ids)
+                ->with('variante.producto:id,nombre')
+                ->first();
+
+            if ($ajeno instanceof CodigoBarra) {
+                throw CatalogoException::codigoDuplicado($ajeno->codigo, self::nombreDe($ajeno->variante));
+            }
+        }
+
+        // Primero se bajan los principales que dejan de serlo: el índice
+        // único admite UN principal por variante, también a mitad de camino.
+        foreach (CodigoBarra::query()->whereIn('variante_id', $ids)->get() as $actual) {
+            $fila = $porVariante[$actual->variante_id];
+            $quiere = $deseados[$actual->codigo] ?? null;
+
+            if ($quiere !== null) {
+                if ($actual->es_principal && ($quiere['variante']->id !== $actual->variante_id || ! $quiere['principal'])) {
+                    $actual->update(['es_principal' => false]);
+                }
+
+                continue;
+            }
+
+            if ($actual->es_principal) {
+                // Reemplazado: baja a secundario y sigue escaneando.
+                if ($fila['principal'] !== null) {
+                    $actual->update(['es_principal' => false]);
+                }
+
+                continue;
+            }
+
+            // Un secundario que la dueña quitó de la lista.
+            if ($fila['extras'] !== null) {
+                $actual->delete();
+            }
+        }
+
+        uasort($deseados, static fn (array $a, array $b): int => $a['principal'] <=> $b['principal']);
+
+        foreach ($deseados as $codigo => $quiere) {
+            $codigo = (string) $codigo;
+
+            CodigoBarra::query()->updateOrCreate(
+                ['codigo' => $codigo],
+                ['variante_id' => $quiere['variante']->id, 'tipo' => self::tipoDe($codigo), 'es_principal' => $quiere['principal']],
+            );
+        }
     }
 
     /**

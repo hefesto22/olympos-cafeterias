@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Marcas;
 
 use App\Filament\Resources\Marcas\Pages\ManageMarcas;
 use App\Models\Marca;
+use App\Support\Mayusculas;
 use App\Support\Negocio;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
@@ -72,6 +73,7 @@ class MarcaResource extends Resource
     {
         return $schema->components([
             TextInput::make('nombre')
+                ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
                 ->label('Nombre')
                 ->required()
                 ->maxLength(255)

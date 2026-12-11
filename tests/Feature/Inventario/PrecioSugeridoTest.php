@@ -35,7 +35,10 @@ use Spatie\Permission\Models\Permission;
 | venta". Sugerido y aplicado con un clic: el precio nunca cambia solo a
 | espaldas de la etiqueta del estante.
 |
-|   costo L 40 · ganancia 20 % → L 48 sin ISV → × 1.15 = L 55.20 → L 55.50
+|   costo L 40 · ganancia 20 % → L 48 sin ISV → × 1.15 = L 55.20 → L 55.00
+|
+| 6-dic-2026: el súper cierra el precio calculado al lempira más cercano (.50
+| sube, .49 baja); la cafetería, hacia arriba a L 0.50.
 |
 | 5-dic-2026: la ganancia es del PRODUCTO y de cada presentación, ya no de la
 | categoría.
@@ -87,15 +90,44 @@ beforeEach(function (): void {
     $this->seed(TiendaSeeder::class);
     $this->seed(PerfilAbarroteriaSeeder::class);
     config(['pos.negocio' => 'abarroteria']);
+    // Estos números son del kardex con el costo tal como se escribe. El costo
+    // con ISV (10-dic-2026) tiene su archivo: DescuentoFleteYTotalTest.
+    config(['pos.negocios.abarroteria.costo_con_isv' => false]);
 
     Filament::setCurrentPanel('admin');
     $this->actingAs(elCajero());
 });
 
-it('GOLDEN · costo L 40 con 20 % de ganancia y 15 % de ISV sugiere L 55.50', function (): void {
+it('GOLDEN · costo L 40 con 20 % de ganancia y 15 % de ISV sugiere L 55.00 en el súper', function (): void {
     $aceite = comprado('40.00');
 
+    // 40 × 1.20 = 48.00 · × 1.15 = 55.20 · al lempira más cercano = 55.00.
+    expect(app(PrecioSugeridoService::class)->sugerido($aceite, '40.00'))->toBe('55.00');
+});
+
+it('GOLDEN · la misma cuenta en la cafetería sube a L 55.50', function (): void {
+    $aceite = comprado('40.00');
+    config(['pos.negocio' => 'cafeteria']);
+
     expect(app(PrecioSugeridoService::class)->sugerido($aceite, '40.00'))->toBe('55.50');
+});
+
+it('al lempira más cercano: .50 o más sube, .49 o menos baja (6-dic-2026)', function (string $valor, string $esperado): void {
+    expect(PrecioSugeridoService::redondearAlMasCercano($valor, '1.00'))->toBe($esperado);
+})->with([
+    'sube con .50'    => ['138.50', '139.00'],
+    'baja con .49'    => ['138.49', '138.00'],
+    'sube con .51'    => ['55.51', '56.00'],
+    'baja con .20'    => ['55.20', '55.00'],
+    'entero exacto'   => ['48.00', '48.00'],
+    'de 12 decimales' => ['138.499999999999', '138.00'],
+]);
+
+it('el precio que calcula el súper nunca queda en cero', function (): void {
+    // L 0.40 cerrado al lempira daría 0.00: cero es «solo se compra».
+    expect(PrecioSugeridoService::cerrar('0.40'))->toBe('1.00')
+        ->and(PrecioSugeridoService::cerrar('0'))->toBe('0.00')
+        ->and(PrecioSugeridoService::precioPara('0.30', '10', '0.15'))->toBe('1.00');
 });
 
 it('sin ISV (canasta básica exenta) no le suma impuesto', function (): void {
@@ -142,11 +174,11 @@ it('Existencias muestra el sugerido junto al precio de hoy', function (): void {
     comprado('40.00', precio: '50.00');
 
     Livewire::test(ListExistencias::class)
-        ->assertSee('sugerido L 55.50');
+        ->assertSee('sugerido L 55.00');
 });
 
 it('el filtro deja lo que quedó debajo del sugerido', function (): void {
-    $barato = comprado('40.00', precio: '50.00');     // sugerido 55.50
+    $barato = comprado('40.00', precio: '50.00');     // sugerido 55.00
     $bien = comprado('40.00', precio: '58.00');
 
     Livewire::test(ListExistencias::class)
@@ -162,7 +194,7 @@ it('aplica el sugerido con un clic y deja el cambio en la bitácora (§13.2)', f
         ->callTableAction('aplicar_sugerido', existenciaSugerida($aceite))
         ->assertHasNoTableActionErrors();
 
-    expect((string) $aceite->refresh()->precio_venta)->toBe('55.50');
+    expect((string) $aceite->refresh()->precio_venta)->toBe('55.00');
 
     $bitacora = DB::table('activity_log')
         ->where('subject_type', $aceite->getMorphClass())
@@ -171,7 +203,7 @@ it('aplica el sugerido con un clic y deja el cambio en la bitácora (§13.2)', f
         ->sole();
 
     expect(json_decode((string) $bitacora->attribute_changes, true))->toBe([
-        'attributes' => ['precio_venta' => '55.50'],
+        'attributes' => ['precio_venta' => '55.00'],
         'old'        => ['precio_venta' => '50.00'],
     ])->and($bitacora->causer_id)->toBe(auth()->id());
 });
@@ -179,7 +211,7 @@ it('aplica el sugerido con un clic y deja el cambio en la bitácora (§13.2)', f
 it('aplica a varios de un jalón y deja quieto lo que no tiene ganancia', function (): void {
     $sinGanancia = comprado('40.00', precio: '50.00', gananciaPropia: null);
     $conPropia = comprado('40.00', precio: '50.00', gananciaPropia: '20');
-    $otroConPropia = comprado('30.00', precio: '20.00', gananciaPropia: '20');   // 30 × 1.2 × 1.15 = 41.40 → 41.50
+    $otroConPropia = comprado('30.00', precio: '20.00', gananciaPropia: '20');   // 30 × 1.2 × 1.15 = 41.40 → 41.00
 
     Livewire::test(ListExistencias::class)
         ->callTableBulkAction('aplicar_sugerido', [
@@ -189,12 +221,12 @@ it('aplica a varios de un jalón y deja quieto lo que no tiene ganancia', functi
         ]);
 
     expect((string) $sinGanancia->refresh()->precio_venta)->toBe('50.00')
-        ->and((string) $conPropia->refresh()->precio_venta)->toBe('55.50')
-        ->and((string) $otroConPropia->refresh()->precio_venta)->toBe('41.50');
+        ->and((string) $conPropia->refresh()->precio_venta)->toBe('55.00')
+        ->and((string) $otroConPropia->refresh()->precio_venta)->toBe('41.00');
 });
 
 it('sin sugerencia distinta, no ofrece el botón', function (): void {
-    $yaBien = comprado('40.00', precio: '55.50');
+    $yaBien = comprado('40.00', precio: '55.00');
 
     Livewire::test(ListExistencias::class)
         ->assertTableActionHidden('aplicar_sugerido', existenciaSugerida($yaBien));

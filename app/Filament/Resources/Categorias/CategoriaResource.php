@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Categorias;
 
 use App\Filament\Resources\Categorias\Pages\ManageCategorias;
 use App\Models\Categoria;
+use App\Support\Mayusculas;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -67,6 +68,7 @@ class CategoriaResource extends Resource
     {
         return $schema->components([
             TextInput::make('nombre')
+                ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
                 ->label('Nombre')
                 ->required()
                 ->maxLength(255)

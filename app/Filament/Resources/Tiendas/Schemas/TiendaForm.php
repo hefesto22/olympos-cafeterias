@@ -147,6 +147,11 @@ class TiendaForm
                             ->default(true)
                             ->helperText('Al confirmar el cobro se abre la impresión sola. En la PC de la caja sale directo a la impresora térmica, sin preguntar.'),
 
+                        Toggle::make('mayusculas')
+                            ->label('Escribir todo en mayúsculas')
+                            ->default(fn (): bool => (bool) Negocio::actual()->presetDe('mayusculas', false))
+                            ->helperText('Productos, sabores, categorías, marcas, proveedores y clientes se guardan en mayúsculas. Los códigos de barras quedan como vienen.'),
+
                         MontoField::make('redondeo_efectivo', 'Redondeo en efectivo')
                             ->default('0.00')
                             ->helperText('Dejalo en 0.00 salvo que la tienda redondee el vuelto a la moneda más chica que maneja.'),

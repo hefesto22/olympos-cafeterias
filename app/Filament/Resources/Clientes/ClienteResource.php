@@ -9,6 +9,7 @@ use App\Filament\Schemas\Components\RTNField;
 use App\Filament\Schemas\Components\TelefonoHondurasField;
 use App\Models\Cliente;
 use App\Support\Dinero;
+use App\Support\Mayusculas;
 use BackedEnum;
 use Closure;
 use Filament\Actions\BulkActionGroup;
@@ -72,6 +73,7 @@ class ClienteResource extends Resource
     {
         return $schema->components([
             TextInput::make('nombre')
+                ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
                 ->label('Nombre o razón social')
                 ->required()
                 ->maxLength(255)

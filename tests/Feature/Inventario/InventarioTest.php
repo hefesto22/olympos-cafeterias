@@ -120,6 +120,9 @@ beforeEach(function (): void {
     $this->seed(TiendaSeeder::class);
     $this->seed(PerfilAbarroteriaSeeder::class);
     config(['pos.negocio' => 'abarroteria']);
+    // Estos números son del kardex con el costo tal como se escribe. El costo
+    // con ISV (10-dic-2026) tiene su archivo: DescuentoFleteYTotalTest.
+    config(['pos.negocios.abarroteria.costo_con_isv' => false]);
 });
 
 // ── Golden test §9.C9.2 ───────────────────────────────────────────────────

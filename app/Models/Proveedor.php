@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Domain\ValueObjects\RTN;
 use App\Enums\EstadoEntrada;
+use App\Traits\GuardaEnMayusculas;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -31,6 +32,7 @@ use Illuminate\Support\Carbon;
  */
 class Proveedor extends Model
 {
+    use GuardaEnMayusculas;
     use HasAuditFields;
 
     protected $table = 'proveedores';
@@ -118,5 +120,15 @@ class Proveedor extends Model
     public function scopeActivos(Builder $query): Builder
     {
         return $query->where('activo', true);
+    }
+
+    /**
+     * Lo que se guarda en mayúsculas si la tienda lo pide (6-dic-2026).
+     *
+     * @return list<string>
+     */
+    public function camposEnMayusculas(): array
+    {
+        return ['nombre'];
     }
 }

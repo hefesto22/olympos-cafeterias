@@ -23,4 +23,18 @@ final class CatalogoException extends GrupoOlympoException
     {
         return new self("El código {$codigo} está escrito en dos presentaciones de este producto.");
     }
+
+    /**
+     * La caja surtida (6-dic-2026) solo puede traer productos que llevan su
+     * propia existencia: es de ahí que descuenta al venderse.
+     */
+    public static function surtidaInvalida(string $razon): self
+    {
+        return new self("La caja surtida no se puede guardar: {$razon}");
+    }
+
+    public static function duplicadoInvalido(string $razon): self
+    {
+        return new self("No se pudo duplicar: {$razon}");
+    }
 }

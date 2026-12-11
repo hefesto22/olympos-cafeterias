@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  * @property string $nombre
  * @property int $orden
  * @property bool $genera_variante
+ * @property bool $valores_libres Los valores se escriben en el producto: sabores (6-dic-2026)
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -30,14 +31,14 @@ class Atributo extends Model
     protected $table = 'atributos';
 
     /** @var list<string> */
-    protected $fillable = ['tipo_producto_id', 'nombre', 'orden', 'genera_variante'];
+    protected $fillable = ['tipo_producto_id', 'nombre', 'orden', 'genera_variante', 'valores_libres'];
 
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
-        return ['genera_variante' => 'boolean', 'orden' => 'integer'];
+        return ['genera_variante' => 'boolean', 'orden' => 'integer', 'valores_libres' => 'boolean'];
     }
 
     /**

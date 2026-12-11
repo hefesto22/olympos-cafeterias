@@ -114,7 +114,7 @@ final class LimpiarPruebasCommand extends Command
             foreach ([
                 'movimientos_credito', 'abonos_credito',
                 'lote_movimientos', 'devolucion_lineas', 'devoluciones',
-                'pagos_venta', 'venta_linea_modificadores', 'venta_lineas', 'ventas', 'carritos',
+                'pagos_venta', 'venta_linea_modificadores', 'venta_linea_componentes', 'venta_lineas', 'ventas', 'carritos',
                 'movimientos_inventario', 'lotes', 'existencias', 'entrada_lineas', 'entradas',
                 'gastos', 'caja_sesiones',
             ] as $tabla) {

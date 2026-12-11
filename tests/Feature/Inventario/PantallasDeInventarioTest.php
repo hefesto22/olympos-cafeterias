@@ -70,6 +70,9 @@ beforeEach(function (): void {
     $this->seed(TiendaSeeder::class);
     $this->seed(PerfilAbarroteriaSeeder::class);
     config(['pos.negocio' => 'abarroteria']);
+    // Estos números son del kardex con el costo tal como se escribe. El costo
+    // con ISV (10-dic-2026) tiene su archivo: DescuentoFleteYTotalTest.
+    config(['pos.negocios.abarroteria.costo_con_isv' => false]);
 
     Filament::setCurrentPanel('admin');
     $this->actingAs(elCajero());
@@ -107,7 +110,7 @@ it('el formulario dice lo que hace y muestra el subtotal de cada línea', functi
             'lineas' => [['variante_id' => $coca->id, 'cantidad' => '24', 'costo_unitario' => '12.50']],
         ])
         ->assertSee('Registrar entrada')
-        ->assertSee('Total de la entrada')
+        ->assertSee('Total cargado')
         ->assertSee('L 300.00');
 });
 
@@ -139,7 +142,7 @@ it('la presentación se dice con palabras: «Fardo de 24 unidades», no «×24»
         ->assertSee('L 3,000.00')
         // 5-dic-2026: corto. Lo que sale cada unidad del fardo.
         ->assertSee('L 12.50/u')
-        ->assertSee('1 producto · Total de la entrada');
+        ->assertSee('1 producto · Total cargado');
 });
 
 it('el formulario no deja registrar una entrada vacía', function (): void {

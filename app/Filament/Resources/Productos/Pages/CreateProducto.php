@@ -4,24 +4,60 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Productos\Pages;
 
+use App\Domain\Exceptions\GrupoOlympoException;
 use App\Filament\Resources\Productos\ProductoResource;
 use App\Filament\Resources\Productos\Schemas\ProductoForm;
 use App\Models\Producto;
 use App\Models\Tienda;
+use App\Models\TipoProducto;
 use App\Services\Catalogo\GuardarImagenesService;
 use App\Services\Catalogo\GuardarMatrizVariantesService;
+use App\Services\Catalogo\SurtidoService;
+use App\Support\Negocio;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateProducto extends CreateRecord
 {
     protected static string $resource = ProductoResource::class;
 
+    /** Los precios, las presentaciones y la caja surtida se guardan juntos o nada. */
+    protected ?bool $hasDatabaseTransactions = true;
+
     protected static ?string $title = 'Nuevo producto';
+
+    /** «Guardar y hacer otro tamaño»: al llegar a la edición abre «Duplicar». */
+    protected bool $hacerOtroTamano = false;
 
     public function getBreadcrumb(): string
     {
         return 'Nuevo';
+    }
+
+    /**
+     * 6-dic-2026: en el súper el producto nuevo ya nace como abarrote, con los
+     * sabores y las presentaciones a la vista. Es el mismo camino que elegir
+     * el tipo a mano: arma la tabla con la unidad marcada.
+     */
+    protected function afterFill(): void
+    {
+        $slug = Negocio::actual()->tipoPorDefecto();
+        $tipo = $slug === null ? null : TipoProducto::query()->where('slug', $slug)->where('activo', true)->value('id');
+
+        if (! is_numeric($tipo)) {
+            return;
+        }
+
+        $campo = $this->form->getComponent(
+            static fn (mixed $componente): bool => $componente instanceof Select && $componente->getName() === 'tipo_producto_id',
+        );
+
+        if ($campo instanceof Select) {
+            $campo->state((int) $tipo);
+            $campo->callAfterStateUpdated();
+        }
     }
 
     protected function getCreateFormAction(): Action
@@ -36,6 +72,36 @@ class CreateProducto extends CreateRecord
     protected function getCreateAnotherFormAction(): Action
     {
         return parent::getCreateAnotherFormAction()->label('Guardar y cargar otro');
+    }
+
+    /**
+     * 6-dic-2026: la PAJILLA, el MEDIO LITRO y el LITRO son productos aparte,
+     * con los mismos sabores y presentaciones. El segundo botón guarda y abre
+     * «Otro tamaño»: solo se cambian los precios y se escanean los códigos.
+     *
+     * @return array<Action>
+     */
+    protected function getFormActions(): array
+    {
+        $acciones = parent::getFormActions();
+
+        if (Negocio::actual()->usa('inventario')) {
+            array_splice($acciones, 1, 0, [
+                Action::make('crearOtroTamano')
+                    ->label('Guardar y hacer otro tamaño')
+                    ->color('gray')
+                    ->action('crearOtroTamano'),
+            ]);
+        }
+
+        return $acciones;
+    }
+
+    public function crearOtroTamano(): void
+    {
+        $this->hacerOtroTamano = true;
+
+        $this->create();
     }
 
     /**
@@ -61,11 +127,35 @@ class CreateProducto extends CreateRecord
         /** @var Producto $producto */
         $producto = $this->record;
 
-        // Con el código del producto puesto en la principal (5-dic-2026).
-        /** @var array<int, mixed> $matriz */
-        $matriz = ProductoForm::matrizParaGuardar((array) $this->data);
+        /*
+         * Todo o nada (6-dic-2026): si el código de la caja surtida ya lo
+         * tiene otro producto, no queda el producto a medias. La página
+         * corre en transacción y se deshace con el aviso.
+         */
+        try {
+            // Con el código del producto puesto en la principal (5-dic-2026).
+            /** @var array<int, mixed> $matriz */
+            $matriz = ProductoForm::matrizParaGuardar((array) $this->data);
 
-        app(GuardarMatrizVariantesService::class)->guardar($producto, $matriz);
+            app(GuardarMatrizVariantesService::class)->guardar($producto, $matriz);
+
+            // La caja surtida como producto aparte: qué trae.
+            if ((bool) ($this->data['es_surtido'] ?? false)) {
+                /** @var array<int|string, mixed> $componentes */
+                $componentes = (array) ($this->data['componentes'] ?? []);
+
+                app(SurtidoService::class)->guardarDeProducto($producto, $componentes);
+            } else {
+                // La caja surtida de un producto con sabores.
+                $caja = ProductoForm::cajaSurtidaDe((array) $this->data);
+
+                app(SurtidoService::class)->guardarCajaDelProducto($producto, $caja['activa'], $caja['codigo'], $caja['precio'], $caja['trae']);
+            }
+        } catch (GrupoOlympoException $e) {
+            Notification::make()->title('No se guardó el producto')->body($e->getMessage())->danger()->persistent()->send();
+
+            $this->halt(shouldRollbackDatabaseTransaction: true);
+        }
 
         /** @var array<int, string> $fotos */
         $fotos = $this->data['fotos'] ?? [];
@@ -75,6 +165,10 @@ class CreateProducto extends CreateRecord
 
     protected function getRedirectUrl(): string
     {
-        return $this->getResource()::getUrl('edit', ['record' => $this->record]);
+        return $this->getResource()::getUrl('edit', [
+            'record' => $this->record,
+            // La edición abre «Duplicar» al cargar (EditProducto::mount).
+            ...($this->hacerOtroTamano ? ['otro_tamano' => 1] : []),
+        ]);
     }
 }

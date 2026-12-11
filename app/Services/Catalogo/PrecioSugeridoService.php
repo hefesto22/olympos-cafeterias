@@ -9,6 +9,7 @@ use App\Models\Producto;
 use App\Models\User;
 use App\Models\Variante;
 use App\Support\Dinero;
+use App\Support\Negocio;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -23,12 +24,20 @@ use Illuminate\Support\Facades\DB;
  *   costo   = costo de la base × lo que trae   libra L 40; arroba (25) L 1,000
  *   sin ISV = costo × (1 + ganancia)          costo L 40, ganancia 20 % → L 48
  *   precio  = sin ISV × (1 + tasa ISV)        × 1.15 → L 55.20
- *   redondeado HACIA ARRIBA a L 0.50          → L 55.50
+ *   cerrado como lo pide el negocio           → L 55.00 (súper) · L 55.50 (cafetería)
  *
  * El costo es el promedio ponderado de la existencia, sin ISV (§8.3 #7). El
- * precio de lista lleva ISV incluido (§8.3 #2). Se redondea hacia arriba
- * porque hacia abajo se come la ganancia, y a L 0.50 porque es lo que se
- * puede dar de vuelto en el mostrador sin monedas de 5 y 10 centavos.
+ * precio de lista lleva ISV incluido (§8.3 #2).
+ *
+ * ── El cierre (6-dic-2026) ───────────────────────────────────────────────
+ * Lo decide el negocio (`redondeo_precio` en config/pos.php). El súper: "los
+ * precios de venta siempre cerrados al lempira más cercano", .50 o más sube y
+ * .49 o menos baja. La cafetería: hacia arriba a L 0.50, lo que se da de
+ * vuelto sin monedas de 5 y 10 centavos. Nunca a cero: un precio cero es la
+ * presentación que solo se compra.
+ *
+ * Solo se cierra lo que CALCULA el sistema. El precio que la dueña escribe a
+ * mano queda como lo escribió.
  *
  * ── La ganancia (5-dic-2026) ─────────────────────────────────────────────
  * La de la presentación, o la del producto. Ya no hay de categoría: "si cada
@@ -41,8 +50,6 @@ use Illuminate\Support\Facades\DB;
  */
 final class PrecioSugeridoService
 {
-    public const REDONDEO = '0.50';
-
     /**
      * La ganancia que manda: la de la presentación, o la del producto.
      */
@@ -86,7 +93,26 @@ final class PrecioSugeridoService
         $sinIsv = Dinero::multiplicar($costo, Dinero::sumar('1', Dinero::dividir($ganancia ?? 0, '100')));
         $conIsv = Dinero::multiplicar($sinIsv, Dinero::sumar('1', $tasaIsv ?? 0));
 
-        return self::redondearHaciaArriba($conIsv, self::REDONDEO);
+        return self::cerrar($conIsv);
+    }
+
+    /**
+     * Un precio calculado, cerrado como lo pide el negocio de esta
+     * instalación. Nunca a cero si había algo que cobrar.
+     */
+    public static function cerrar(mixed $precio): string
+    {
+        ['paso' => $paso, 'modo' => $modo] = Negocio::actual()->redondeoDePrecio();
+
+        $cerrado = $modo === 'cercano'
+            ? self::redondearAlMasCercano($precio, $paso)
+            : self::redondearHaciaArriba($precio, $paso);
+
+        if (Dinero::comparar($cerrado, '0') === 0 && Dinero::comparar($precio, '0') > 0) {
+            return Dinero::redondear($paso);
+        }
+
+        return $cerrado;
     }
 
     /**
@@ -176,6 +202,18 @@ final class PrecioSugeridoService
     private static function factorDe(Variante $variante): string
     {
         return $variante->variante_base_id !== null ? $variante->factor_base : '1';
+    }
+
+    /**
+     * Al múltiplo de `paso` más cercano, la mitad hacia arriba: con L 1.00,
+     * 138.50 → 139.00 y 138.49 → 138.00.
+     */
+    public static function redondearAlMasCercano(mixed $valor, string $paso): string
+    {
+        $paso = Dinero::n($paso);
+        $veces = Dinero::redondear(bcdiv(Dinero::n($valor), $paso, Dinero::ESCALA_INTERNA), 0);
+
+        return Dinero::redondear(bcmul($veces, $paso, Dinero::ESCALA_INTERNA));
     }
 
     /**

@@ -114,4 +114,14 @@ class VentaLinea extends Model
     {
         return $this->hasMany(VentaLineaModificador::class, 'venta_linea_id');
     }
+
+    /**
+     * Lo que sacó del kardex una caja surtida (6-dic-2026), congelado.
+     *
+     * @return HasMany<VentaLineaComponente, $this>
+     */
+    public function componentes(): HasMany
+    {
+        return $this->hasMany(VentaLineaComponente::class, 'venta_linea_id');
+    }
 }

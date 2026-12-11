@@ -8,6 +8,12 @@
 
     `10*` antes de cualquiera de los dos fija la cantidad, como en la caja.
 
+    LA CAJA DE UN PRODUCTO CON SABORES (6-dic-2026): al escanearla se abre
+    «¿Qué traía la caja?» con lo más probable puesto (la de vainilla, todo
+    vainilla; la surtida, su reparto). Un botón deja todo de un sabor o en
+    partes iguales; Enter agrega una línea por sabor. Tiene que sumar lo que
+    traen las cajas.
+
     El input NO va atado con wire:model: el lector teclea más rápido que
     cualquier round-trip, y el Enter tiene que agregar, no guardar la entrada.
     Las sugerencias van por un método #[Renderless]: no redibujan la tabla en
@@ -22,6 +28,7 @@
         ocupado: false,
         temporizador: null,
         pedido: 0,
+        caja: null,
 
         foco() { this.$nextTick(() => this.$refs.campo?.focus()) },
 
@@ -45,7 +52,8 @@
         mostrar(r) {
             this.aviso = r.mensaje ?? '';
             this.error = r.estado === 'error';
-            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; }
+            if (r.estado === 'caja') { this.abrirCaja(r.caja); return; }
+            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; }
             if (r.estado === 'varios') { this.opciones = r.opciones; this.sel = 0; }
             if (r.estado === 'error') { this.opciones = []; this.$refs.campo.select(); }
         },
@@ -75,6 +83,57 @@
         },
 
         cerrar() { this.opciones = []; this.aviso = ''; clearTimeout(this.temporizador); this.pedido++; },
+
+        abrirCaja(caja) {
+            this.opciones = [];
+            this.$refs.campo.value = '';
+            this.caja = { ...caja, cajasAntes: caja.cajas };
+            setTimeout(() => this.$refs.confirmar?.focus(), 60);
+        },
+
+        totalCaja() { return (this.caja?.trae ?? 0) * Math.max(1, parseInt(this.caja?.cajas) || 1) },
+
+        sumaCaja() { return (this.caja?.sabores ?? []).reduce((a, s) => a + (parseInt(s.cantidad) || 0), 0) },
+
+        cuadra() { return this.caja !== null && this.sumaCaja() === this.totalCaja() },
+
+        resumenCaja() {
+            const falta = this.totalCaja() - this.sumaCaja();
+            if (falta === 0) return `✓ ${this.totalCaja()} en total`;
+            return falta > 0 ? `Faltan ${falta} de ${this.totalCaja()}` : `Sobran ${-falta}: las cajas traen ${this.totalCaja()}`;
+        },
+
+        partesIguales() {
+            const n = this.caja.sabores.length, total = this.totalCaja(), parte = Math.floor(total / n);
+            let resto = total - parte * n;
+            this.caja.sabores.forEach(s => { s.cantidad = parte + (resto-- > 0 ? 1 : 0) });
+        },
+
+        solo(id) { this.caja.sabores.forEach(s => { s.cantidad = s.id === id ? this.totalCaja() : 0 }) },
+
+        {{-- Más cajas, el mismo reparto: 8·8·8 por 2 son 16·16·16. --}}
+        reescalar() {
+            const nuevas = Math.max(1, parseInt(this.caja.cajas) || 1), antes = this.caja.cajasAntes || 1;
+            if (nuevas === antes) return;
+            this.caja.sabores.forEach(s => { s.cantidad = Math.round((parseInt(s.cantidad) || 0) * nuevas / antes) });
+            const mayor = this.caja.sabores.reduce((m, s) => (parseInt(s.cantidad) || 0) > (parseInt(m.cantidad) || 0) ? s : m, this.caja.sabores[0]);
+            {{-- Lo que no cuadró por redondeo va al sabor que más trae. --}}
+            mayor.cantidad = (parseInt(mayor.cantidad) || 0) + (nuevas * this.caja.trae - this.sumaCaja());
+            this.caja.cajasAntes = nuevas;
+        },
+
+        async confirmarCaja() {
+            if (! this.cuadra() || this.ocupado) return;
+            const mapa = {};
+            this.caja.sabores.forEach(s => { mapa[s.id] = parseInt(s.cantidad) || 0 });
+            this.ocupado = true;
+            try {
+                const r = await $wire.recibirCaja(this.caja.id, this.caja.cajas, mapa);
+                this.mostrar(r);
+            } finally { this.ocupado = false; if (this.caja === null) this.foco(); }
+        },
+
+        cancelarCaja() { this.caja = null; this.aviso = ''; this.foco(); },
     }"
     x-init="foco()"
     class="olympo-escaner"
@@ -140,6 +199,90 @@
             </ul>
         </div>
     </div>
+
+    {{-- ¿Qué traía la caja? --}}
+    <template x-if="caja">
+        <div
+            x-on:keydown.escape.prevent.stop="cancelarCaja()"
+            class="mt-3 rounded-xl border border-primary-200 bg-primary-50/60 p-4 dark:border-primary-400/20 dark:bg-primary-400/5"
+        >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <p class="text-base font-semibold text-gray-950 dark:text-white">¿Qué traía la caja?</p>
+                    <p class="text-sm text-gray-600 dark:text-gray-400" x-text="caja.titulo"></p>
+                </div>
+
+                <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+                    Cajas
+                    <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        x-model="caja.cajas"
+                        x-on:input="reescalar()"
+                        x-on:keydown.enter.prevent.stop="confirmarCaja()"
+                        class="w-20 rounded-lg border border-gray-300 bg-white py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                    />
+                </label>
+            </div>
+
+            <div class="mt-3 flex flex-wrap gap-2">
+                <button
+                    type="button"
+                    x-on:click="partesIguales()"
+                    class="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow-xs ring-1 ring-gray-950/10 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200 dark:ring-white/10"
+                >Surtida en partes iguales</button>
+
+                <template x-for="sabor in caja.sabores" :key="'solo-' + sabor.id">
+                    <button
+                        type="button"
+                        x-on:click="solo(sabor.id)"
+                        x-text="'Solo ' + sabor.nombre"
+                        class="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow-xs ring-1 ring-gray-950/10 hover:bg-gray-50 dark:bg-white/5 dark:text-gray-200 dark:ring-white/10"
+                    ></button>
+                </template>
+            </div>
+
+            <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <template x-for="sabor in caja.sabores" :key="sabor.id">
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="sabor.nombre"></span>
+                        <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            x-model="sabor.cantidad"
+                            x-on:keydown.enter.prevent.stop="confirmarCaja()"
+                            class="mt-1 w-full rounded-lg border border-gray-300 bg-white py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+                </template>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p
+                    class="text-sm font-medium"
+                    x-bind:class="cuadra() ? 'text-success-700 dark:text-success-400' : 'text-warning-700 dark:text-warning-400'"
+                    x-text="resumenCaja()"
+                ></p>
+
+                <div class="flex gap-2">
+                    <button
+                        type="button"
+                        x-on:click="cancelarCaja()"
+                        class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
+                    >Cancelar</button>
+                    <button
+                        type="button"
+                        x-ref="confirmar"
+                        x-on:click="confirmarCaja()"
+                        x-bind:disabled="! cuadra() || ocupado"
+                        class="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >Agregar a la entrada</button>
+                </div>
+            </div>
+        </div>
+    </template>
 
     <p
         class="mt-2 min-h-5 text-sm"

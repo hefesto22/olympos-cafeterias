@@ -1307,7 +1307,7 @@
 
                                         <div>
                                             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Nombre o razón social</label>
-                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}">
+                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}" @style(['text-transform: uppercase' => $this->enMayusculas()])>
                                         </div>
 
                                         @if ($clienteId !== null)
@@ -1327,7 +1327,7 @@
                                         </div>
                                         <div class="sm:col-span-3">
                                             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Nombre completo</label>
-                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}">
+                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}" @style(['text-transform: uppercase' => $this->enMayusculas()])>
                                         </div>
                                     </div>
                                 @endif

@@ -92,7 +92,7 @@ class KardexResource extends Resource
                     ->color(fn (MovimientoInventario $record): string => Dinero::esNegativo($record->cantidad) ? 'danger' : 'success')
                     ->formatStateUsing(fn (mixed $state): string => (Dinero::esNegativo($state) ? '' : '+').Cantidad::formatear($state)),
                 TextColumn::make('costo_unitario')
-                    ->label('Costo')
+                    ->label(fn (): string => Negocio::actual()->costoConIsv() ? 'Costo sin ISV' : 'Costo')
                     ->alignEnd()
                     ->formatStateUsing(fn (mixed $state): string => Dinero::formatearCosto($state)),
                 TextColumn::make('existencia_resultante')

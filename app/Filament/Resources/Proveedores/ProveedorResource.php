@@ -10,6 +10,7 @@ use App\Filament\Schemas\Components\RTNField;
 use App\Filament\Schemas\Components\TelefonoHondurasField;
 use App\Models\Proveedor;
 use App\Support\Dinero;
+use App\Support\Mayusculas;
 use App\Support\Negocio;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -82,6 +83,7 @@ class ProveedorResource extends Resource
     {
         return $schema->components([
             TextInput::make('nombre')
+                ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
                 ->label('Nombre')
                 ->required()
                 ->maxLength(150)

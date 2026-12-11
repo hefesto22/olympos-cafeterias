@@ -213,10 +213,35 @@ it('sin mercadería todavía, el costo de la libra se escribe y los empaques lo 
 
     expect($pantalla->get("data.matriz.{$libra}.costo_fijo"))->toBeFalse();
 
-    $pantalla->set("data.matriz.{$libra}.costo", '16');
+    // Exento: el costo con ISV es el costo (10-dic-2026).
+    $pantalla->set("data.matriz.{$libra}.costo_isv", '16');
 
     expect(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.costo')))->toBe('400.00')
         ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Quintal').'.costo')))->toBe('1600.00');
+});
+
+it('el costo inicial se escribe con ISV y se guarda sin él (10-dic-2026)', function (): void {
+    $producto = gpFrijol(conMercaderia: false);
+    $pantalla = gpEditar($producto);
+    $libra = gpFila($pantalla, 'Libra');
+
+    // 17.25 con ISV ÷ 1.15 = 15.00; la arroba, 15 × 25 = 375.00 (431.25 con
+    // ISV); la libra con 20 %: 15 × 1.20 × 1.15 = 20.70 → al lempira, 21.00.
+    $pantalla->set('data.tasa_isv_general', '0.1500')
+        ->set("data.matriz.{$libra}.costo_isv", '17.25')
+        ->assertSee('Costo con ISV')
+        ->assertSee('L 431.25');
+
+    expect(Dinero::redondear($pantalla->get("data.matriz.{$libra}.costo")))->toBe('15.00')
+        ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.costo')))->toBe('375.00')
+        ->and(Dinero::redondear($pantalla->get("data.matriz.{$libra}.precio_venta")))->toBe('21.00');
+
+    $pantalla->call('save')->assertHasNoFormErrors();
+
+    expect((string) gpPresentacion($producto, 'Libra')->refresh()->costo)->toBe('15.0000');
+
+    $otraVez = gpEditar($producto);
+    $otraVez->assertSet('data.matriz.'.gpFila($otraVez, 'Libra').'.costo_isv', '17.25');
 });
 
 it('debajo de cada precio está el sugerido, con la ganancia de esa presentación', function (): void {
@@ -233,22 +258,24 @@ it('la ganancia que se escribe en una fila recalcula solo el precio de esa fila'
     $pantalla = gpEditar(gpFrijol());
     $arroba = gpFila($pantalla, 'Arroba');
 
-    // 375 × 1.18 = 442.50: con ganancia %, el precio va solo (5-dic-2026).
+    // 375 × 1.18 = 442.50 → cerrado al lempira, 443.00 (6-dic-2026): con
+    // ganancia %, el precio va solo (5-dic-2026).
     $pantalla->set("data.matriz.{$arroba}.ganancia", '18');
 
-    expect(Dinero::redondear($pantalla->get("data.matriz.{$arroba}.precio_venta")))->toBe('442.50')
+    expect(Dinero::redondear($pantalla->get("data.matriz.{$arroba}.precio_venta")))->toBe('443.00')
         ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Libra').'.precio_venta')))->toBe('18.00');
 });
 
 it('cambiar la ganancia general recalcula los precios; la presentación con la suya no cambia', function (): void {
     $pantalla = gpEditar(gpFrijol(gananciaQuintal: '15'));
 
-    // Libra 15 × 1.10 = 16.50 · Arroba 375 × 1.10 = 412.50 · Quintal sigue
-    // con su 15 %: 1,500 × 1.15 = 1,725.00.
+    // Libra 15 × 1.10 = 16.50 → 17 · Arroba 375 × 1.10 = 412.50 → 413
+    // (al lempira, .50 sube) · Quintal sigue con su 15 %: 1,500 × 1.15 =
+    // 1,725.00.
     $pantalla->set('data.ganancia', '10');
 
-    expect(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Libra').'.precio_venta')))->toBe('16.50')
-        ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.precio_venta')))->toBe('412.50')
+    expect(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Libra').'.precio_venta')))->toBe('17.00')
+        ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.precio_venta')))->toBe('413.00')
         ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Quintal').'.precio_venta')))->toBe('1725.00');
 });
 
@@ -310,12 +337,20 @@ it('el código se registra una vez, en el producto, y no sale en cada presentaci
         ->and(CodigoBarra::query()->where('codigo', gpCodigoLibra())->value('variante_id'))->toBe(gpPresentacion($producto, 'Libra')->id);
 });
 
-it('al guardar, la arroba con código propio viejo lo pasa a secundario y comparte el del producto', function (): void {
+it('la arroba con código propio lo muestra en su fila; borrado, pasa a secundario y comparte el del producto', function (): void {
+    // 6-dic-2026: la caja de un sabor trae su código por fuera, así que el
+    // empaque puede tener el suyo. Vacío = usa el del producto y la caja pregunta.
     $producto = gpFrijol();
     $arroba = gpPresentacion($producto, 'Arroba');
     CodigoBarra::create(['variante_id' => $arroba->id, 'codigo' => '0200000000059', 'es_principal' => true]);
 
-    gpEditar($producto)->call('save')->assertHasNoFormErrors();
+    $pantalla = gpEditar($producto);
+    $fila = gpFila($pantalla, 'Arroba');
+
+    $pantalla->assertSet("data.matriz.{$fila}.codigo", '0200000000059')
+        ->set("data.matriz.{$fila}.codigo", '')
+        ->call('save')
+        ->assertHasNoFormErrors();
 
     expect($arroba->codigoPrincipal()->exists())->toBeFalse()
         ->and(CodigoBarra::query()->where('codigo', '0200000000059')->value('variante_id'))->toBe($arroba->id)

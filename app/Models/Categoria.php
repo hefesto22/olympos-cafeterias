@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Traits\GuardaEnMayusculas;
 use App\Traits\HasAuditFields;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -26,6 +27,7 @@ use Illuminate\Support\Carbon;
  */
 class Categoria extends Model
 {
+    use GuardaEnMayusculas;
     use HasAuditFields;
 
     protected $table = 'categorias';
@@ -100,5 +102,15 @@ class Categoria extends Model
     public function scopeRaices(Builder $query): Builder
     {
         return $query->whereNull('parent_id');
+    }
+
+    /**
+     * Lo que se guarda en mayúsculas si la tienda lo pide (6-dic-2026).
+     *
+     * @return list<string>
+     */
+    public function camposEnMayusculas(): array
+    {
+        return ['nombre'];
     }
 }

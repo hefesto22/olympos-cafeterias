@@ -17,6 +17,7 @@ use App\Models\Unidad;
 use App\Models\User;
 use App\Models\Variante;
 use App\Services\Catalogo\PrecioSugeridoService;
+use App\Services\Catalogo\SurtidoService;
 use App\Services\Inventario\RegistrarEntradaService;
 use App\Support\Cantidad;
 use App\Support\Dinero;
@@ -61,10 +62,13 @@ class CreateEntrada extends CreateRecord
                     (string) $l['costo_unitario'],
                     filled($l['vence'] ?? null) ? (string) $l['vence'] : null,
                     filled($l['lote'] ?? null) ? (string) $l['lote'] : null,
+                    is_numeric($l['descuento'] ?? null) ? (string) $l['descuento'] : '0',
                 ), array_values($lineas)),
                 proveedorId: filled($data['proveedor_id'] ?? null) ? (int) $data['proveedor_id'] : null,
                 documentoProveedor: isset($data['documento_proveedor']) ? (string) $data['documento_proveedor'] : null,
                 notas: isset($data['notas']) ? (string) $data['notas'] : null,
+                flete: is_numeric($data['flete'] ?? null) ? (string) $data['flete'] : null,
+                totalFactura: is_numeric($data['total_factura'] ?? null) ? (string) $data['total_factura'] : null,
             );
         } catch (GrupoOlympoException $e) {
             Notification::make()->title($e->getMessage())->danger()->send();
@@ -112,7 +116,7 @@ class CreateEntrada extends CreateRecord
      * (14-oct-2026). Devuelve a Alpine qué pasó, para que lo diga debajo del
      * buscador sin una notificación por cada escaneo.
      *
-     * @return array{estado: string, mensaje?: string, opciones?: list<array{id: int, etiqueta: string}>}
+     * @return array{estado: string, mensaje?: string, opciones?: list<array{id: int, etiqueta: string}>, caja?: array<string, mixed>}
      */
     public function agregarPorTexto(string $texto): array
     {
@@ -218,7 +222,7 @@ class CreateEntrada extends CreateRecord
      * La elegida de la lista cuando el nombre coincidió con varias. El texto
      * original viaja para no perder el "10*" que se escribió antes.
      *
-     * @return array{estado: string, mensaje?: string}
+     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>}
      */
     public function agregarVariante(int $varianteId, string $texto = ''): array
     {
@@ -232,9 +236,9 @@ class CreateEntrada extends CreateRecord
      * "Agregar a mano"), la usa; si no, agrega una al final. Dos líneas del
      * mismo producto en una entrada son un error de captura, no dos compras.
      *
-     * @return array{estado: string, mensaje?: string}
+     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>}
      */
-    private function agregarLinea(int $varianteId, string $cantidad): array
+    private function agregarLinea(int $varianteId, string $cantidad, ?string $costoSugerido = null): array
     {
         $variante = Variante::query()
             ->with(['producto:id,nombre,unidad_id', 'producto.unidad:id,nombre,abreviatura,permite_fraccion', 'base:id,controla_existencia'])
@@ -242,6 +246,18 @@ class CreateEntrada extends CreateRecord
 
         if (! $variante instanceof Variante || ! $variante->activo) {
             return ['estado' => 'error', 'mensaje' => 'Ese producto ya no está activo.'];
+        }
+
+        // La caja de un producto con sabores pregunta qué traía (6-dic-2026).
+        $sabores = $this->saboresDeLaCaja($variante);
+
+        if ($sabores !== []) {
+            return $this->preguntarQueTraia($variante, $sabores, $cantidad);
+        }
+
+        // El combo de productos distintos se abre en lo que trae (6-dic-2026).
+        if ($variante->esSurtida()) {
+            return $this->abrirSurtida($variante, $cantidad);
         }
 
         if (! $variante->varianteDeExistencia()->controla_existencia) {
@@ -269,7 +285,8 @@ class CreateEntrada extends CreateRecord
             }
         }
 
-        $costo = EntradaForm::ultimoCosto($varianteId);
+        // La caja surtida trae el costo de cada sabor si nunca se compró suelto.
+        $costo = EntradaForm::ultimoCosto($varianteId) ?? $costoSugerido;
         $fila = ['variante_id' => $varianteId, 'cantidad' => $cantidad, 'costo_unitario' => $costo];
         $vacia = null;
 
@@ -284,6 +301,221 @@ class CreateEntrada extends CreateRecord
         $this->guardarLineas($data, $lineas);
 
         return ['estado' => 'agregado', 'mensaje' => "✓ {$etiqueta}".($costo === null ? ' · primera compra: escribí el costo' : '')];
+    }
+
+    /**
+     * LA CAJA DE UN PRODUCTO CON SABORES (6-dic-2026). Mauricio: "llegó una
+     * caja de 24 de malteada Sula y esa caja traía 3 presentaciones: que
+     * pregunte cuáles… al comprar se marca si la caja venía surtida y de qué,
+     * si solo de vainilla y fresa o solo chocolate".
+     *
+     * Las unidades de cada sabor del producto, si `$caja` es una de sus cajas
+     * (la de un sabor o la surtida). Vacío si es otra cosa: la libra, el
+     * fardo de un producto sin sabores, una unidad.
+     *
+     * @return list<array{id: int, nombre: string}>
+     */
+    private function saboresDeLaCaja(Variante $caja): array
+    {
+        if ($caja->variante_base_id === null && $caja->clave_atributos !== Variante::CLAVE_SURTIDA) {
+            return [];
+        }
+
+        $unidades = Variante::query()
+            ->where('producto_id', $caja->producto_id)
+            ->whereNull('variante_base_id')
+            ->where('activo', true)
+            ->where('controla_existencia', true)
+            ->whereHas('valores.atributo', fn ($q) => $q->where('valores_libres', true))
+            ->orderBy('id')
+            ->get(['id', 'nombre_variante']);
+
+        // Con un solo sabor no hay nada que preguntar.
+        if ($unidades->count() < 2) {
+            return [];
+        }
+
+        if ($caja->variante_base_id !== null && ! $unidades->contains('id', $caja->variante_base_id)) {
+            return [];
+        }
+
+        return $unidades
+            ->map(static fn (Variante $u): array => ['id' => (int) $u->id, 'nombre' => Str::before((string) $u->nombre_variante, ' · ')])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Abre el recuadro «¿Qué traía la caja?» con lo más probable ya puesto:
+     * la caja de vainilla, todo vainilla; la surtida, su reparto. Enter
+     * confirma; si vino distinto, se cambia ahí.
+     *
+     * @param list<array{id: int, nombre: string}> $sabores
+     *
+     * @return array{estado: string, mensaje?: string, caja?: array<string, mixed>}
+     */
+    private function preguntarQueTraia(Variante $caja, array $sabores, string $cajas): array
+    {
+        $nombre = $caja->producto->nombre;
+
+        if (Cantidad::tieneDecimales($cajas)) {
+            return ['estado' => 'error', 'mensaje' => "La caja de «{$nombre}» se recibe entera: no acepta {$cajas}."];
+        }
+
+        $porCaja = [];
+
+        if ($caja->clave_atributos === Variante::CLAVE_SURTIDA) {
+            foreach ($caja->componentes()->get(['componente_id', 'cantidad']) as $componente) {
+                $porCaja[$componente->componente_id] = (int) $componente->cantidad;
+            }
+        } elseif ($caja->variante_base_id !== null) {
+            $porCaja[$caja->variante_base_id] = (int) $caja->factor_base;
+        }
+
+        $trae = array_sum($porCaja);
+
+        if ($trae <= 0) {
+            return ['estado' => 'error', 'mensaje' => "La caja de «{$nombre}» no dice cuántas trae. Revisala en Catálogo → Productos."];
+        }
+
+        $presentacion = $caja->clave_atributos === Variante::CLAVE_SURTIDA
+            ? 'Caja surtida'
+            : Str::after((string) $caja->nombre_variante, ' · ');
+
+        return [
+            'estado' => 'caja',
+            'caja'   => [
+                'id'      => $caja->id,
+                'titulo'  => "{$nombre} · {$presentacion} de {$trae}",
+                'trae'    => $trae,
+                'cajas'   => max(1, (int) $cajas),
+                'sabores' => array_map(static fn (array $sabor): array => [
+                    ...$sabor,
+                    'cantidad' => ($porCaja[$sabor['id']] ?? 0) * max(1, (int) $cajas),
+                ], $sabores),
+            ],
+        ];
+    }
+
+    /**
+     * Lo que se marcó en «¿Qué traía la caja?»: una línea por sabor, en
+     * unidades, con su costo de siempre. Tiene que sumar lo que traen las
+     * cajas: 2 cajas de 24 son 48, ni una más ni una menos.
+     *
+     * @param array<int|string, mixed> $porSabor [unidad del sabor => cuántas]
+     *
+     * @return array{estado: string, mensaje?: string}
+     */
+    public function recibirCaja(int $cajaId, mixed $cajas, array $porSabor): array
+    {
+        $caja = Variante::query()->with('producto:id,nombre')->find($cajaId);
+
+        if (! $caja instanceof Variante || ! $caja->activo) {
+            return ['estado' => 'error', 'mensaje' => 'Esa caja ya no está activa.'];
+        }
+
+        $sabores = $this->saboresDeLaCaja($caja);
+        $abierta = $this->preguntarQueTraia($caja, $sabores, is_numeric($cajas) ? (string) (int) $cajas : '1');
+
+        if ($sabores === [] || $abierta['estado'] !== 'caja' || ! is_numeric($cajas) || (int) $cajas < 1) {
+            return ['estado' => 'error', 'mensaje' => 'Decí cuántas cajas llegaron.'];
+        }
+
+        $nombres = array_column($sabores, 'nombre', 'id');
+        $total = (int) $cajas * (int) ($abierta['caja']['trae'] ?? 0);
+        $cantidades = [];
+
+        foreach ($porSabor as $id => $cantidad) {
+            if (! isset($nombres[(int) $id]) || ! is_numeric($cantidad) || (int) $cantidad < 0 || Cantidad::tieneDecimales((string) $cantidad)) {
+                return ['estado' => 'error', 'mensaje' => 'Cada sabor va en unidades enteras.'];
+            }
+
+            if ((int) $cantidad > 0) {
+                $cantidades[(int) $id] = (int) $cantidad;
+            }
+        }
+
+        $suma = array_sum($cantidades);
+
+        if ($suma !== $total) {
+            return ['estado' => 'error', 'mensaje' => "Las cajas traen {$total} y marcaste {$suma}: revisá los sabores."];
+        }
+
+        $costos = app(SurtidoService::class)->costosVigentes(array_keys($cantidades));
+        $detalle = [];
+
+        foreach ($cantidades as $id => $cantidad) {
+            $costo = $costos[$id] ?? null;
+            $resultado = $this->agregarLinea($id, (string) $cantidad, $costo !== null && Dinero::comparar($costo, '0') > 0 ? Dinero::redondear(EntradaForm::comoEnFactura($id, $costo), 2) : null);
+
+            if ($resultado['estado'] !== 'agregado') {
+                return $resultado;
+            }
+
+            $detalle[] = "{$cantidad} {$nombres[$id]}";
+        }
+
+        $cuantas = (int) $cajas === 1 ? '1 caja' : "{$cajas} cajas";
+
+        return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantas} de {$caja->producto->nombre}: ".implode(' · ', $detalle).'.'];
+    }
+
+    /**
+     * CAJA SURTIDA (6-dic-2026): "se corrige al recibir". Escanear la caja
+     * agrega una línea por cada sabor con el reparto propuesto (8 · 8 · 8 por
+     * caja); si el camión trajo 10 de vainilla y 6 de fresa, se corrige ahí
+     * mismo en la tabla. La existencia entra a cada sabor, no a la caja.
+     *
+     * @return array{estado: string, mensaje?: string}
+     */
+    private function abrirSurtida(Variante $surtida, string $cajas): array
+    {
+        // «MALTEADA SULA · Caja surtida» si es la caja de un producto con
+        // sabores; el nombre del combo si es un producto aparte.
+        $nombre = trim($surtida->producto->nombre.($surtida->clave_atributos === Variante::CLAVE_SURTIDA ? ' · '.$surtida->nombre_variante : ''));
+
+        if (Cantidad::tieneDecimales($cajas)) {
+            return ['estado' => 'error', 'mensaje' => "«{$nombre}» se recibe por caja entera: no acepta {$cajas}."];
+        }
+
+        $servicio = app(SurtidoService::class);
+        $partes = $servicio->abrir($surtida, $cajas);
+        $ids = array_map(static fn (array $parte): int => $parte['variante_id'], $partes);
+
+        $inactivas = Variante::query()->whereIn('id', $ids)->where('activo', false)->count()
+            + count($ids) - Variante::query()->whereIn('id', $ids)->count();
+
+        if ($partes === [] || $inactivas > 0) {
+            return ['estado' => 'error', 'mensaje' => "«{$nombre}» tiene un producto adentro que ya no está activo. Revisá qué trae en Catálogo → Productos."];
+        }
+
+        $etiquetas = $servicio->etiquetas($ids);
+        $costos = $servicio->costosVigentes($ids);
+        // Del mismo producto basta el sabor: «16 VAINILLA · Unidad».
+        $delMismo = Variante::query()->whereIn('id', $ids)->where('producto_id', $surtida->producto_id)->pluck('nombre_variante', 'id');
+        $detalle = [];
+
+        foreach ($partes as $parte) {
+            $costo = $costos[$parte['variante_id']] ?? null;
+            $resultado = $this->agregarLinea(
+                $parte['variante_id'],
+                Cantidad::formatear($parte['cantidad']),
+                $costo !== null && Dinero::comparar($costo, '0') > 0 ? Dinero::redondear(EntradaForm::comoEnFactura($parte['variante_id'], $costo), 2) : null,
+            );
+
+            if ($resultado['estado'] !== 'agregado') {
+                return $resultado;
+            }
+
+            $detalle[] = Cantidad::formatear($parte['cantidad']).' '.($delMismo[$parte['variante_id']] ?? $etiquetas[$parte['variante_id']] ?? '');
+        }
+
+        $cuantas = Cantidad::formatear($cajas);
+
+        return [
+            'estado'  => 'agregado',
+            'mensaje' => "✓ {$nombre} ×{$cuantas} abierta: ".implode(' · ', $detalle).'. Si vino distinto, corregí las cantidades.',
+        ];
     }
 
     /**

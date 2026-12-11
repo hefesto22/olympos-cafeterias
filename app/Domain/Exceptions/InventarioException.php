@@ -64,4 +64,19 @@ final class InventarioException extends GrupoOlympoException
     {
         return new self("«{$presentacion}» no puede descontar de esa presentación: {$razon}");
     }
+
+    public static function descuentoInvalido(string $producto, string $bruto): self
+    {
+        return new self("El descuento de «{$producto}» no puede ser negativo ni pasar de lo que vale la línea ({$bruto}).");
+    }
+
+    public static function montoInvalido(string $que, string $valor): self
+    {
+        return new self("«{$valor}» no es un {$que} válido: va en lempiras, sin signo menos.");
+    }
+
+    public static function fleteSinValor(): self
+    {
+        return new self('El flete se reparte según lo que vale cada línea, y todas están a L 0.00. Escribí los costos o quitá el flete.');
+    }
 }

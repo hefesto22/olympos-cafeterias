@@ -25,7 +25,10 @@ it('siembra el andamio del rubro', function (): void {
         ->where('nombre', 'Presentación')
         ->firstOrFail();
 
-    expect(TipoProducto::count())->toBe(4)
+    // 6-dic-2026: más la caja surtida, que no lleva existencia propia.
+    expect(TipoProducto::count())->toBe(5)
+        ->and(TipoProducto::where('slug', 'surtido')->value('es_surtido'))->toBeTrue()
+        ->and(TipoProducto::where('slug', 'abarrote')->value('es_surtido'))->toBeFalse()
         ->and(Categoria::whereNull('parent_id')->count())->toBe(12)
         ->and($presentacion->genera_variante)->toBeTrue()
         ->and($presentacion->valores()->pluck('valor')->all())->toContain('Unidad', 'Fardo', 'Caja');
@@ -68,7 +71,7 @@ it('convive con la cafetería sin pisarle ni un tipo ni una categoría', functio
     ksort($padresDespues);
     ksort($cafeteria['padres']);
 
-    expect(TipoProducto::count())->toBe($cafeteria['tipos'] + 4)
+    expect(TipoProducto::count())->toBe($cafeteria['tipos'] + 5)
         ->and(Categoria::count())->toBe($cafeteria['categorias'] + 12 + 38)
         ->and($padresDespues)->toBe($cafeteria['padres'])
         // La libra de la cafetería queda fraccionable: se parte, la venda quien la venda.

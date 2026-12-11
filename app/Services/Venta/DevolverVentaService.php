@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Models\Variante;
 use App\Models\Venta;
 use App\Models\VentaLinea;
+use App\Models\VentaLineaComponente;
 use App\Services\Credito\CreditoService;
 use App\Services\Inventario\KardexService;
 use App\Support\Cantidad;
@@ -195,7 +196,13 @@ final class DevolverVentaService
                 $conInventario = Negocio::actual()->usa('inventario');
 
                 if ($conInventario) {
-                    $variantes = Variante::query()->withTrashed()->findMany($lineasDeVenta->pluck('variante_id'))->all();
+                    // Lo que trajo cada caja surtida vuelve a su estante: se
+                    // bloquea junto con lo demás (6-dic-2026).
+                    $ids = $lineasDeVenta->pluck('variante_id')
+                        ->merge(VentaLineaComponente::query()->whereIn('venta_linea_id', $lineasDeVenta->keys())->pluck('variante_id'))
+                        ->unique();
+
+                    $variantes = Variante::query()->withTrashed()->findMany($ids)->all();
                     $this->kardex->bloquear($tienda, $variantes);
                 }
 
@@ -303,6 +310,12 @@ final class DevolverVentaService
      */
     private function alEstante(Tienda $tienda, Venta $venta, VentaLinea $linea, DevolucionLinea $devuelta, Devolucion $devolucion, User $usuario): string
     {
+        $componentes = $linea->componentes()->get();
+
+        if ($componentes->isNotEmpty()) {
+            return $this->surtidaAlEstante($tienda, $venta, $linea, $componentes->all(), $devuelta, $devolucion, $usuario);
+        }
+
         /** @var Variante $variante */
         $variante = Variante::query()->withTrashed()->findOrFail($linea->variante_id);
         $base = $variante->varianteDeExistencia();
@@ -334,5 +347,62 @@ final class DevolverVentaService
         );
 
         return $valor;
+    }
+
+    /**
+     * CAJA SURTIDA (6-dic-2026): vuelve a su estante cada producto que trajo,
+     * en proporción a las cajas devueltas y al costo con que SALIÓ (lo
+     * congelado en la línea, §8.4), aunque la caja haya cambiado de reparto.
+     *
+     * @param array<int, VentaLineaComponente> $componentes
+     */
+    private function surtidaAlEstante(Tienda $tienda, Venta $venta, VentaLinea $linea, array $componentes, DevolucionLinea $devuelta, Devolucion $devolucion, User $usuario): string
+    {
+        $total = '0';
+
+        foreach ($componentes as $componente) {
+            /** @var Variante $variante */
+            $variante = Variante::query()->withTrashed()->findOrFail($componente->variante_id);
+            $base = $variante->varianteDeExistencia();
+
+            if (! $base->controla_existencia) {
+                continue;
+            }
+
+            $cantidad = Dinero::redondear(
+                Dinero::dividir(Dinero::multiplicar($componente->cantidad, $devuelta->cantidad), $linea->cantidad),
+                Cantidad::ESCALA,
+            );
+
+            if (Dinero::comparar($cantidad, '0', Cantidad::ESCALA) <= 0) {
+                continue;
+            }
+
+            $valor = Dinero::redondear(Dinero::multiplicar($componente->costo_unitario, $cantidad));
+
+            $salidas = MovimientoInventario::query()
+                ->where('referencia_type', $venta->getMorphClass())
+                ->where('referencia_id', $venta->id)
+                ->where('tipo', TipoMovimiento::Venta->value)
+                ->where('variante_id', $base->id)
+                ->orderBy('id')
+                ->get();
+
+            $this->kardex->devolver(
+                $tienda,
+                $variante,
+                $cantidad,
+                $valor,
+                DiaDeCaja::hoy(),
+                $usuario,
+                $devolucion,
+                $salidas,
+                'Devolución '.$devolucion->numero.' de la venta '.$venta->numero.' ('.$linea->descripcion.')',
+            );
+
+            $total = Dinero::sumar($total, $valor);
+        }
+
+        return $total;
     }
 }

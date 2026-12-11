@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Entradas\Schemas;
 
+use App\Domain\Inventario\CostoDeEntrada;
 use App\Domain\ValueObjects\CodigoBarras;
 use App\Enums\EstadoEntrada;
 use App\Models\CodigoBarra;
@@ -16,14 +17,20 @@ use App\Models\Unidad;
 use App\Models\Variante;
 use App\Support\BuscarPorPalabras;
 use App\Support\Cantidad;
+use App\Support\CostoConIsv;
 use App\Support\Dinero;
+use App\Support\Mayusculas;
+use App\Support\Negocio;
+use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
@@ -56,6 +63,12 @@ use Illuminate\Support\HtmlString;
  * cuánto queda el costo promedio. Solo COSTO (5-dic-2026): el precio de venta
  * depende de la ganancia de cada presentación y se ve en Productos y en
  * Existencias. Al registrar, lo que tiene ganancia % actualiza su precio solo.
+ *
+ * ── Como viene en la factura (10-dic-2026) ───────────────────────────────
+ * El costo de cada uno con su ISV (si el negocio escribe así los costos), el
+ * descuento de la línea en lempiras, el flete de la factura y el total que
+ * dice el papel. Lo que se ve son lempiras de la factura; lo que entra al
+ * kardex lo calcula `CostoDeEntrada`, la misma cuenta que usa el registro.
  */
 class EntradaForm
 {
@@ -105,6 +118,7 @@ class EntradaForm
                         ->getOptionLabelUsing(fn (mixed $value): ?string => Proveedor::query()->whereKey($value)->value('nombre'))
                         ->createOptionForm([
                             TextInput::make('nombre')
+                                ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
                                 ->label('Nombre del proveedor')
                                 ->required()
                                 ->maxLength(150)
@@ -133,18 +147,42 @@ class EntradaForm
                         ->maxLength(60)
                         ->placeholder('000-001-01-00012345'),
 
+                    /*
+                     * 10-dic-2026: "el total de la factura para cuadrar". Se
+                     * compara con la suma de lo cargado, abajo de la tabla.
+                     */
+                    TextInput::make('total_factura')
+                        ->label('Total de la factura')
+                        ->numeric()
+                        ->minValue(0)
+                        ->prefix('L')
+                        ->placeholder('Opcional: para ver si cuadra')
+                        ->extraInputAttributes(['class' => 'text-right tabular-nums'])
+                        ->live(onBlur: true),
+
+                    TextInput::make('flete')
+                        ->label('Flete')
+                        ->numeric()
+                        ->minValue(0)
+                        ->prefix('L')
+                        ->placeholder('0.00')
+                        ->extraInputAttributes(['class' => 'text-right tabular-nums'])
+                        ->hintIcon('heroicon-o-information-circle', tooltip: 'Lo que costó traerla. Se reparte en el costo de cada línea según lo que vale.')
+                        ->live(onBlur: true),
+
                     // Una línea y no un cuadro de texto: casi nunca se usa, y
                     // cuando se usa es "faltó un fardo".
                     TextInput::make('notas')
                         ->label('Notas')
                         ->maxLength(1000)
-                        ->placeholder('Opcional')
-                        ->columnSpanFull(),
+                        ->placeholder('Opcional'),
                 ]),
 
             Section::make('Lo que llegó')
                 ->icon('heroicon-o-cube')
-                ->description('Costo sin ISV si recuperás crédito fiscal; si no, con ISV.')
+                ->description(fn (): string => Negocio::actual()->costoConIsv()
+                    ? 'El costo de cada uno como viene en la factura: con ISV si es gravado; si es exento, el costo. El descuento, en lempiras.'
+                    : 'Costo sin ISV si recuperás crédito fiscal; si no, con ISV. El descuento, en lempiras.')
                 ->columnSpanFull()
                 ->schema([
                     View::make('filament.resources.entradas.escaner'),
@@ -161,7 +199,8 @@ class EntradaForm
                             TableColumn::make('Producto')->alignment(Alignment::Start)->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
                             TableColumn::make('Cantidad')->width('7rem')->alignment(Alignment::End)->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
                             TableColumn::make('Costo c/u')->width('9.5rem')->alignment(Alignment::End)->markAsRequired()->verticalAlignment(VerticalAlignment::Start),
-                            TableColumn::make('Subtotal')->width('15rem')->alignment(Alignment::End)->verticalAlignment(VerticalAlignment::Start),
+                            TableColumn::make('Descuento')->width('8rem')->alignment(Alignment::End)->verticalAlignment(VerticalAlignment::Start),
+                            TableColumn::make('Importe')->width('15rem')->alignment(Alignment::End)->verticalAlignment(VerticalAlignment::Start),
                         ])
                         ->schema([
                             /*
@@ -176,7 +215,7 @@ class EntradaForm
                                     ->distinct()
                                     ->validationMessages(['distinct' => 'Ya está en otra línea: sumá la cantidad ahí.'])
                                     ->searchable()
-                                    ->getSearchResultsUsing(fn (string $search): array => self::buscar($search))
+                                    ->getSearchResultsUsing(fn (string $search): array => self::buscar($search, conSurtidas: false))
                                     ->getOptionLabelUsing(fn (mixed $value): ?string => is_numeric($value) ? self::etiquetaDe((int) $value) : null)
                                     ->placeholder('Nombre o código de barras')
                                     ->helperText(fn (Get $get): ?HtmlString => is_numeric($get('variante_id'))
@@ -223,13 +262,20 @@ class EntradaForm
                                 ->prefix('L')
                                 ->extraInputAttributes(['class' => 'text-right tabular-nums'])
                                 ->live(onBlur: true),
+                            // En lempiras, como viene impreso: «Ahorro L 260.00».
+                            TextInput::make('descuento')
+                                ->numeric()
+                                ->minValue(0)
+                                ->placeholder('0.00')
+                                ->extraInputAttributes(['class' => 'text-right tabular-nums'])
+                                ->rule(fn (Get $get): Closure => self::reglaDeDescuento($get))
+                                ->live(onBlur: true),
                             TextEntry::make('subtotal')
                                 ->hiddenLabel()
                                 ->html()
-                                ->state(fn (Get $get): HtmlString => self::celdaDeSubtotal(
-                                    $get('variante_id'),
-                                    $get('cantidad'),
-                                    $get('costo_unitario'),
+                                ->state(fn (Get $get, Component $component): HtmlString => self::celdaDeSubtotal(
+                                    $get,
+                                    self::claveDeLinea($component),
                                 )),
                         ]),
 
@@ -237,7 +283,17 @@ class EntradaForm
                         ->hiddenLabel()
                         ->html()
                         ->columnSpanFull()
-                        ->state(fn (Get $get): HtmlString => self::filaDeTotal($get('lineas'))),
+                        ->state(fn (Get $get): HtmlString => self::filaDeTotal($get)),
+
+                    // Que no cuadre no frena: se cargó lo identificado y lo
+                    // demás queda pendiente. Pero se dice, y se confirma.
+                    Checkbox::make('registrar_con_diferencia')
+                        ->label(fn (Get $get): string => 'Registrar igual: '.mb_lcfirst(self::textoDeDiferencia($get) ?? ''))
+                        ->accepted()
+                        ->validationMessages(['accepted' => 'La factura no cuadra con lo cargado: marcá esto para registrar igual.'])
+                        ->dehydrated(false)
+                        ->visible(fn (Get $get): bool => self::textoDeDiferencia($get) !== null)
+                        ->columnSpanFull(),
 
                     /*
                      * 5-dic-2026, DECISIÓN de Mauricio: "el precio de venta se
@@ -262,7 +318,7 @@ class EntradaForm
      *
      * @return array<int, string>
      */
-    public static function buscar(string $texto, int $limite = 20): array
+    public static function buscar(string $texto, int $limite = 20, bool $conSurtidas = true): array
     {
         $texto = trim($texto);
 
@@ -277,6 +333,9 @@ class EntradaForm
             ->join('productos', 'productos.id', '=', 'variantes.producto_id')
             ->where('variantes.activo', true)
             ->whereNull('productos.deleted_at')
+            // La caja surtida se abre con el escáner de arriba; en la línea
+            // a mano no, porque no tiene existencia propia (6-dic-2026).
+            ->when(! $conSurtidas, fn ($q) => $q->whereDoesntHave('componentes'))
             ->where(function ($q) use ($texto, $porCodigo): void {
                 // «frijoles», «jabon», «quintal frijol»: ver BuscarPorPalabras.
                 $q->where(function ($todas) use ($texto): void {
@@ -362,7 +421,7 @@ class EntradaForm
         }
 
         if (! $variante->varianteDeExistencia()->controla_existencia) {
-            $nombre .= ' — no lleva inventario';
+            $nombre .= $variante->esSurtida() ? ' — caja surtida: se abre en lo que trae' : ' — no lleva inventario';
         }
 
         return $nombre;
@@ -394,7 +453,7 @@ class EntradaForm
         $texto = 'Stock '.self::corta($unidad, $hoy['cantidad']);
 
         if (Dinero::comparar($hoy['costo'], '0') > 0) {
-            $texto .= ' · Costo prom. '.Dinero::formatear($hoy['costo']).'/'.self::abreviatura($unidad);
+            $texto .= ' · Costo prom. '.Dinero::formatear(self::comoEnFactura($variante, $hoy['costo'])).'/'.self::abreviatura($unidad);
         }
 
         return new HtmlString(e($texto));
@@ -416,37 +475,60 @@ class EntradaForm
     }
 
     /**
-     * El costo de la última compra de esta MISMA presentación, sin contar las
-     * entradas anuladas. Null si nunca se compró.
+     * El costo de la última compra de esta MISMA presentación, como se
+     * escribió de la factura, sin contar las entradas anuladas. Null si
+     * nunca se compró. Las de antes del 10-dic-2026 no guardaban el de la
+     * factura: ahí vale el que se escribió entonces.
      */
     public static function ultimoCosto(int $varianteId): ?string
     {
-        $costo = EntradaLinea::query()
+        $linea = EntradaLinea::query()
             ->join('entradas', 'entradas.id', '=', 'entrada_lineas.entrada_id')
             ->where('entrada_lineas.variante_id', $varianteId)
             ->where('entradas.estado', '!=', EstadoEntrada::Anulada->value)
             ->orderByDesc('entradas.fecha_operacion')
             ->orderByDesc('entradas.id')
-            ->value('entrada_lineas.costo_unitario');
+            ->first(['entrada_lineas.costo_factura', 'entrada_lineas.costo_unitario']);
 
-        return is_string($costo) ? Dinero::redondear($costo, 2) : null;
+        if (! $linea instanceof EntradaLinea) {
+            return null;
+        }
+
+        return Dinero::redondear($linea->costo_factura ?? $linea->costo_unitario, 2);
     }
 
     /**
-     * El subtotal y, debajo, el costo: lo que cuesta cada libra de esta
-     * compra y a cuánto queda el promedio ponderado con lo que ya había
+     * Un costo del inventario (sin ISV) como se escribe en la factura: con
+     * el ISV de la presentación si el negocio escribe así los costos. Para
+     * llenar la línea con el promedio de lo que ya hay.
+     */
+    public static function comoEnFactura(Variante|int $variante, mixed $costoSinIsv): string
+    {
+        $variante = $variante instanceof Variante ? $variante : self::cargar($variante);
+
+        return CostoConIsv::paraMostrar($costoSinIsv, $variante instanceof Variante ? $variante->tasa_isv : '0');
+    }
+
+    /**
+     * El importe de la línea (cantidad × costo − descuento) y, debajo, el
+     * costo: lo que cuesta cada libra de esta compra —con su parte del
+     * flete— y a cuánto queda el promedio ponderado con lo que ya había
      * (§8.3 #7): «L 18.00/lb → prom. L 16.47/lb». Ver la libra antes de
      * guardar ataja el error de dedo en el costo del quintal.
+     *
+     * Todo en lempiras de la factura: con ISV si así se escriben los costos.
      */
-    private static function celdaDeSubtotal(mixed $varianteId, mixed $cantidad, mixed $costo): HtmlString
+    private static function celdaDeSubtotal(Get $get, ?string $clave): HtmlString
     {
-        $subtotal = Dinero::formatear(Dinero::multiplicar($cantidad ?? 0, $costo ?? 0));
-        $variante = is_numeric($varianteId) ? self::cargar((int) $varianteId) : null;
+        $calculo = self::calculoDe((array) ($get('../../lineas') ?? []), $get('../../flete'));
+        $linea = $clave !== null ? ($calculo['lineas'][$clave] ?? null) : null;
+        $importe = $linea['importe'] ?? CostoDeEntrada::importe($get('cantidad') ?? 0, $get('costo_unitario') ?? 0, $get('descuento') ?? 0);
+        $variante = is_numeric($get('variante_id')) ? self::cargar((int) $get('variante_id')) : null;
 
         $html = '<div class="w-full space-y-1 text-right leading-tight">'
-            .'<div class="text-base font-semibold tabular-nums">'.e($subtotal).'</div>';
+            .'<div class="text-base font-semibold tabular-nums">'.e(Dinero::formatear($importe)).'</div>';
 
-        $detalle = $variante instanceof Variante ? self::detalleDeCosto($variante, $cantidad, $costo) : null;
+        $detalle = $variante instanceof Variante ? self::detalleDeCosto($variante, $get('cantidad'), $linea) : null;
 
         if ($detalle !== null) {
             $html .= '<div class="whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">'.e($detalle).'</div>';
@@ -456,10 +538,13 @@ class EntradaForm
     }
 
     /**
-     * «L 18.00/lb → prom. L 16.47/lb», «L 12.50/u», «→ prom. L 45.00/u» o
-     * «sin inventario». Null si no hay nada que agregar al subtotal.
+     * «+ flete L 35.92 · L 18.00/lb → prom. L 16.47/lb», «L 12.50/u»,
+     * «→ prom. L 45.00/u» o «sin inventario». Null si no hay nada que
+     * agregar al importe.
+     *
+     * @param array{importe: string, flete: string, costo_unitario: string, subtotal: string}|null $linea
      */
-    private static function detalleDeCosto(Variante $variante, mixed $cantidad, mixed $costo): ?string
+    private static function detalleDeCosto(Variante $variante, mixed $cantidad, ?array $linea): ?string
     {
         if (! $variante->varianteDeExistencia()->controla_existencia) {
             return 'sin inventario';
@@ -467,29 +552,124 @@ class EntradaForm
 
         $unidad = $variante->producto->unidad;
 
-        if (! $unidad instanceof Unidad || Dinero::comparar($costo ?? 0, '0') <= 0) {
+        if (! $unidad instanceof Unidad || $linea === null || Dinero::comparar($linea['costo_unitario'], '0') <= 0) {
             return null;
         }
 
         $abreviatura = self::abreviatura($unidad);
         $factor = $variante->variante_base_id !== null ? $variante->factor_base : '1';
-        $porUnidad = Dinero::dividir($costo, $factor);
+        $porUnidad = Dinero::dividir($linea['costo_unitario'], $factor);
         $entran = Dinero::multiplicar(Dinero::comparar($cantidad ?? 0, '0') > 0 ? $cantidad : '0', $factor);
         $promedio = self::costoDespuesDeEntrar($variante->varianteDeExistencia(), $entran, $porUnidad);
 
         $partes = [];
 
         // De un empaque se dice lo que sale cada libra: el costo del quintal
-        // no se compara de un vistazo con el de la libra.
-        if ($variante->variante_base_id !== null) {
-            $partes[] = Dinero::formatear($porUnidad).'/'.$abreviatura;
+        // no se compara de un vistazo con el de la libra. Con flete, siempre:
+        // el costo ya no es el de la factura.
+        if ($variante->variante_base_id !== null || Dinero::comparar($linea['flete'], '0') > 0) {
+            $partes[] = Dinero::formatear(self::comoEnFactura($variante, $porUnidad)).'/'.$abreviatura;
         }
 
         if (Dinero::redondear($promedio) !== Dinero::redondear($porUnidad)) {
-            $partes[] = 'prom. '.Dinero::formatear($promedio).'/'.$abreviatura;
+            $partes[] = 'prom. '.Dinero::formatear(self::comoEnFactura($variante, $promedio)).'/'.$abreviatura;
         }
 
-        return $partes === [] ? null : implode(' → ', $partes);
+        $texto = implode(' → ', $partes);
+
+        if (Dinero::comparar($linea['flete'], '0') > 0) {
+            $texto = '+ flete '.Dinero::formatear($linea['flete']).($texto !== '' ? ' · '.$texto : '');
+        }
+
+        return $texto === '' ? null : $texto;
+    }
+
+    /**
+     * La cuenta de toda la tabla, por clave de línea: la misma que hace el
+     * registro (`CostoDeEntrada`). Las líneas sin producto cuentan con ISV
+     * cero y cantidad cero.
+     *
+     * @param array<int|string, mixed> $lineas
+     *
+     * @return array{lineas: array<string, array{importe: string, flete: string, costo_unitario: string, subtotal: string}>, importe: string}
+     */
+    public static function calculoDe(array $lineas, mixed $flete): array
+    {
+        $claves = [];
+        $datos = [];
+
+        foreach ($lineas as $clave => $linea) {
+            if (! is_array($linea)) {
+                continue;
+            }
+
+            $variante = is_numeric($linea['variante_id'] ?? null) ? self::cargar((int) $linea['variante_id']) : null;
+            $claves[] = (string) $clave;
+            $datos[] = [
+                'cantidad'  => is_numeric($linea['cantidad'] ?? null) ? (string) $linea['cantidad'] : '0',
+                'costo'     => is_numeric($linea['costo_unitario'] ?? null) ? (string) $linea['costo_unitario'] : '0',
+                'descuento' => is_numeric($linea['descuento'] ?? null) ? (string) $linea['descuento'] : '0',
+                'tasa'      => $variante instanceof Variante ? (string) $variante->tasa_isv : '0',
+            ];
+        }
+
+        $calculo = CostoDeEntrada::calcular($datos, is_numeric($flete) ? (string) $flete : '0', Negocio::actual()->costoConIsv());
+
+        return [
+            'lineas'  => array_combine($claves, $calculo['lineas']),
+            'importe' => $calculo['importe'],
+        ];
+    }
+
+    /**
+     * La clave de la línea del repetidor en que está la celda: el último
+     * pedazo de la ruta de su estado («data.lineas.{clave}»).
+     */
+    private static function claveDeLinea(Component $component): ?string
+    {
+        $ruta = $component->getContainer()->getStatePath();
+
+        return $ruta !== '' ? (string) str($ruta)->afterLast('.') : null;
+    }
+
+    /**
+     * El descuento no pasa de lo que vale la línea.
+     */
+    private static function reglaDeDescuento(Get $get): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+            if (! is_numeric($value)) {
+                return;
+            }
+
+            $bruto = Dinero::redondear(Dinero::multiplicar($get('cantidad') ?? 0, $get('costo_unitario') ?? 0));
+
+            if (Dinero::comparar($value, $bruto) > 0) {
+                $fail('El descuento pasa de lo que vale la línea ('.Dinero::formatear($bruto).').');
+            }
+        };
+    }
+
+    /**
+     * «Faltan L 3,919.55 por cargar» o «Cargaste L 12.00 de más». Null si no
+     * se escribió el total de la factura o si cuadra.
+     */
+    public static function textoDeDiferencia(Get $get): ?string
+    {
+        $factura = $get('total_factura');
+
+        if (! is_numeric($factura)) {
+            return null;
+        }
+
+        $cargado = self::calculoDe((array) ($get('lineas') ?? []), $get('flete'))['importe'];
+        $diferencia = Dinero::redondear(Dinero::restar($factura, $cargado));
+
+        return match (Dinero::comparar($diferencia, '0')) {
+            0       => null,
+            1       => 'Faltan '.Dinero::formatear($diferencia).' por cargar',
+            default => 'Cargaste '.Dinero::formatear(Dinero::restar('0', $diferencia)).' de más',
+        };
     }
 
     /**
@@ -517,24 +697,46 @@ class EntradaForm
         return Dinero::dividir($valor, Dinero::sumar($fila->cantidad, $entran));
     }
 
-    private static function filaDeTotal(mixed $lineas): HtmlString
+    /**
+     * Abajo de la tabla: lo cargado, el flete y, si se escribió el total de
+     * la factura, si cuadra (10-dic-2026).
+     */
+    private static function filaDeTotal(Get $get): HtmlString
     {
+        $lineas = (array) ($get('lineas') ?? []);
         $productos = 0;
 
-        foreach (is_array($lineas) ? $lineas : [] as $linea) {
+        foreach ($lineas as $linea) {
             if (is_array($linea) && is_numeric($linea['variante_id'] ?? null)) {
                 $productos++;
             }
         }
 
         $cuantos = $productos === 1 ? '1 producto' : $productos.' productos';
+        $cargado = self::calculoDe($lineas, $get('flete'))['importe'];
+        $fila = static fn (string $etiqueta, string $valor, string $clase = 'text-gray-950 dark:text-white'): string => '<div class="flex items-baseline justify-end gap-4">'
+            .'<span class="text-sm text-gray-500 dark:text-gray-400">'.$etiqueta.'</span>'
+            .'<span class="w-36 text-right font-semibold tabular-nums '.$clase.'">'.$valor.'</span></div>';
 
-        return new HtmlString(
-            '<div class="flex w-full flex-wrap items-baseline justify-end gap-x-4 gap-y-1 border-t border-gray-200 pt-4 dark:border-white/10">'
-            .'<span class="text-sm text-gray-500 dark:text-gray-400">'.e($cuantos).' · Total de la entrada</span>'
-            .'<span class="text-2xl font-bold tabular-nums text-primary-600 dark:text-primary-400">'.e(self::total($lineas)).'</span>'
-            .'</div>'
-        );
+        $html = '<div class="w-full space-y-1.5 border-t border-gray-200 pt-4 dark:border-white/10">'
+            .'<div class="flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">'
+            .'<span class="text-sm text-gray-500 dark:text-gray-400">'.e($cuantos).' · Total cargado</span>'
+            .'<span class="w-36 text-right text-2xl font-bold tabular-nums text-primary-600 dark:text-primary-400">'.e(Dinero::formatear($cargado)).'</span>'
+            .'</div>';
+
+        if (is_numeric($get('flete')) && Dinero::comparar($get('flete'), '0') > 0) {
+            $html .= $fila('Flete · repartido en el costo', e(Dinero::formatear($get('flete'))));
+        }
+
+        if (is_numeric($get('total_factura'))) {
+            $html .= $fila('La factura dice', e(Dinero::formatear($get('total_factura'))));
+            $diferencia = self::textoDeDiferencia($get);
+            $html .= $diferencia === null
+                ? '<div class="text-right text-sm font-semibold text-success-600 dark:text-success-400">✓ Cuadra con la factura</div>'
+                : '<div class="text-right text-sm font-semibold text-warning-600 dark:text-warning-400">⚠ '.e($diferencia).'</div>';
+        }
+
+        return new HtmlString($html.'</div>');
     }
 
     // ── Apoyo ─────────────────────────────────────────────────────────────
@@ -591,19 +793,6 @@ class EntradaForm
         return $fila instanceof Existencia
             ? ['cantidad' => (string) $fila->cantidad, 'costo' => (string) $fila->costo_promedio]
             : ['cantidad' => '0', 'costo' => '0'];
-    }
-
-    private static function total(mixed $lineas): string
-    {
-        $total = Dinero::n(0);
-
-        foreach (is_array($lineas) ? $lineas : [] as $linea) {
-            if (is_array($linea)) {
-                $total = Dinero::sumar($total, Dinero::multiplicar($linea['cantidad'] ?? 0, $linea['costo_unitario'] ?? 0));
-            }
-        }
-
-        return Dinero::formatear($total);
     }
 
     /**

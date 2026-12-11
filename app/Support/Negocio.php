@@ -149,6 +149,44 @@ final class Negocio
     }
 
     /**
+     * El tipo de producto con que nace un producto nuevo (su slug), o null
+     * para que se elija (6-dic-2026).
+     */
+    public function tipoPorDefecto(): ?string
+    {
+        $slug = $this->definicion['tipo_por_defecto'] ?? null;
+
+        return is_string($slug) && $slug !== '' ? $slug : null;
+    }
+
+    /**
+     * Cómo se cierra un precio que calcula el sistema: a qué múltiplo
+     * (`paso`) y hacia dónde (`arriba` o al más `cercano`). Sin configurar,
+     * hacia arriba a L 0.50 (6-dic-2026).
+     *
+     * @return array{paso: string, modo: 'arriba'|'cercano'}
+     */
+    public function redondeoDePrecio(): array
+    {
+        $redondeo = $this->definicion['redondeo_precio'] ?? [];
+        $paso = is_array($redondeo) && is_numeric($redondeo['paso'] ?? null) ? (string) $redondeo['paso'] : '0.50';
+        $modo = is_array($redondeo) && ($redondeo['modo'] ?? null) === 'cercano' ? 'cercano' : 'arriba';
+
+        return ['paso' => $paso, 'modo' => $modo];
+    }
+
+    /**
+     * ¿El costo se escribe como viene en la factura, con el ISV adentro si es
+     * gravado? (10-dic-2026). El sistema lo guarda sin ISV: el sugerido y el
+     * margen trabajan sobre el costo sin impuesto. Sin configurar, no: el
+     * costo se escribe ya sin ISV.
+     */
+    public function costoConIsv(): bool
+    {
+        return ($this->definicion['costo_con_isv'] ?? false) === true;
+    }
+
+    /**
      * ¿Este negocio usa el módulo? (`inventario`, `gastos`, `modificadores`)
      */
     public function usa(string $modulo): bool

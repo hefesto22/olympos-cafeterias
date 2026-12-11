@@ -102,6 +102,13 @@ return [
             // C1 (15-ago-2026): el menú no lleva existencias.
             'controla_existencia' => false,
 
+            /*
+             * Cómo se cierra el precio que CALCULA el sistema (sugerido, por
+             * ganancia). La cafetería: hacia arriba a L 0.50, lo que se puede
+             * dar de vuelto sin monedas de 5 y 10 centavos.
+             */
+            'redondeo_precio' => ['paso' => '0.50', 'modo' => 'arriba'],
+
             'modulos' => [
                 'modificadores' => true,
                 'inventario'    => false,
@@ -151,10 +158,39 @@ return [
 
                 // 13-oct-2026: "factura con CAI o solo recibo", venta por venta.
                 'factura_a_pedido' => true,
+
+                // 6-dic-2026: "que todo sea en mayúsculas, menos los códigos
+                // de barras". Productos, sabores, categorías, marcas,
+                // proveedores y clientes.
+                'mayusculas' => true,
             ],
 
             // 13-oct-2026: la abarrotería sí lleva existencias, por entradas.
             'controla_existencia' => true,
+
+            /*
+             * 6-dic-2026: el producto nuevo ya nace como abarrote, con sus
+             * sabores y presentaciones a la vista: casi todo en un súper se
+             * vende por unidad, caja o fardo. Se cambia si es otra cosa.
+             */
+            'tipo_por_defecto' => 'abarrote',
+
+            /*
+             * 6-dic-2026: "los precios de venta siempre cerrados al lempira
+             * más cercano": .50 o más sube, .49 o menos baja (138.50 → 139;
+             * 138.49 → 138). Solo el precio que calcula el sistema; el que la
+             * dueña escribe a mano queda como lo escribió.
+             */
+            'redondeo_precio' => ['paso' => '1.00', 'modo' => 'cercano'],
+
+            /*
+             * 6 y 10-dic-2026: "los costos que coloque siempre los colocarán
+             * con ISV si es gravado; si es exento, solo el costo". Las
+             * facturas del súper traen el precio con el ISV adentro. Se
+             * escribe así y se guarda dividido entre (1 + tasa), para que el
+             * sugerido no le sume el 15 % dos veces y el margen cuadre.
+             */
+            'costo_con_isv' => true,
 
             'modulos' => [
                 'modificadores' => false,
