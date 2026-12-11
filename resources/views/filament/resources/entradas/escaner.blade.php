@@ -12,7 +12,9 @@
     «¿Qué traía la caja?» con lo más probable puesto (la de vainilla, todo
     vainilla; la surtida, su reparto). Un botón deja todo de un sabor o en
     partes iguales; Enter agrega una línea por sabor. Tiene que sumar lo que
-    traen las cajas.
+    traen las cajas. El costo de cada caja (11-dic-2026) viene con lo de hoy
+    y seleccionado: se escribe el de la factura y se reparte parejo por
+    unidad, al centavo (RepartoDeCombo::parejo).
 
     EL COMBO (11-dic-2026): al escanearlo se abre «¿Cuánto costó cada
     combo?» con lo que trae y a cuánto se vende cada uno suelto. El costo se
@@ -104,7 +106,8 @@
             this.opciones = [];
             this.$refs.campo.value = '';
             this.caja = { ...caja, cajasAntes: caja.cajas };
-            setTimeout(() => this.$refs.confirmar?.focus(), 60);
+            {{-- Al costo, seleccionado: se escribe el de la factura y Enter agrega. --}}
+            setTimeout(() => { this.$refs.costoCaja?.focus(); this.$refs.costoCaja?.select(); }, 60);
         },
 
         totalCaja() { return (this.caja?.trae ?? 0) * Math.max(1, parseInt(this.caja?.cajas) || 1) },
@@ -115,7 +118,10 @@
 
         resumenCaja() {
             const falta = this.totalCaja() - this.sumaCaja();
-            if (falta === 0) return `✓ ${this.totalCaja()} en total`;
+            {{-- Solo para leer de reojo: el reparto al centavo lo hace el servidor. --}}
+            const costo = parseFloat(this.caja?.costo);
+            const cadaUna = costo > 0 && this.caja.trae > 0 ? ` · L ${(costo / this.caja.trae).toFixed(2)} c/u` : '';
+            if (falta === 0) return `✓ ${this.totalCaja()} en total${cadaUna}`;
             return falta > 0 ? `Faltan ${falta} de ${this.totalCaja()}` : `Sobran ${-falta}: las cajas traen ${this.totalCaja()}`;
         },
 
@@ -144,7 +150,7 @@
             this.caja.sabores.forEach(s => { mapa[s.id] = parseInt(s.cantidad) || 0 });
             this.ocupado = true;
             try {
-                const r = await $wire.recibirCaja(this.caja.id, this.caja.cajas, mapa);
+                const r = await $wire.recibirCaja(this.caja.id, this.caja.cajas, mapa, this.caja.costo);
                 this.mostrar(r);
             } finally { this.ocupado = false; if (this.caja === null) this.foco(); }
         },
@@ -365,18 +371,41 @@
                     <p class="text-sm text-gray-600 dark:text-gray-400" x-text="caja.titulo"></p>
                 </div>
 
-                <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
-                    Cajas
-                    <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        x-model="caja.cajas"
-                        x-on:input="reescalar()"
-                        x-on:keydown.enter.prevent.stop="confirmarCaja()"
-                        class="w-20 rounded-lg border border-gray-300 bg-white py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
-                    />
-                </label>
+                <div class="flex flex-wrap items-end gap-4">
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Cajas</span>
+                        <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            x-model="caja.cajas"
+                            x-on:input="reescalar()"
+                            x-on:keydown.enter.prevent.stop="confirmarCaja()"
+                            class="mt-1 block w-24 rounded-lg border border-gray-300 bg-white py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+
+                    {{-- Lo que dice la factura por caja: se reparte parejo entre lo que trae. --}}
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">
+                            Costo de cada caja
+                            <span class="text-gray-500 dark:text-gray-400" x-text="caja.isv ? '· ' + caja.isv : ''"></span>
+                        </span>
+                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/20 dark:border-white/10 dark:bg-white/5">
+                            <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                            <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                x-ref="costoCaja"
+                                x-model="caja.costo"
+                                x-on:keydown.enter.prevent.stop="confirmarCaja()"
+                                placeholder="Como en la factura"
+                                class="block w-40 border-0 bg-transparent py-1.5 text-end text-sm tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                            />
+                        </span>
+                    </label>
+                </div>
             </div>
 
             <div class="mt-3 flex flex-wrap gap-2">

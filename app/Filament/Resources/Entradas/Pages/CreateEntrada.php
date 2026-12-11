@@ -28,6 +28,7 @@ use App\Services\Inventario\RegistrarEntradaService;
 use App\Support\Cantidad;
 use App\Support\CostoConIsv;
 use App\Support\Dinero;
+use App\Support\Negocio;
 use App\Support\NumeroEscrito;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -706,12 +707,29 @@ class CreateEntrada extends CreateRecord
             ? 'Caja surtida'
             : Str::after((string) $caja->nombre_variante, ' · ');
 
+        // Lo que cuesta hoy una caja, como en la factura: el punto de partida
+        // para escribir el de esta compra (11-dic-2026).
+        $costos = app(SurtidoService::class)->costosVigentes(array_keys($porCaja));
+        $hoy = '0';
+
+        foreach ($porCaja as $id => $cuantas) {
+            $hoy = Dinero::sumar($hoy, Dinero::multiplicar((string) $cuantas, EntradaForm::comoEnFactura($id, $costos[$id] ?? '0')));
+        }
+
+        $isv = match (true) {
+            ! Negocio::actual()->costoConIsv()         => '',
+            Dinero::comparar($caja->tasa_isv, '0') > 0 => 'con ISV',
+            default                                    => 'exento',
+        };
+
         return [
             'estado' => 'caja',
             'caja'   => [
                 'id'      => $caja->id,
                 'titulo'  => "{$nombre} · {$presentacion} de {$trae}",
                 'trae'    => $trae,
+                'costo'   => Dinero::comparar($hoy, '0') > 0 ? Dinero::redondear($hoy) : '',
+                'isv'     => $isv,
                 'cajas'   => max(1, (int) $cajas),
                 'sabores' => array_map(static fn (array $sabor): array => [
                     ...$sabor,
@@ -723,14 +741,18 @@ class CreateEntrada extends CreateRecord
 
     /**
      * Lo que se marcó en «¿Qué traía la caja?»: una línea por sabor, en
-     * unidades, con su costo de siempre. Tiene que sumar lo que traen las
-     * cajas: 2 cajas de 24 son 48, ni una más ni una menos.
+     * unidades. Tiene que sumar lo que traen las cajas: 2 cajas de 24 son
+     * 48, ni una más ni una menos.
+     *
+     * El costo de cada caja, como en la factura (con ISV si es gravado), se
+     * reparte parejo por unidad (`RepartoDeCombo::parejo`). Vacío, cada sabor
+     * entra con su costo de siempre, como antes del 11-dic-2026.
      *
      * @param array<int|string, mixed> $porSabor [unidad del sabor => cuántas]
      *
      * @return array{estado: string, mensaje?: string}
      */
-    public function recibirCaja(int $cajaId, mixed $cajas, array $porSabor): array
+    public function recibirCaja(int $cajaId, mixed $cajas, array $porSabor, mixed $costo = null): array
     {
         $caja = Variante::query()->with('producto:id,nombre')->find($cajaId);
 
@@ -765,12 +787,25 @@ class CreateEntrada extends CreateRecord
             return ['estado' => 'error', 'mensaje' => "Las cajas traen {$total} y marcaste {$suma}: revisá los sabores."];
         }
 
+        $escrito = is_scalar($costo) ? trim((string) $costo) : '';
+        $porCaja = $escrito === '' ? null : NumeroEscrito::leer($escrito);
+
+        if ($escrito !== '' && $porCaja === null) {
+            return ['estado' => 'error', 'mensaje' => 'El costo de la caja va en lempiras, sin signo menos. Ejemplo: 258.00'];
+        }
+
+        $repartido = $porCaja !== null ? RepartoDeCombo::parejo(Dinero::multiplicar($porCaja, (string) (int) $cajas), $cantidades) : [];
         $costos = app(SurtidoService::class)->costosVigentes(array_keys($cantidades));
         $detalle = [];
 
         foreach ($cantidades as $id => $cantidad) {
-            $costo = $costos[$id] ?? null;
-            $resultado = $this->agregarLinea($id, (string) $cantidad, $costo !== null && Dinero::comparar($costo, '0') > 0 ? Dinero::redondear(EntradaForm::comoEnFactura($id, $costo), 2) : null);
+            $vigente = $costos[$id] ?? null;
+            $resultado = $this->agregarLinea(
+                $id,
+                (string) $cantidad,
+                $vigente !== null && Dinero::comparar($vigente, '0') > 0 ? Dinero::redondear(EntradaForm::comoEnFactura($id, $vigente), 2) : null,
+                $repartido[$id] ?? null,
+            );
 
             if ($resultado['estado'] !== 'agregado') {
                 return $resultado;
@@ -780,8 +815,12 @@ class CreateEntrada extends CreateRecord
         }
 
         $cuantas = (int) $cajas === 1 ? '1 caja' : "{$cajas} cajas";
+        $trae = (int) ($abierta['caja']['trae'] ?? 0);
+        $aCuanto = $porCaja !== null && $trae > 0
+            ? ' A '.Dinero::formatear($porCaja).' la caja: '.Dinero::formatear(Dinero::dividir($porCaja, (string) $trae)).' c/u.'
+            : '';
 
-        return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantas} de {$caja->producto->nombre}: ".implode(' · ', $detalle).'.'];
+        return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantas} de {$caja->producto->nombre}: ".implode(' · ', $detalle).'.'.$aCuanto];
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Domain\Exceptions\CatalogoException;
 use App\Domain\Exceptions\InventarioException;
+use App\Domain\Inventario\CostoDeEntrada;
 use App\Domain\Inventario\LineaDeEntrada;
 use App\Domain\Venta\LineaDeVenta;
 use App\Domain\Venta\PagoDeVenta;
@@ -892,6 +893,94 @@ it('lo que se marca entra por sabor: 2 cajas, solo vainilla y fresa', function (
     $otro = csSabor('Coco', '7420000000042', hay: '0');
     $pantalla->call('recibirCaja', $caja->id, '1', [$otro->id => 24])
         ->assertReturned(fn (array $r): bool => $r['estado'] === 'error');
+});
+
+// ── El costo de la caja (11-dic-2026) ────────────────────────────────────
+//
+// "No deja colocar costo de la caja… costo con ISV": la factura dice lo que
+// costó la caja, no cada malteada. Se escribe ese y se reparte parejo.
+
+it('GOLDEN · el costo de la caja se reparte parejo entre los sabores y la entrada da lo de la factura', function (): void {
+    $producto = csMalteadaGuardada();
+    $vainilla = csVariante($producto, 'Vainilla · Unidad');
+    $chocolate = csVariante($producto, 'Chocolate · Unidad');
+    $fresa = csVariante($producto, 'Fresa · Unidad');
+    $caja = csVariante($producto, 'Caja surtida');
+
+    // 260 ÷ 24 = 10.8333…: cada sabor a 2 decimales (86.67) y el centavo de
+    // más se le quita al primero, para que las tres líneas den L 260.00.
+    $pantalla = Livewire::test(CreateEntrada::class)
+        ->call('recibirCaja', $caja->id, '1', [$vainilla->id => 8, $chocolate->id => 8, $fresa->id => 8], '260')
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'agregado'
+            && $r['mensaje'] === '✓ 1 caja de Malteada Lala 250 ml: 8 Vainilla · 8 Chocolate · 8 Fresa. A L 260.00 la caja: L 10.83 c/u.');
+
+    /** @var array<string, array{variante_id: int, cantidad: string, costo_unitario: string}> $lineas */
+    $lineas = $pantalla->get('data.lineas');
+    $importes = collect($lineas)->map(fn (array $l): string => CostoDeEntrada::importe($l['cantidad'], $l['costo_unitario'], '0'))->values()->all();
+
+    expect(collect($lineas)->pluck('costo_unitario', 'variante_id')->all())
+        ->toBe([$vainilla->id => '10.8325', $chocolate->id => '10.8338', $fresa->id => '10.8338'])
+        ->and($importes)->toBe(['86.66', '86.67', '86.67'])
+        ->and(Dinero::redondear(Dinero::sumar('0', ...$importes)))->toBe('260.00');
+});
+
+it('dos cajas de dos sabores a L 258 cada una: L 10.75 cada malteada, y el costo malo no agrega nada', function (): void {
+    $producto = csMalteadaGuardada();
+    $vainilla = csVariante($producto, 'Vainilla · Unidad');
+    $fresa = csVariante($producto, 'Fresa · Unidad');
+    $caja = csVariante($producto, 'Caja surtida');
+
+    $pantalla = Livewire::test(CreateEntrada::class)
+        ->call('recibirCaja', $caja->id, '1', [$vainilla->id => 24], '-5')
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'error'
+            && $r['mensaje'] === 'El costo de la caja va en lempiras, sin signo menos. Ejemplo: 258.00')
+        ->assertSet('data.lineas', fn (mixed $lineas): bool => collect((array) $lineas)->filter(fn ($l) => filled($l['variante_id'] ?? null))->isEmpty());
+
+    $pantalla->call('recibirCaja', $caja->id, '2', [$vainilla->id => 24, $fresa->id => 24], '258.00')
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'agregado'
+            && str_ends_with($r['mensaje'], 'A L 258.00 la caja: L 10.75 c/u.'));
+
+    /** @var array<string, array<string, mixed>> $lineas */
+    $lineas = $pantalla->get('data.lineas');
+
+    expect(collect($lineas)->pluck('costo_unitario', 'variante_id')->all())->toBe([$vainilla->id => '10.75', $fresa->id => '10.75']);
+});
+
+it('la caja abre con lo que cuesta hoy, como se escribe en la factura: con ISV o exento', function (): void {
+    $producto = csMalteadaGuardada();
+    $caja = csVariante($producto, 'Caja surtida');
+
+    // En el súper el costo se escribe con ISV (10-dic-2026). L 10 sin ISV
+    // al 15 % son L 11.50 en la factura: la caja de 24, L 276.00.
+    config(['pos.negocios.abarroteria.costo_con_isv' => true]);
+    Variante::query()->where('producto_id', $producto->id)->update(['tasa_isv' => '0.1500']);
+    Variante::query()->whereIn('id', [
+        csVariante($producto, 'Vainilla · Unidad')->id,
+        csVariante($producto, 'Chocolate · Unidad')->id,
+        csVariante($producto, 'Fresa · Unidad')->id,
+    ])->update(['costo' => '10.0000']);
+
+    Livewire::test(CreateEntrada::class)
+        ->call('agregarPorTexto', csCodigoCaja())
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'caja'
+            && $r['caja']['costo'] === '276.00'
+            && $r['caja']['isv'] === 'con ISV');
+
+    // La de 276 con ISV entra a L 11.50 cada una, como en la factura.
+    $lineas = Livewire::test(CreateEntrada::class)
+        ->call('recibirCaja', $caja->id, '1', [
+            csVariante($producto, 'Vainilla · Unidad')->id => 24,
+        ], '276')
+        ->get('data.lineas');
+
+    expect(collect((array) $lineas)->pluck('costo_unitario')->filter()->values()->all())->toBe(['11.50']);
+
+    // Exento: se avisa que va sin ISV.
+    Variante::query()->whereKey($caja->id)->update(['tasa_isv' => '0.0000']);
+
+    Livewire::test(CreateEntrada::class)
+        ->call('agregarPorTexto', csCodigoCaja())
+        ->assertReturned(fn (array $r): bool => $r['caja']['isv'] === 'exento');
 });
 
 // ── Los cuatro pasos y «otro tamaño» (6-dic-2026, diseño aprobado) ───────

@@ -89,4 +89,32 @@ final class RepartoDeCombo
 
         return ['costos' => $costos, 'partes' => $porProducto, 'por_igual' => $porIgual];
     }
+
+    /**
+     * LA CAJA DE UN PRODUCTO CON SABORES (11-dic-2026). Mauricio: "no deja
+     * colocar costo de la caja… costo con ISV". La factura dice lo que costó
+     * la caja; adentro son 24 malteadas iguales, sea el sabor que sea: el
+     * costo va parejo por unidad, no según el precio.
+     *
+     *   Caja de 24 a L 260 → 8 · 8 · 8 → L 86.66 + L 86.67 + L 86.67
+     *
+     * Cada sabor a 2 decimales y el centavo que sobra al que más trae (el
+     * mismo `repartir`): así la suma de las líneas da lo de la factura al
+     * centavo, aunque 260 ÷ 24 no sea exacto.
+     *
+     * @param string $costo Lo que costaron TODAS las cajas juntas
+     * @param array<int, int|string> $cantidades [unidad del sabor => cuántas]
+     *
+     * @return array<int, string> El costo de cada unidad de cada sabor, a 4
+     */
+    public static function parejo(string $costo, array $cantidades): array
+    {
+        $partes = [];
+
+        foreach ($cantidades as $varianteId => $cantidad) {
+            $partes[] = ['variante_id' => $varianteId, 'cantidad' => (string) $cantidad, 'peso' => '1'];
+        }
+
+        return $partes === [] ? [] : self::repartir($costo, $partes)['costos'];
+    }
 }
