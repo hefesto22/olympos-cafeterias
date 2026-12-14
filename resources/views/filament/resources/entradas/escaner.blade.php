@@ -172,12 +172,48 @@
             if (this.combo === null || this.ocupado) return;
             this.ocupado = true;
             try {
-                const r = await $wire.recibirCombo(this.combo.id, this.combo.combos, this.combo.costo);
+                const aMano = this.combo.partes.some((p) => p.manual)
+                    ? Object.fromEntries(this.combo.partes.map((p, i) => [p.id, this.costoDeParte(i)]))
+                    : null;
+                const r = await $wire.recibirCombo(this.combo.id, this.combo.combos, this.combo.costo, aMano);
                 this.mostrar(r);
             } finally { this.ocupado = false; if (this.combo === null) this.foco(); }
         },
 
         cancelarCombo() { this.combo = null; this.aviso = ''; this.foco(); },
+
+        {{-- Lo que le toca a cada uno del costo del combo, mientras se escribe
+             (14-dic-2026): según el precio de cada uno suelto, como en el
+             servidor. Lo que se escribe a mano manda. --}}
+        repartoVivo() {
+            const costo = parseFloat(this.combo?.costo);
+            if (!this.combo || isNaN(costo) || costo < 0) return [];
+            const partes = this.combo.partes;
+            const igual = partes.some((p) => !(parseFloat(p.peso) > 0));
+            const valores = partes.map((p) => (parseFloat(p.n) || 0) * (igual ? 1 : parseFloat(p.peso)));
+            const suma = valores.reduce((a, b) => a + b, 0);
+            const montos = valores.map((v) => suma > 0 ? Math.round(costo * v / suma * 100) / 100 : 0);
+            const resto = Math.round((costo - montos.reduce((a, b) => a + b, 0)) * 100) / 100;
+            const mayor = montos.indexOf(Math.max(...montos));
+            if (mayor >= 0) montos[mayor] = Math.round((montos[mayor] + resto) * 100) / 100;
+            return montos.map((m, i) => (parseFloat(partes[i].n) > 0 ? m / parseFloat(partes[i].n) : 0));
+        },
+
+        costoDeParte(i) {
+            const parte = this.combo.partes[i];
+            if (parte.manual) return parte.costo;
+            const vivo = this.repartoVivo()[i];
+            return vivo === undefined ? '' : vivo.toFixed(2);
+        },
+
+        sumaDePartes() {
+            return this.combo.partes.reduce((a, p, i) => a + (parseFloat(this.costoDeParte(i)) || 0) * (parseFloat(p.n) || 0), 0);
+        },
+
+        cuadraElCombo() {
+            const costo = parseFloat(this.combo?.costo);
+            return isNaN(costo) || Math.abs(this.sumaDePartes() - costo) < 0.005;
+        },
 
         {{-- El fardo que se reconoce por su código de 14 dígitos (14-dic-2026). --}}
         abrirEmpaque(e) {
@@ -569,15 +605,36 @@
                 </label>
             </div>
 
-            <ul class="mt-3 space-y-1 text-sm text-gray-700 dark:text-gray-200">
+            <ul class="mt-3 space-y-2 text-sm text-gray-700 dark:text-gray-200">
                 <template x-for="(parte, i) in combo.partes" :key="i">
-                    <li class="flex flex-wrap gap-x-2">
+                    <li class="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span class="font-medium tabular-nums" x-text="parte.cantidad"></span>
                         <span x-text="parte.nombre"></span>
                         <span class="text-gray-500 dark:text-gray-400" x-text="(parte.precio ? '· se vende a ' + parte.precio : '· sin precio todavía') + (parte.isv ? ' · ' + parte.isv : '')"></span>
+                        <span class="ml-auto flex items-center gap-2">
+                            <span class="text-gray-500 dark:text-gray-400">sale a</span>
+                            <span class="flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 dark:border-white/10 dark:bg-white/5">
+                                <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    x-bind:value="costoDeParte(i)"
+                                    x-on:input="parte.costo = $event.target.value; parte.manual = true"
+                                    x-on:keydown.enter.prevent.stop="confirmarCombo()"
+                                    class="block w-28 border-0 bg-transparent py-1 text-end text-sm tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                                />
+                            </span>
+                            <span class="text-gray-500 dark:text-gray-400">c/u</span>
+                        </span>
                     </li>
                 </template>
             </ul>
+
+            <p class="mt-2 text-sm" x-show="combo.costo !== '' && !cuadraElCombo()">
+                <span class="font-medium text-danger-600 dark:text-danger-400" x-text="'Lo de cada uno suma L ' + sumaDePartes().toFixed(2) + ' y el combo costó L ' + parseFloat(combo.costo).toFixed(2) + '. Tiene que dar lo mismo.'"></span>
+                <button type="button" class="ml-auto font-semibold text-primary-600 hover:underline dark:text-primary-400" x-on:click="combo.partes.forEach((p) => { p.manual = false; p.costo = '' })">Volver a repartir solo</button>
+            </p>
 
             <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <p
@@ -585,7 +642,7 @@
                     x-bind:class="combo.por_igual ? 'font-medium text-warning-700 dark:text-warning-400' : 'text-gray-600 dark:text-gray-400'"
                     x-text="combo.por_igual
                         ? 'Alguno no tiene precio ni costo: el costo se reparte por igual y la ganancia le pone el precio al registrar.'
-                        : 'El costo se reparte según el precio de cada uno suelto.'"
+                        : 'El costo se reparte según el precio de cada uno suelto. Si querés otra cuenta, cambiá lo de cada uno: tiene que sumar lo del combo.'"
                 ></p>
 
                 <div class="flex gap-2">

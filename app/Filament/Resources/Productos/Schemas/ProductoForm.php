@@ -2525,6 +2525,8 @@ class ProductoForm
                 ->options(self::OPCIONES_ISV)
                 ->grouped()
                 ->default(fn (): string => self::tasaGeneral())
+                // El combo toma el de lo que trae; solo se elige si mezcla.
+                ->disabled(fn (Get $get): bool => (bool) $get('es_surtido') && self::tasaDeLoQueTrae((array) ($get('componentes') ?? [])) !== null)
                 ->dehydrated(false)
                 ->live()
                 ->afterStateUpdated(function (Get $get, Set $set, mixed $state): void {
@@ -2534,7 +2536,9 @@ class ProductoForm
 
                     self::recalcularTodo($get, $set);
                 })
-                ->helperText('Uno para todo el producto. La canasta básica va exenta.')
+                ->helperText(fn (Get $get): string => (bool) $get('es_surtido')
+                    ? 'El del combo sale de lo que trae. El precio ya lo incluye.'
+                    : 'Uno para todo el producto. La canasta básica va exenta.')
                 ->visible(fn (Get $get): bool => filled($get('tipo_producto_id'))),
         ];
     }
@@ -2672,12 +2676,57 @@ class ProductoForm
     {
         $costo = self::costoLegible(app(SurtidoService::class)->costoDe((array) ($get($raiz.'componentes') ?? [])));
 
+        // El ISV del combo es el de lo que trae (14-dic-2026): no se elige.
+        $tasa = self::tasaDeLoQueTrae((array) ($get($raiz.'componentes') ?? []));
+
+        if ($tasa !== null) {
+            $set("{$raiz}tasa_isv_general", $tasa);
+        }
+
         foreach (array_keys((array) ($get($raiz.'matriz') ?? [])) as $clave) {
             $set("{$raiz}matriz.{$clave}.costo", $costo);
             $set("{$raiz}matriz.{$clave}.costo_fijo", true);
+
+            if ($tasa !== null) {
+                $set("{$raiz}matriz.{$clave}.tasa_isv", $tasa);
+            }
         }
 
         self::recalcularPrecios($get, $set, $raiz);
+    }
+
+    /**
+     * La tasa de lo que trae el combo, si todo paga la misma. Null si no trae
+     * nada o mezcla exento con gravado.
+     *
+     * @param array<int|string, mixed> $filas
+     */
+    private static function tasaDeLoQueTrae(array $filas): ?string
+    {
+        $tasas = Variante::query()->whereIn('id', self::idsDeLoQueTrae($filas))->pluck('tasa_isv')
+            ->map(static fn (mixed $t): string => number_format((float) $t, 4, '.', ''))
+            ->unique()
+            ->values();
+
+        return $tasas->count() === 1 ? (string) $tasas->first() : null;
+    }
+
+    /**
+     * @param array<int|string, mixed> $filas
+     *
+     * @return list<int>
+     */
+    private static function idsDeLoQueTrae(array $filas): array
+    {
+        $ids = [];
+
+        foreach ($filas as $fila) {
+            if (is_array($fila) && is_numeric($fila['componente_id'] ?? null)) {
+                $ids[] = (int) $fila['componente_id'];
+            }
+        }
+
+        return $ids;
     }
 
     /**
@@ -2724,9 +2773,26 @@ class ProductoForm
             return new HtmlString('<span class="text-sm text-gray-500 dark:text-gray-400">Agregá cada sabor con cuántas trae. Se puede escanear su código.</span>');
         }
 
+        // Lo que suman sueltos y el ISV, que sale de lo que trae (14-dic-2026).
+        $precios = Variante::query()->whereIn('id', self::idsDeLoQueTrae($filas))->pluck('precio_venta', 'id');
+        $sueltos = '0';
+
+        foreach ($filas as $fila) {
+            if (is_array($fila) && is_numeric($fila['componente_id'] ?? null) && is_numeric($fila['cantidad'] ?? null)) {
+                $sueltos = Dinero::sumar($sueltos, Dinero::multiplicar((string) ($precios[(int) $fila['componente_id']] ?? '0'), (string) $fila['cantidad']));
+            }
+        }
+
+        $tasa = self::tasaDeLoQueTrae($filas);
+        $isv = $tasa === null
+            ? '<span class="block text-warning-600 dark:text-warning-400">Trae productos con ISV distinto (exento y gravado): el combo se cobra con el ISV que elijas arriba.</span>'
+            : '<span class="block text-gray-500 dark:text-gray-400">ISV: '.(Dinero::comparar($tasa, '0') > 0 ? e(rtrim(rtrim(Dinero::redondear(Dinero::multiplicar($tasa, '100')), '0'), '.')).' %' : 'exento').', el de lo que trae. El precio ya lo incluye: no se suma otra vez.</span>';
+
         return new HtmlString(
             '<span class="text-sm text-gray-700 dark:text-gray-300">Trae <strong class="tabular-nums">'.e(Cantidad::formatear($total)).'</strong> en total'
-            .' · le cuesta <strong class="tabular-nums">'.e(Dinero::formatear($servicio->costoDe($filas))).'</strong></span>'
+            .' · le cuesta <strong class="tabular-nums">'.e(Dinero::formatear($servicio->costoDe($filas))).'</strong>'
+            .(Dinero::comparar($sueltos, '0') > 0 ? ' · sueltos se venden a <strong class="tabular-nums">'.e(Dinero::formatear($sueltos)).'</strong>' : '')
+            .$isv.'</span>'
         );
     }
 

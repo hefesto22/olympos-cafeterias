@@ -1055,11 +1055,19 @@ class CreateEntrada extends CreateRecord
                 'costo'     => Dinero::comparar($hoy, '0') > 0 ? Dinero::redondear($hoy) : '',
                 'isv'       => self::comoSeEscribe(array_values($tasas)),
                 'por_igual' => in_array(null, array_column($partes, 'peso'), true),
-                'partes'    => array_map(static fn (array $parte): array => [
+                // 14-dic-2026: lo que le toca a cada uno se ve mientras se
+                // escribe, y se puede cambiar a mano (el id y el peso son
+                // para la cuenta en la pantalla).
+                'partes' => array_map(static fn (array $parte): array => [
+                    'id'       => $parte['variante_id'],
                     'nombre'   => $parte['nombre'],
                     'cantidad' => Cantidad::formatear($parte['cantidad']),
+                    'n'        => Dinero::n($parte['cantidad']),
+                    'peso'     => $parte['peso'],
                     'precio'   => $parte['peso'] !== null ? Dinero::formatear($parte['peso']) : null,
                     'isv'      => self::comoSeEscribe([$tasas[$parte['variante_id']] ?? '0'], 'exento'),
+                    'costo'    => '',
+                    'manual'   => false,
                 ], $partes),
             ],
         ];
@@ -1072,7 +1080,7 @@ class CreateEntrada extends CreateRecord
      *
      * @return array{estado: string, mensaje?: string}
      */
-    public function recibirCombo(int $comboId, mixed $combos, mixed $costo): array
+    public function recibirCombo(int $comboId, mixed $combos, mixed $costo, mixed $aMano = null): array
     {
         $combo = Variante::query()->with('producto:id,nombre')->find($comboId);
 
@@ -1097,6 +1105,32 @@ class CreateEntrada extends CreateRecord
         }
 
         $reparto = $costo !== '' ? RepartoDeCombo::repartir($costo, $partes) : null;
+
+        // 14-dic-2026: "que coloque cuánto sale cada uno". Lo escrito a mano
+        // manda, siempre que sume lo que costó el combo.
+        if (is_array($aMano) && $aMano !== [] && $reparto !== null) {
+            $suma = '0';
+            $costos = [];
+
+            foreach ($partes as $parte) {
+                $suyo = $aMano[$parte['variante_id']] ?? $aMano[(string) $parte['variante_id']] ?? null;
+                $suyo = is_scalar($suyo) ? trim(str_replace(',', '.', (string) $suyo)) : '';
+
+                if (! is_numeric($suyo) || Dinero::esNegativo($suyo)) {
+                    return ['estado' => 'error', 'mensaje' => "Poné cuánto sale {$parte['nombre']}, en lempiras."];
+                }
+
+                $costos[$parte['variante_id']] = Dinero::redondear($suyo, 4);
+                $suma = Dinero::sumar($suma, Dinero::multiplicar($suyo, $parte['cantidad']));
+            }
+
+            if (Dinero::comparar(Dinero::redondear($suma), Dinero::redondear($costo)) !== 0) {
+                return ['estado' => 'error', 'mensaje' => 'Lo de cada uno suma '.Dinero::formatear($suma).' y el combo costó '.Dinero::formatear($costo).'. Tiene que dar lo mismo.'];
+            }
+
+            $reparto = ['costos' => $costos, 'partes' => [], 'por_igual' => false, 'a_mano' => true];
+        }
+
         $detalle = [];
 
         foreach ($partes as $parte) {
@@ -1121,9 +1155,10 @@ class CreateEntrada extends CreateRecord
 
         $cuantos = (int) $combos === 1 ? '1 combo' : "{$combos} combos";
         $como = match (true) {
-            $reparto === null     => ' Cada uno con su último costo.',
-            $reparto['por_igual'] => ' Repartido por igual: alguno no tiene precio ni costo para medirlo.',
-            default               => ' Repartido según el precio de cada uno.',
+            $reparto === null         => ' Cada uno con su último costo.',
+            isset($reparto['a_mano']) => ' Con lo que pusiste de cada uno.',
+            $reparto['por_igual']     => ' Repartido por igual: alguno no tiene precio ni costo para medirlo.',
+            default                   => ' Repartido según el precio de cada uno.',
         };
 
         return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantos} de {$this->nombreDelCombo($combo)}: ".implode(' · ', $detalle).'.'.$como];

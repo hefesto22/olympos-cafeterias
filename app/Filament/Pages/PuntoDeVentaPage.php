@@ -1259,6 +1259,16 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
+        // 14-dic-2026: el combo sin uno de sus productos no se arma.
+        $falta = $this->faltaParaElCombo($variante, $cantidad);
+
+        if ($falta !== null) {
+            $this->avisar($falta);
+            $this->limpiarBusqueda();
+
+            return;
+        }
+
         $this->limpiarBusqueda();
         $this->eligiendo = null;
         $antes = $this->lineas;
@@ -2498,6 +2508,54 @@ class PuntoDeVentaPage extends Page
         }
 
         return $dominio;
+    }
+
+    /**
+     * "Si no hay champú para completar el acondicionador, no se puede vender
+     * ese combo" (14-dic-2026). Lo que ya está en la venta cuenta. Con la
+     * tienda que permite existencia negativa, no se frena.
+     */
+    private function faltaParaElCombo(Variante $combo, string $cantidad): ?string
+    {
+        if ($this->tienda()->permitir_existencia_negativa) {
+            return null;
+        }
+
+        $partes = $combo->componentes()->with(['componente.producto:id,nombre', 'componente.base'])->get();
+
+        if ($partes->isEmpty()) {
+            return null;
+        }
+
+        $enLaVenta = '0';
+
+        foreach ($this->lineas as $linea) {
+            if ((int) ($linea['variante_id'] ?? 0) === $combo->id && is_numeric($linea['cantidad'] ?? null)) {
+                $enLaVenta = Dinero::sumar($enLaVenta, (string) $linea['cantidad']);
+            }
+        }
+
+        $combos = Dinero::sumar($enLaVenta, $cantidad);
+
+        foreach ($partes as $parte) {
+            $producto = $parte->componente;
+
+            if (! $producto instanceof Variante || ! $producto->varianteDeExistencia()->controla_existencia) {
+                continue;
+            }
+
+            $necesita = Dinero::multiplicar(Dinero::multiplicar((string) $parte->cantidad, $combos), $producto->variante_base_id !== null ? (string) $producto->factor_base : '1');
+            $hay = (string) (Existencia::query()
+                ->where('tienda_id', $this->tienda()->id)
+                ->where('variante_id', $producto->varianteDeExistencia()->id)
+                ->value('cantidad') ?? '0');
+
+            if (Dinero::comparar($hay, $necesita, Cantidad::ESCALA) < 0) {
+                return "No alcanza para «{$combo->producto->nombre}»: de {$producto->producto->nombre} hay ".Cantidad::formatear($hay).'. Vendé los que sí hay por separado.';
+            }
+        }
+
+        return null;
     }
 
     private function porCodigoExacto(string $texto): ?Variante

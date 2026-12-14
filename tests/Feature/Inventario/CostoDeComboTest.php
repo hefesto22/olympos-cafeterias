@@ -294,3 +294,25 @@ it('rechaza combos con decimales y un costo negativo', function (): void {
         ->call('recibirCombo', $combo->id, 1, '-5')
         ->assertReturned(fn (array $r): bool => $r['estado'] === 'error' && str_contains($r['mensaje'], 'sin signo menos'));
 });
+
+it('lo de cada uno se puede poner a mano, si suma lo del combo (14-dic-2026)', function (): void {
+    [$champu, $acondicionador, $combo] = ccPromo();
+
+    // La pantalla ya trae con qué hacer la cuenta mientras se escribe.
+    Livewire::test(CreateEntrada::class)
+        ->call('agregarPorTexto', CC_COMBO)
+        ->assertReturned(fn (array $r): bool => $r['combo']['partes'][0]['id'] === $champu->id && $r['combo']['partes'][0]['peso'] === '750.00');
+
+    // No suma: 700 + 250 = 950 de 1,000.
+    Livewire::test(CreateEntrada::class)
+        ->call('recibirCombo', $combo->id, 1, '1000', [$champu->id => '700', $acondicionador->id => '250'])
+        ->assertReturned(fn (array $r): bool => $r['estado'] === 'error' && str_contains($r['mensaje'], 'Tiene que dar lo mismo'));
+
+    // 700 + 300 = 1,000: entra así.
+    $pantalla = Livewire::test(CreateEntrada::class)
+        ->call('recibirCombo', $combo->id, 1, '1000', [$champu->id => '700', $acondicionador->id => '300'])
+        ->assertReturned(fn (array $r): bool => str_contains($r['mensaje'], 'Con lo que pusiste de cada uno'));
+
+    expect(ccLineas($pantalla)[$champu->id]['costo_unitario'])->toBe('700.00')
+        ->and(ccLineas($pantalla)[$acondicionador->id]['costo_unitario'])->toBe('300.00');
+});

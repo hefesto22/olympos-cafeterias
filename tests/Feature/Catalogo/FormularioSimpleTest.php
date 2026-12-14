@@ -316,3 +316,45 @@ it('la caja surtida sugiere con la ganancia de la caja que trae lo mismo', funct
         ->set('data.surtida_total', '24')
         ->assertSee('sugerido <strong class="tabular-nums">L 266.00</strong>', false);
 });
+
+it('el combo toma el ISV y el costo de lo que trae, y sin uno de sus productos no se vende', function (): void {
+    foreach (['Champu prueba' => '60.00', 'Acondicionador prueba' => '55.00'] as $nombre => $precio) {
+        Livewire::test(CreateProducto::class)
+            ->set('data.nombre', $nombre)
+            ->set('data.categoria_id', Categoria::query()->value('id'))
+            ->set('data.matriz.0.precio_venta', $precio)
+            ->call('create')
+            ->assertHasNoFormErrors();
+    }
+
+    $champu = fsVariante(Producto::query()->where('nombre', 'like', '%Champu prueba%')->firstOrFail(), 'Unidad');
+    $acondicionador = fsVariante(Producto::query()->where('nombre', 'like', '%Acondicionador prueba%')->firstOrFail(), 'Unidad');
+
+    Livewire::withQueryParams(['combo' => 1]);
+
+    Livewire::test(CreateProducto::class)
+        ->set('data.nombre', 'Combo champu y acondicionador')
+        ->set('data.categoria_id', Categoria::query()->value('id'))
+        ->set('data.tasa_isv_general', '0.0000')
+        ->set('data.componentes', [
+            'a' => ['componente_id' => $champu->id, 'cantidad' => '1'],
+            'b' => ['componente_id' => $acondicionador->id, 'cantidad' => '1'],
+        ])
+        // Los dos pagan 15 %: el combo también, sin elegirlo.
+        ->assertSet('data.tasa_isv_general', '0.1500')
+        ->assertSee('sueltos se venden a')
+        ->assertSee('L 115.00')
+        ->set('data.matriz.0.precio_venta', '105.00')
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $combo = Variante::query()->whereHas('producto', fn ($q) => $q->where('nombre', 'like', '%Combo champu%'))->firstOrFail();
+
+    expect((string) $combo->tasa_isv)->toBe('0.1500');
+
+    // Sin existencia de lo que trae, la caja no lo arma.
+    turnoAbierto();
+    Livewire::test(PuntoDeVentaPage::class)
+        ->call('agregar', $combo->id)
+        ->assertSet('lineas', []);
+});
