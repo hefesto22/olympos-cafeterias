@@ -137,7 +137,7 @@ class ProductosTable
                     ->alignEnd()
                     ->visible($veCosto),
                 TextColumn::make('precios')
-                    ->label('Precio')
+                    ->label('Precio de venta')
                     ->state(fn (Producto $record): HtmlString => self::apiladas($record, static fn (Variante $v): string => Dinero::comparar((string) $v->precio_venta, '0') > 0
                         ? '<span class="font-semibold text-primary-600 dark:text-primary-400">'.e(Dinero::formatear((string) $v->precio_venta)).'</span>'
                         : '<span class="text-danger-600 dark:text-danger-400">sin precio</span>', derecha: true))

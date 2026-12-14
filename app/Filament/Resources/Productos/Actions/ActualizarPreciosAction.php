@@ -10,11 +10,11 @@ use App\Models\Variante;
 use App\Services\Catalogo\PrecioSugeridoService;
 use App\Support\CostoConIsv;
 use App\Support\Dinero;
-use App\Support\Negocio;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -41,7 +41,7 @@ class ActualizarPreciosAction
             ->outlined()
             ->tooltip('Actualizar precio')
             ->modalHeading(fn (?Producto $record): string => $record->nombre ?? 'Precios')
-            ->modalDescription('Con ganancia %, el precio sale del costo y cada entrada lo ajusta. Ganancia vacía: el precio queda fijo. Queda en el historial.')
+            ->modalDescription('Con ganancia %, el precio de venta sale del costo y cada entrada lo ajusta. Ganancia vacía: el precio de venta queda fijo. Queda en el historial.')
             ->modalSubmitActionLabel('Guardar precios')
             ->modalWidth('4xl')
             ->visible(fn (?Producto $record): bool => $record instanceof Producto && Auth::user()?->can('update', $record) === true)
@@ -121,29 +121,52 @@ class ActualizarPreciosAction
     }
 
     /**
+     * Una tabla como la de Alianza (14-dic-2026, "que aparezca bien detallado
+     * el costo de cada cosa, el precio de venta"): cada presentación con lo
+     * que trae y su ISV; el costo con y sin ISV; la ganancia; el precio de
+     * venta con su desglose; y lo que gana.
+     *
      * @return list<Grid>
      */
     private static function filas(Producto $producto): array
     {
         $veCosto = ExistenciaResource::canViewAny();
-        $filas = [];
+        $encabezado = static fn (string $texto, bool $derecha = false): Text => Text::make(new HtmlString(
+            '<span class="block '.($derecha ? 'text-end' : '').' text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">'.e($texto).'</span>'
+        ));
+
+        $filas = [
+            Grid::make(['default' => 12])
+                ->schema([
+                    $encabezado('Presentación')->columnSpan(3),
+                    $encabezado($veCosto ? 'Costo' : '', derecha: true)->columnSpan(2),
+                    $encabezado('Ganancia %')->columnSpan(2),
+                    $encabezado('Precio de venta')->columnSpan(3),
+                    $encabezado($veCosto ? 'Gana' : '', derecha: true)->columnSpan(2),
+                ])
+                ->extraAttributes(['class' => 'border-b border-gray-200 pb-2 dark:border-white/10']),
+        ];
 
         foreach (self::vendibles($producto) as $variante) {
             $id = $variante->id;
             $costo = self::costoDe($variante);
             $tasa = (string) $variante->tasa_isv;
-            $nombre = $variante->nombre_variante ?? 'Única';
-            $costoTexto = $costo === null
-                ? '<span class="text-gray-400">sin costo todavía</span>'
-                : '<span class="text-xs text-gray-500">'.(Negocio::actual()->costoConIsv() ? 'con ISV ' : '').'</span><b>'.e(Dinero::formatear(CostoConIsv::paraMostrar($costo, $tasa))).'</b>';
+            $exento = Dinero::comparar($tasa, '0') <= 0;
+            $contenido = $variante->variante_base_id !== null ? $variante->contenidoEnTexto() : 'La que lleva la existencia';
+            $isv = $exento ? 'Exento' : 'ISV '.rtrim(rtrim(Dinero::redondear(Dinero::multiplicar($tasa, '100')), '0'), '.').' %';
 
-            $filas[] = Grid::make(['default' => 2, 'md' => 12])
+            $filas[] = Grid::make(['default' => 12])
                 ->schema([
-                    Text::make(new HtmlString('<span class="flex min-h-9 flex-col justify-center"><b class="text-sm text-gray-950 dark:text-white">'.e($nombre).'</b>'
-                        .($veCosto ? '<span class="text-sm tabular-nums text-gray-700 dark:text-gray-300">'.$costoTexto.'</span>' : '').'</span>'))
-                        ->columnSpan(['default' => 2, 'md' => 4]),
+                    Text::make(new HtmlString(
+                        '<span class="flex flex-col"><b class="text-sm text-gray-950 dark:text-white">'.e(mb_strtoupper($variante->nombre_variante ?? 'Única')).'</b>'
+                        .'<span class="text-xs text-gray-500 dark:text-gray-400">'.e((string) $contenido).'</span>'
+                        .'<span class="mt-1 w-fit rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-white/10 dark:text-gray-300">'.e($isv).'</span></span>'
+                    ))->columnSpan(3),
+                    Text::make(new HtmlString($veCosto ? self::costoEnDetalle($costo, $tasa, $exento) : ''))
+                        ->columnSpan(2),
                     TextInput::make("ganancia.{$id}")
-                        ->label('Ganancia %')
+                        ->label('Ganancia de '.($variante->nombre_variante ?? 'la presentación'))
+                        ->hiddenLabel()
                         ->numeric()
                         ->minValue(0)
                         ->maxValue(1000)
@@ -155,30 +178,67 @@ class ActualizarPreciosAction
                                 $set("precio.{$id}", PrecioSugeridoService::precioPara($costo, (string) $state, $tasa));
                             }
                         })
-                        ->columnSpan(['default' => 1, 'md' => 2]),
-                    TextInput::make("precio.{$id}")
-                        ->label('Precio con ISV')
-                        ->prefix('L')
-                        ->required()
-                        ->inputMode('decimal')
-                        ->rules(['numeric', 'min:0.01'])
-                        ->live(onBlur: true)
-                        ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($id, $costo, $tasa): void {
-                            // Un precio a mano que no es el de la ganancia queda fijo.
-                            $ganancia = $get("ganancia.{$id}");
+                        ->columnSpan(2),
+                    Group::make([
+                        TextInput::make("precio.{$id}")
+                            ->label('Precio de venta de '.($variante->nombre_variante ?? 'la presentación'))
+                            ->hiddenLabel()
+                            ->prefix('L')
+                            ->required()
+                            ->inputMode('decimal')
+                            ->rules(['numeric', 'min:0.01'])
+                            ->extraInputAttributes(['class' => 'text-right font-semibold tabular-nums'])
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($id, $costo, $tasa): void {
+                                // Un precio a mano que no es el de la ganancia queda fijo.
+                                $ganancia = $get("ganancia.{$id}");
 
-                            if ($costo !== null && is_numeric($ganancia) && is_numeric($state)
-                                && Dinero::comparar(PrecioSugeridoService::precioPara($costo, (string) $ganancia, $tasa), (string) $state) !== 0) {
-                                $set("ganancia.{$id}", null);
-                            }
-                        })
-                        ->columnSpan(['default' => 1, 'md' => 3]),
+                                if ($costo !== null && is_numeric($ganancia) && is_numeric($state)
+                                    && Dinero::comparar(PrecioSugeridoService::precioPara($costo, (string) $ganancia, $tasa), (string) $state) !== 0) {
+                                    $set("ganancia.{$id}", null);
+                                }
+                            }),
+                        Text::make(fn (Get $get): HtmlString => self::desglose($get("precio.{$id}"), $tasa, $exento)),
+                    ])->columnSpan(3),
                     Text::make(fn (Get $get): HtmlString => self::gana($get("precio.{$id}"), $costo, $tasa, $veCosto))
-                        ->columnSpan(['default' => 2, 'md' => 3]),
-                ]);
+                        ->columnSpan(2),
+                ])
+                ->extraAttributes(['class' => 'border-b border-gray-100 pb-3 dark:border-white/5']);
         }
 
         return $filas;
+    }
+
+    private static function costoEnDetalle(?string $costo, string $tasa, bool $exento): string
+    {
+        if ($costo === null) {
+            return '<span class="block text-end text-sm text-gray-400">sin costo todavía</span>';
+        }
+
+        if ($exento) {
+            return '<span class="block text-end"><b class="text-sm tabular-nums text-gray-950 dark:text-white">'.e(Dinero::formatear($costo)).'</b>'
+                .'<span class="block text-xs text-gray-500 dark:text-gray-400">exento</span></span>';
+        }
+
+        return '<span class="block text-end"><span class="text-xs text-gray-500 dark:text-gray-400">con ISV </span><b class="text-sm tabular-nums text-gray-950 dark:text-white">'.e(Dinero::formatear(CostoConIsv::paraMostrar($costo, $tasa))).'</b>'
+            .'<span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">sin ISV '.e(Dinero::formatear($costo)).'</span></span>';
+    }
+
+    /** «sin ISV L 28.70 · ISV L 4.30» debajo del precio de venta. */
+    private static function desglose(mixed $precio, string $tasa, bool $exento): HtmlString
+    {
+        if (! is_numeric($precio)) {
+            return new HtmlString('');
+        }
+
+        if ($exento) {
+            return new HtmlString('<span class="block text-end text-xs text-gray-500 dark:text-gray-400">exento: sin ISV</span>');
+        }
+
+        $base = Dinero::redondear(Dinero::dividir((string) $precio, Dinero::sumar('1', $tasa)));
+        $isv = Dinero::restar(Dinero::redondear((string) $precio), $base);
+
+        return new HtmlString('<span class="block text-end text-xs tabular-nums text-gray-500 dark:text-gray-400">sin ISV '.e(Dinero::formatear($base)).' · ISV '.e(Dinero::formatear($isv)).'</span>');
     }
 
     private static function gana(mixed $precio, ?string $costo, string $tasa, bool $veCosto): HtmlString
@@ -189,9 +249,13 @@ class ActualizarPreciosAction
 
         $ganancia = Dinero::restar(Dinero::dividir((string) $precio, Dinero::sumar('1', $tasa)), $costo);
         $color = Dinero::esNegativo($ganancia) ? 'text-danger-600 dark:text-danger-400' : 'text-success-600 dark:text-success-400';
+        $porcentaje = Dinero::comparar($costo, '0') > 0
+            ? Dinero::redondear(Dinero::multiplicar(Dinero::dividir($ganancia, $costo), '100'), 1)
+            : null;
 
-        return new HtmlString('<span class="flex min-h-9 items-end pb-2 text-sm font-semibold '.$color.'">'
-            .(Dinero::esNegativo($ganancia) ? 'Pierde ' : 'Gana ').e(Dinero::formatear(ltrim(Dinero::redondear($ganancia), '-'))).'</span>');
+        return new HtmlString('<span class="block text-end"><b class="text-sm '.$color.'">'
+            .(Dinero::esNegativo($ganancia) ? 'Pierde ' : 'Gana ').e(Dinero::formatear(ltrim(Dinero::redondear($ganancia), '-'))).'</b>'
+            .($porcentaje !== null ? '<span class="block text-xs text-gray-500 dark:text-gray-400">'.e(ltrim($porcentaje, '-')).' % sobre el costo</span>' : '').'</span>');
     }
 
     /**
