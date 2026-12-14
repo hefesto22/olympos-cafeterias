@@ -199,6 +199,17 @@ class Variante extends Model
     }
 
     /**
+     * La existencia por tienda (14-dic-2026: el listado de precios muestra el
+     * costo y lo que hay sin un query por fila).
+     *
+     * @return HasMany<Existencia, $this>
+     */
+    public function existencias(): HasMany
+    {
+        return $this->hasMany(Existencia::class);
+    }
+
+    /**
      * Los empaques activos que usan el código de barras de esta (5-dic-2026):
      * "es un solo producto con sus presentaciones, no hay necesidad de un
      * código para cada una". La arroba y el quintal sin código propio. Al

@@ -256,3 +256,24 @@ it('sin precio ni ganancia no deja guardar', function (): void {
 
     expect(Producto::query()->where('nombre', 'Sin precio')->exists())->toBeFalse();
 });
+
+it('los precios se cambian desde la tabla, con su ganancia o fijos', function (): void {
+    fsCocaCola()->call('create');
+    $producto = Producto::query()->where('nombre', 'Coca-Cola 500 ml')->firstOrFail();
+    $unidad = fsVariante($producto, 'Unidad');
+    $fardo = fsVariante($producto, 'Fardo');
+
+    Livewire::test(ListProductos::class)
+        ->assertCanSeeTableRecords([$producto])
+        ->assertSee('L 381.00')
+        ->assertDontSee('Abarrote por presentación')
+        ->callTableAction('actualizarPrecios', $producto, data: [
+            'ganancia' => [$unidad->id => '25', $fardo->id => null],
+            'precio'   => [$unidad->id => '18.00', $fardo->id => '390.00'],
+        ])
+        ->assertHasNoTableActionErrors();
+
+    expect((string) $unidad->refresh()->precio_venta)->toBe('18.00')
+        ->and((string) $fardo->refresh()->precio_venta)->toBe('390.00')
+        ->and($fardo->ganancia)->toBeNull();
+});

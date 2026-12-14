@@ -70,7 +70,9 @@ class ProductoResource extends Resource
         return parent::getEloquentQuery()->with([
             'tipoProducto:id,nombre',
             'categoria:id,nombre',
-            'variantes:id,producto_id,precio_venta',
+            'variantes:id,producto_id,precio_venta,nombre_variante,variante_base_id,factor_base,ganancia,tasa_isv,costo,activo,se_vende,se_compra',
+            'variantes.existencias:id,variante_id,cantidad,costo_promedio',
+            'variantes.codigoPrincipal:id,variante_id,codigo',
         ]);
     }
 
