@@ -2607,7 +2607,7 @@ class ProductoForm
     {
         return Section::make('Qué trae')
             ->icon('heroicon-o-squares-plus')
-            ->description('Para combos y canastas de productos DISTINTOS. ¿Son sabores de un mismo producto (malteada de vainilla, chocolate y fresa)? Cargalos en un solo producto de tipo «Abarrote por presentación»: ahí va la caja surtida.')
+            ->description('Para combos y canastas de productos DISTINTOS. ¿Son sabores de un mismo producto (malteada de vainilla, chocolate y fresa)? Cargalos en un solo producto con «Viene en sabores u olores»: ahí va la caja surtida. Si cada uno trae su tamaño (ml o g), el costo del combo se reparte por tamaño al recibirlo.')
             ->columnSpanFull()
             ->visible(fn (Get $get): bool => (bool) $get('es_surtido'))
             ->schema([

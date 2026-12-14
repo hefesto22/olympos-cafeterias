@@ -196,7 +196,7 @@ it('ajusta la existencia desde el listado y queda en el kardex', function (): vo
 
     Livewire::test(ListExistencias::class)
         ->assertCanSeeTableRecords([$existencia])
-        ->callTableAction('ajustar', $existencia, ['contada' => '8', 'motivo' => 'Merma', 'detalle' => 'Dos golpeadas'])
+        ->callTableAction('ajustar', $existencia, ['sueltas' => '8', 'motivo' => 'Merma', 'detalle' => 'Dos golpeadas'])
         ->assertHasNoTableActionErrors();
 
     expect($existencia->refresh()->cantidad)->toBe('8.000');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Productos\Actions;
 
 use App\Filament\Resources\Existencias\ExistenciaResource;
+use App\Models\Existencia;
 use App\Models\Producto;
 use App\Models\Variante;
 use App\Services\Catalogo\PrecioSugeridoService;
@@ -18,6 +19,7 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
@@ -28,11 +30,35 @@ use Illuminate\Support\HtmlString;
  * por presentación que se vende: costo, ganancia %, precio con ISV y lo que
  * gana. Con ganancia, el precio sale solo y las entradas lo siguen
  * ajustando; con la ganancia vacía, el precio queda fijo.
+ *
+ * También en Existencias (14-dic-2026, "en existencias es que debería de
+ * manejarse eso de precios también"): ahí la fila es la existencia de un
+ * sabor, y se ven solo sus presentaciones.
  */
 class ActualizarPreciosAction
 {
     public static function make(): Action
     {
+        return self::accion(static fn (mixed $record): ?array => $record instanceof Producto ? [$record, null] : null, 'Precio cambiado desde la tabla de productos');
+    }
+
+    /** En la fila de Existencias: el producto y la unidad de ese sabor. */
+    public static function deExistencia(): Action
+    {
+        return self::accion(
+            static fn (mixed $record): ?array => $record instanceof Existencia && $record->variante->producto instanceof Producto ? [$record->variante->producto, $record->variante] : null,
+            'Precio cambiado desde Existencias',
+        );
+    }
+
+    /**
+     * @param callable(mixed): ?array{0: Producto, 1: ?Variante} $de de qué producto es la fila, y de qué unidad si es una existencia
+     */
+    private static function accion(callable $de, string $motivo): Action
+    {
+        $producto = static fn (mixed $record): ?Producto => $de($record)[0] ?? null;
+        $base = static fn (mixed $record): ?Variante => $de($record)[1] ?? null;
+
         return Action::make('actualizarPrecios')
             ->label('Actualizar')
             ->icon('heroicon-o-currency-dollar')
@@ -40,16 +66,18 @@ class ActualizarPreciosAction
             ->button()
             ->outlined()
             ->tooltip('Actualizar precio')
-            ->modalHeading(fn (?Producto $record): string => $record->nombre ?? 'Precios')
+            ->modalHeading(fn (mixed $record): string => $producto($record)->nombre ?? 'Precios')
             ->modalDescription('Con ganancia %, el precio de venta sale del costo y cada entrada lo ajusta. Ganancia vacía: el precio de venta queda fijo. Queda en el historial.')
             ->modalSubmitActionLabel('Guardar precios')
             ->modalWidth('4xl')
-            ->visible(fn (?Producto $record): bool => $record instanceof Producto && Auth::user()?->can('update', $record) === true)
-            ->fillForm(fn (?Producto $record): array => $record instanceof Producto ? self::estado($record) : [])
-            ->schema(fn (?Producto $record): array => $record instanceof Producto ? self::filas($record) : [])
-            ->action(function (array $data, ?Producto $record): void {
-                if ($record instanceof Producto) {
-                    self::guardar($record, $data);
+            ->visible(fn (mixed $record): bool => ($p = $producto($record)) instanceof Producto && Auth::user()?->can('update', $p) === true)
+            ->fillForm(fn (mixed $record): array => ($p = $producto($record)) instanceof Producto ? self::estado($p, $base($record)) : [])
+            ->schema(fn (mixed $record): array => ($p = $producto($record)) instanceof Producto ? self::filas($p, $base($record)) : [])
+            ->action(function (array $data, mixed $record) use ($producto, $base, $motivo): void {
+                $p = $producto($record);
+
+                if ($p instanceof Producto) {
+                    self::guardar($p, $base($record), $data, $motivo);
                 }
             });
     }
@@ -57,11 +85,12 @@ class ActualizarPreciosAction
     /**
      * @return list<Variante>
      */
-    private static function vendibles(Producto $producto): array
+    private static function vendibles(Producto $producto, ?Variante $base = null): array
     {
         return array_values($producto->variantes()
             ->where('activo', true)
             ->where('se_vende', true)
+            ->when($base !== null, static fn (Builder $q): Builder => $q->where(static fn (Builder $w): Builder => $w->whereKey($base?->id)->orWhere('variante_base_id', $base?->id)))
             ->with('existencias:id,variante_id,costo_promedio')
             ->orderByRaw('variante_base_id is not null')
             ->orderBy('factor_base')
@@ -108,11 +137,11 @@ class ActualizarPreciosAction
     /**
      * @return array<string, mixed>
      */
-    private static function estado(Producto $producto): array
+    private static function estado(Producto $producto, ?Variante $base = null): array
     {
         $estado = ['ganancia' => [], 'precio' => []];
 
-        foreach (self::vendibles($producto) as $variante) {
+        foreach (self::vendibles($producto, $base) as $variante) {
             $estado['ganancia'][$variante->id] = $variante->ganancia !== null ? self::sinCeros((string) $variante->ganancia) : (is_numeric($producto->ganancia) ? self::sinCeros((string) $producto->ganancia) : null);
             $estado['precio'][$variante->id] = Dinero::redondear((string) $variante->precio_venta);
         }
@@ -128,7 +157,7 @@ class ActualizarPreciosAction
      *
      * @return list<Grid>
      */
-    private static function filas(Producto $producto): array
+    private static function filas(Producto $producto, ?Variante $base = null): array
     {
         $veCosto = ExistenciaResource::canViewAny();
         $encabezado = static fn (string $texto, bool $derecha = false): Text => Text::make(new HtmlString(
@@ -147,7 +176,7 @@ class ActualizarPreciosAction
                 ->extraAttributes(['class' => 'border-b border-gray-200 pb-2 dark:border-white/10']),
         ];
 
-        foreach (self::vendibles($producto) as $variante) {
+        foreach (self::vendibles($producto, $base) as $variante) {
             $id = $variante->id;
             $costo = self::costoDe($variante);
             $tasa = (string) $variante->tasa_isv;
@@ -261,13 +290,13 @@ class ActualizarPreciosAction
     /**
      * @param array<string, mixed> $data
      */
-    private static function guardar(Producto $producto, array $data): void
+    private static function guardar(Producto $producto, ?Variante $base, array $data, string $motivo): void
     {
         $usuario = Auth::user();
         $cambiados = 0;
 
-        DB::transaction(function () use ($producto, $data, $usuario, &$cambiados): void {
-            foreach (self::vendibles($producto) as $variante) {
+        DB::transaction(function () use ($producto, $base, $data, $usuario, $motivo, &$cambiados): void {
+            foreach (self::vendibles($producto, $base) as $variante) {
                 $precio = $data['precio'][$variante->id] ?? null;
                 $ganancia = $data['ganancia'][$variante->id] ?? null;
 
@@ -287,7 +316,7 @@ class ActualizarPreciosAction
                         ->causedBy($usuario)
                         ->event('updated')
                         ->withChanges(['attributes' => ['precio_venta' => Dinero::redondear((string) $precio)], 'old' => ['precio_venta' => $antes]])
-                        ->withProperties(['motivo' => 'Precio cambiado desde la tabla de productos'])
+                        ->withProperties(['motivo' => $motivo])
                         ->log('Precio actualizado');
 
                     $cambiados++;

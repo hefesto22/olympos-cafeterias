@@ -7,6 +7,7 @@ namespace App\Filament\Resources\Existencias;
 use App\Domain\Exceptions\GrupoOlympoException;
 use App\Filament\Resources\Existencias\Pages\ListExistencias;
 use App\Filament\Resources\Kardex\KardexResource;
+use App\Filament\Resources\Productos\Actions\ActualizarPreciosAction;
 use App\Models\Existencia;
 use App\Models\Unidad;
 use App\Models\User;
@@ -15,6 +16,7 @@ use App\Services\Catalogo\PrecioSugeridoService;
 use App\Services\Inventario\AjustarExistenciaService;
 use App\Support\Cantidad;
 use App\Support\Dinero;
+use App\Support\EnPresentaciones;
 use App\Support\Negocio;
 use App\Support\Permisos;
 use BackedEnum;
@@ -25,6 +27,9 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Text;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
@@ -35,6 +40,8 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
+use Illuminate\Support\Str;
 
 /**
  * Lo que hay en el estante, por producto (13-oct-2026).
@@ -110,12 +117,12 @@ class ExistenciaResource extends Resource
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()->with([
-            'variante:id,producto_id,variante_base_id,nombre_variante,sku,precio_venta,tasa_isv,ganancia,existencia_minima',
+            'variante:id,producto_id,variante_base_id,nombre_variante,sku,precio_venta,tasa_isv,ganancia,existencia_minima,activo,se_vende',
             'variante.producto:id,nombre,unidad_id,categoria_id,ganancia',
-            'variante.producto.unidad:id,nombre,abreviatura',
+            'variante.producto.unidad:id,nombre,abreviatura,permite_fraccion',
             // El fardo no tiene fila propia: vive en la de la unidad (§8.2).
             // Con su ganancia: el precio sugerido también lo propone (5-dic-2026).
-            'variante.presentaciones:id,producto_id,variante_base_id,nombre_variante,factor_base,precio_venta,tasa_isv,ganancia,activo',
+            'variante.presentaciones:id,producto_id,variante_base_id,nombre_variante,factor_base,precio_venta,tasa_isv,ganancia,activo,se_vende',
         ]);
     }
 
@@ -129,24 +136,19 @@ class ExistenciaResource extends Resource
                     ->weight('medium')
                     ->wrap()
                     ->description(fn (Existencia $record): ?string => self::detalleDeVariante($record)),
+                // 14-dic-2026: "debe de manejarse según qué presentaciones
+                // tenga": «24 cajas · 2 unidades» y debajo el total.
                 TextColumn::make('cantidad')
                     ->label('Hay')
                     ->alignEnd()
                     ->sortable()
-                    ->badge()
-                    ->color(fn (Existencia $record): string => self::colorDeCantidad($record))
-                    ->icon(fn (Existencia $record): ?string => match (true) {
-                        $record->revisar           => 'heroicon-m-exclamation-triangle',
-                        $record->estaPorAgotarse() => 'heroicon-m-bell-alert',
-                        default                    => null,
-                    })
+                    ->html()
                     ->tooltip(fn (Existencia $record): ?string => match (true) {
                         $record->revisar           => 'Se vendió sin existencia. Contá y ajustá, o registrá la entrada que falta.',
                         $record->estaPorAgotarse() => 'Bajó del mínimo: es hora de pedir.',
                         default                    => null,
                     })
-                    ->formatStateUsing(fn (Existencia $record): string => trim(Cantidad::formatear($record->cantidad)
-                        .' '.($record->variante->producto->unidad->abreviatura ?? ''))),
+                    ->formatStateUsing(fn (Existencia $record): HtmlString => self::hay($record)),
                 TextColumn::make('variante.existencia_minima')
                     ->label('Mínimo')
                     ->alignEnd()
@@ -154,11 +156,12 @@ class ExistenciaResource extends Resource
                     ->placeholder('—')
                     ->tooltip('Debajo de esto, el escritorio avisa que hay que pedir.')
                     ->formatStateUsing(fn (mixed $state): string => Cantidad::formatear($state)),
-                TextColumn::make('variante.precio_venta')
+                // El de cada presentación que se vende, como en Productos.
+                TextColumn::make('precios')
                     ->label('Precio de venta')
                     ->alignEnd()
-                    ->weight('medium')
-                    ->formatStateUsing(fn (mixed $state): string => Dinero::formatear($state))
+                    ->state(fn (Existencia $record): HtmlString => self::precios($record))
+                    ->html()
                     ->description(fn (Existencia $record): ?string => self::textoDePrecio($record)),
                 // 10-dic-2026: se escribe con ISV y se guarda sin él; acá se
                 // ve lo guardado, y el nombre lo dice.
@@ -210,14 +213,13 @@ class ExistenciaResource extends Resource
                     ->color('warning')
                     ->visible(fn (): bool => Auth::user()?->can(Permisos::ajustarExistencia()) === true)
                     ->modalHeading(fn (Existencia $record): string => 'Ajustar «'.$record->variante->producto->nombre.'»')
-                    ->modalDescription('Escribí lo que contaste en el estante. La diferencia queda en el kardex con tu usuario y el motivo.')
-                    ->fillForm(fn (Existencia $record): array => ['contada' => Cantidad::formatear($record->cantidad)])
-                    ->schema([
-                        TextInput::make('contada')
-                            ->label('Lo que hay')
-                            ->required()
-                            ->numeric()
-                            ->minValue(0),
+                    ->modalDescription('Escribí lo que contaste en el estante, por presentación. El total sale solo; la diferencia queda en el kardex con tu usuario y el motivo.')
+                    ->modalWidth('2xl')
+                    ->fillForm(fn (Existencia $record): array => self::conteoActual($record))
+                    ->schema(fn (Existencia $record): array => [
+                        Grid::make(['default' => 2, 'md' => min(4, count(self::presentacionesDe($record)) + 1)])
+                            ->schema(self::camposDeConteo($record)),
+                        Text::make(fn (Get $get): HtmlString => self::resumenDeConteo($record, $get))->extraAttributes(['class' => 'block w-full']),
                         Select::make('motivo')
                             ->label('Motivo')
                             ->options(self::MOTIVOS)
@@ -234,12 +236,19 @@ class ExistenciaResource extends Resource
                         $usuario = Auth::user();
                         $detalle = trim((string) ($data['detalle'] ?? ''));
                         $motivo = (string) $data['motivo'].($detalle === '' ? '' : ': '.$detalle);
+                        $contada = EnPresentaciones::total(self::presentacionesDe($record), (array) ($data['cuantas'] ?? []), $data['sueltas'] ?? null);
+
+                        if ($contada === null) {
+                            Notification::make()->title('Revisá los números: van sin letras ni signo menos.')->danger()->send();
+
+                            return;
+                        }
 
                         try {
                             app(AjustarExistenciaService::class)->ajustar(
                                 $record->tienda,
                                 $record->variante,
-                                (string) $data['contada'],
+                                $contada,
                                 $usuario,
                                 $motivo,
                             );
@@ -252,23 +261,8 @@ class ExistenciaResource extends Resource
                         Notification::make()->title('Existencia ajustada')->success()->send();
                     }),
 
-                Action::make('aplicar_sugerido')
-                    ->label('Precio sugerido')
-                    ->icon('heroicon-o-sparkles')
-                    ->color('primary')
-                    ->visible(fn (Existencia $record): bool => self::puedeConfigurarProducto()
-                        && app(PrecioSugeridoService::class)->propuestas($record) !== [])
-                    ->requiresConfirmation()
-                    ->modalHeading(fn (Existencia $record): string => 'Precio de «'.$record->variante->producto->nombre.'»')
-                    ->modalDescription(fn (Existencia $record): string => self::cambiosDePrecio($record)
-                        .'. Por la ganancia sobre el costo. Acordate de cambiar la etiqueta del estante.')
-                    ->modalSubmitActionLabel('Cambiar el precio')
-                    ->action(function (Existencia $record): void {
-                        /** @var User $usuario */
-                        $usuario = Auth::user();
-                        app(PrecioSugeridoService::class)->aplicar([$record], $usuario);
-                        Notification::make()->title('Precio actualizado')->success()->send();
-                    }),
+                // 14-dic-2026: la misma tabla de precios que Productos.
+                ActualizarPreciosAction::deExistencia(),
 
                 Action::make('minimo')
                     ->label('Mínimo')
@@ -408,6 +402,151 @@ class ExistenciaResource extends Resource
     }
 
     /**
+     * Las presentaciones de esa unidad, de la más grande a la más chica.
+     *
+     * @return list<array{id: int, nombre: string, factor: numeric-string}>
+     */
+    private static function presentacionesDe(Existencia $record): array
+    {
+        return EnPresentaciones::de($record->variante, $record->variante->presentaciones);
+    }
+
+    /** «24 cajas · 2 unidades», debajo «= 290 unidades» y el aviso. */
+    private static function hay(Existencia $record): HtmlString
+    {
+        $unidad = $record->variante->producto->unidad;
+        $texto = EnPresentaciones::enTexto($record->cantidad, self::presentacionesDe($record), $unidad);
+        $total = EnPresentaciones::deLaUnidad($record->cantidad, $unidad);
+        $color = match (self::colorDeCantidad($record)) {
+            'danger'  => 'text-danger-600 dark:text-danger-400',
+            'warning' => 'text-warning-600 dark:text-warning-400',
+            default   => 'text-gray-950 dark:text-white',
+        };
+        $aviso = match (true) {
+            $record->revisar           => 'Revisar: se vendió sin existencia',
+            $record->estaPorAgotarse() => 'Bajo el mínimo',
+            default                    => null,
+        };
+
+        return new HtmlString('<span class="block text-end">'
+            .'<span class="block font-semibold tabular-nums '.$color.'">'.e($texto).'</span>'
+            .($texto !== $total ? '<span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">= '.e($total).'</span>' : '')
+            .($aviso !== null ? '<span class="block text-xs font-semibold text-warning-600 dark:text-warning-400">'.e($aviso).'</span>' : '')
+            .'</span>');
+    }
+
+    /** Una línea por presentación que se vende: «UNIDAD L 30.00 / CAJA L 340.00». */
+    private static function precios(Existencia $record): HtmlString
+    {
+        $base = $record->variante;
+        $nombres = [];
+
+        foreach (self::presentacionesDe($record) as $presentacion) {
+            $nombres[$presentacion['id']] = $presentacion['nombre'];
+        }
+
+        $vendidas = $base->presentaciones
+            ->filter(static fn (Variante $v): bool => (bool) $v->activo && (bool) $v->se_vende && isset($nombres[$v->id]))
+            ->sortBy(static fn (Variante $v): float => (float) $v->factor_base)
+            ->all();
+
+        if ((bool) $base->se_vende) {
+            array_unshift($vendidas, $base);
+        }
+
+        $lineas = [];
+
+        foreach ($vendidas as $variante) {
+            $nombre = $variante->id === $base->id ? ($base->producto->unidad->nombre ?? 'Unidad') : $nombres[$variante->id];
+            $precio = (string) $variante->precio_venta;
+
+            $lineas[] = '<span class="flex items-baseline justify-end gap-2 leading-7">'
+                .'<span class="font-mono text-xs font-semibold text-gray-500 dark:text-gray-400">'.e(mb_strtoupper($nombre)).'</span>'
+                .(Dinero::comparar($precio, '0') > 0
+                    ? '<span class="font-semibold tabular-nums text-gray-950 dark:text-white">'.e(Dinero::formatear($precio)).'</span>'
+                    : '<span class="text-danger-600 dark:text-danger-400">sin precio</span>')
+                .'</span>';
+        }
+
+        return new HtmlString($lineas === [] ? '<span class="text-gray-400">no se vende</span>' : implode('', $lineas));
+    }
+
+    /**
+     * Lo que dice el sistema, repartido en las casillas: si contó lo mismo,
+     * solo cambia la que no cuadra.
+     *
+     * @return array<string, mixed>
+     */
+    private static function conteoActual(Existencia $record): array
+    {
+        [$cuantas, $sueltas] = EnPresentaciones::repartir($record->cantidad, self::presentacionesDe($record));
+
+        return [
+            'cuantas' => array_map(Cantidad::formatear(...), $cuantas),
+            'sueltas' => Dinero::esNegativo($sueltas) ? '0' : Cantidad::formatear($sueltas),
+        ];
+    }
+
+    /**
+     * Una casilla por presentación (cajas de 12, fardos de 24) y las sueltas.
+     *
+     * @return list<TextInput>
+     */
+    private static function camposDeConteo(Existencia $record): array
+    {
+        $presentaciones = self::presentacionesDe($record);
+        $unidad = $record->variante->producto->unidad;
+        $deLaUnidad = EnPresentaciones::nombre($unidad instanceof Unidad ? $unidad->nombre : 'Unidad', '2');
+        $campos = [];
+
+        foreach ($presentaciones as $presentacion) {
+            $campos[] = TextInput::make("cuantas.{$presentacion['id']}")
+                ->label(Str::ucfirst(EnPresentaciones::nombre($presentacion['nombre'], '2')).' de '.Cantidad::formatear($presentacion['factor']))
+                ->integer()
+                ->minValue(0)
+                ->placeholder('0')
+                ->live(debounce: 400);
+        }
+
+        $sueltas = TextInput::make('sueltas')
+            ->label($presentaciones === [] ? 'Lo que hay, en '.$deLaUnidad : 'Sueltas, en '.$deLaUnidad)
+            ->numeric()
+            ->minValue(0)
+            ->placeholder('0')
+            ->live(debounce: 400);
+
+        $campos[] = $unidad instanceof Unidad && $unidad->permite_fraccion ? $sueltas : $sueltas->integer();
+
+        return $campos;
+    }
+
+    /** «Contaste 288 unidades · El sistema dice 290: faltan 2 (L 37.50 al costo)». */
+    private static function resumenDeConteo(Existencia $record, Get $get): HtmlString
+    {
+        $cuantas = $get('cuantas');
+        $total = EnPresentaciones::total(self::presentacionesDe($record), is_array($cuantas) ? $cuantas : [], $get('sueltas'));
+
+        if ($total === null) {
+            return new HtmlString('<span class="text-sm text-danger-600 dark:text-danger-400">Revisá los números: van sin letras ni signo menos.</span>');
+        }
+
+        $unidad = $record->variante->producto->unidad;
+        $diferencia = Dinero::restar($total, $record->cantidad);
+        $valor = Dinero::formatear(Dinero::multiplicar(ltrim(Dinero::redondear($diferencia, 3), '-'), $record->costo_promedio));
+        [$texto, $color] = match (Dinero::comparar($diferencia, '0', 3)) {
+            0       => ['Cuadra con el sistema.', 'text-success-600 dark:text-success-400'],
+            1       => ['Sobran '.EnPresentaciones::deLaUnidad(ltrim($diferencia, '-'), $unidad)." ({$valor} al costo).", 'text-warning-600 dark:text-warning-400'],
+            default => ['Faltan '.EnPresentaciones::deLaUnidad(ltrim($diferencia, '-'), $unidad)." ({$valor} al costo).", 'text-danger-600 dark:text-danger-400'],
+        };
+
+        return new HtmlString('<div class="rounded-lg bg-gray-50 p-3 ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10">'
+            .'<div class="flex items-baseline justify-between gap-2"><span class="text-sm text-gray-600 dark:text-gray-300">Contaste</span>'
+            .'<b class="text-lg tabular-nums text-gray-950 dark:text-white">'.e(EnPresentaciones::deLaUnidad($total, $unidad)).'</b></div>'
+            .'<div class="mt-1 text-sm '.$color.'">El sistema dice '.e(EnPresentaciones::deLaUnidad($record->cantidad, $unidad)).'. '.e($texto).'</div>'
+            .'</div>');
+    }
+
+    /**
      * "Margen 31 % · sugerido L 55.50": el margen de hoy y, si la ganancia
      * configurada da otro precio, cuál (3-dic-2026).
      */
@@ -421,21 +560,6 @@ class ExistenciaResource extends Resource
         ]);
 
         return $partes === [] ? null : implode(' · ', $partes);
-    }
-
-    /**
-     * "Libra L 18.00 → L 19.00 · Arroba L 425.00 → L 450.00": lo que va a
-     * cambiar, para que la dueña lo vea antes de aceptar.
-     */
-    private static function cambiosDePrecio(Existencia $record): string
-    {
-        $partes = [];
-
-        foreach (app(PrecioSugeridoService::class)->propuestas($record) as $cambio) {
-            $partes[] = trim(($cambio['variante']->nombre_variante ?? 'Precio').' '.Dinero::formatear($cambio['antes']).' → '.Dinero::formatear($cambio['precio']));
-        }
-
-        return implode(' · ', $partes);
     }
 
     /**

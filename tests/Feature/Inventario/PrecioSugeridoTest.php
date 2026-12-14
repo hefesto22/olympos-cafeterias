@@ -187,12 +187,11 @@ it('el filtro deja lo que quedó debajo del sugerido', function (): void {
         ->assertCanNotSeeTableRecords([existenciaSugerida($bien)]);
 });
 
-it('aplica el sugerido con un clic y deja el cambio en la bitácora (§13.2)', function (): void {
+it('aplica el sugerido a los marcados y deja el cambio en la bitácora (§13.2)', function (): void {
     $aceite = comprado('40.00', precio: '50.00');
 
     Livewire::test(ListExistencias::class)
-        ->callTableAction('aplicar_sugerido', existenciaSugerida($aceite))
-        ->assertHasNoTableActionErrors();
+        ->callTableBulkAction('aplicar_sugerido', [existenciaSugerida($aceite)]);
 
     expect((string) $aceite->refresh()->precio_venta)->toBe('55.00');
 
@@ -225,11 +224,20 @@ it('aplica a varios de un jalón y deja quieto lo que no tiene ganancia', functi
         ->and((string) $otroConPropia->refresh()->precio_venta)->toBe('41.00');
 });
 
-it('sin sugerencia distinta, no ofrece el botón', function (): void {
-    $yaBien = comprado('40.00', precio: '55.00');
+it('«Actualizar» en Existencias es la misma tabla de precios que en Productos (14-dic-2026)', function (): void {
+    $aceite = comprado('40.00', precio: '50.00');
 
     Livewire::test(ListExistencias::class)
-        ->assertTableActionHidden('aplicar_sugerido', existenciaSugerida($yaBien));
+        ->assertTableActionVisible('actualizarPrecios', existenciaSugerida($aceite))
+        ->callTableAction('actualizarPrecios', existenciaSugerida($aceite), data: [
+            'ganancia' => [$aceite->id => null],
+            'precio'   => [$aceite->id => '57.00'],
+        ])
+        ->assertHasNoTableActionErrors();
+
+    expect((string) $aceite->refresh()->precio_venta)->toBe('57.00')
+        ->and($aceite->ganancia)->toBeNull()
+        ->and(data_get(Activity::query()->where('log_name', 'precios')->where('subject_id', $aceite->id)->latest('id')->firstOrFail()->properties, 'motivo'))->toBe('Precio cambiado desde Existencias');
 });
 
 it('quien solo mira el estante no cambia precios', function (): void {
@@ -240,7 +248,7 @@ it('quien solo mira el estante no cambia precios', function (): void {
     $this->actingAs($mira);
 
     Livewire::test(ListExistencias::class)
-        ->assertTableActionHidden('aplicar_sugerido', existenciaSugerida($aceite))
+        ->assertTableActionHidden('actualizarPrecios', existenciaSugerida($aceite))
         ->assertTableBulkActionHidden('aplicar_sugerido');
 });
 
@@ -306,11 +314,10 @@ it('Existencias propone también el de las presentaciones, y deja quieta la que 
         [$quintal->id, '4500.00', '4600.00'],
     ]);
 
-    // Con la base ya en su precio, el botón sigue apareciendo por el quintal.
+    // Con la base ya en su precio, el quintal todavía tiene propuesta.
     $libra->update(['precio_venta' => '48.00']);
 
-    Livewire::test(ListExistencias::class)
-        ->assertTableActionVisible('aplicar_sugerido', existenciaSugerida($libra));
+    expect(app(PrecioSugeridoService::class)->propuestas(existenciaSugerida($libra->refresh())))->toHaveCount(1);
 });
 
 it('la categoría ya no tiene ganancia: es del producto (5-dic-2026)', function (): void {
