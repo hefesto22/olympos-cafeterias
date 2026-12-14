@@ -335,7 +335,14 @@ class EntradaForm
             // 14-dic-2026: solo como se compra. La coca de 3 litros que llega
             // en fardo de 6 sale solo como FARDO; la existencia igual se
             // cuenta en unidades.
-            ->where('variantes.se_compra', true)
+            // Sin ninguna marcada para comprar, entra la unidad.
+            ->where(fn ($q) => $q->where('variantes.se_compra', true)
+                ->orWhere(fn ($unidad) => $unidad->whereNull('variantes.variante_base_id')
+                    ->whereNotExists(fn ($otra) => $otra->selectRaw('1')
+                        ->from('variantes as comprada')
+                        ->whereColumn('comprada.producto_id', 'variantes.producto_id')
+                        ->where('comprada.se_compra', true)
+                        ->where('comprada.activo', true))))
             ->whereNull('productos.deleted_at')
             // La caja surtida se abre con el escáner de arriba; en la línea
             // a mano no, porque no tiene existencia propia (6-dic-2026).

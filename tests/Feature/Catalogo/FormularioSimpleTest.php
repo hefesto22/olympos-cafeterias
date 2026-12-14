@@ -277,3 +277,18 @@ it('los precios se cambian desde la tabla, con su ganancia o fijos', function ()
         ->and((string) $fardo->refresh()->precio_venta)->toBe('390.00')
         ->and($fardo->ganancia)->toBeNull();
 });
+
+it('«se compra» nace apagado; sin ninguna marcada, Entradas recibe la unidad', function (): void {
+    Livewire::test(CreateProducto::class)
+        ->assertSet('data.marcas.'.fsValor('Unidad'), ['vende' => true, 'compra' => false])
+        ->set('data.nombre', 'Jabon Zote')
+        ->set('data.categoria_id', Categoria::query()->value('id'))
+        ->set('data.matriz.0.precio_venta', '25.00')
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $unidad = fsVariante(Producto::query()->where('nombre', 'like', '%Zote%')->firstOrFail(), 'Unidad');
+
+    expect($unidad->se_compra)->toBeFalse()
+        ->and(array_keys(EntradaForm::buscar('zote')))->toBe([$unidad->id]);
+});

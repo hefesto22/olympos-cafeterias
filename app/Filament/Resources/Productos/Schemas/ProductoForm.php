@@ -622,7 +622,9 @@ class ProductoForm
 
     /**
      * Las marcas de un producto nuevo: la primera presentación (la unidad)
-     * se vende y se compra; las demás, sin marcar.
+     * se vende; «se compra» nace apagado en todas (14-dic-2026, "en se
+     * compra por defecto que venga desactivado todo"). Sin ninguna marcada,
+     * Entradas recibe la unidad.
      *
      * @return array<int, array{vende: bool, compra: bool}>
      */
@@ -632,8 +634,7 @@ class ProductoForm
         $marcas = [];
 
         foreach (self::presentacionesDelTipo($tipoProductoId) as $presentacion) {
-            $esta = in_array($presentacion['id'], $marcadas, true);
-            $marcas[$presentacion['id']] = ['vende' => $esta, 'compra' => $esta];
+            $marcas[$presentacion['id']] = ['vende' => in_array($presentacion['id'], $marcadas, true), 'compra' => false];
         }
 
         return $marcas;
@@ -1886,7 +1887,7 @@ class ProductoForm
                 ->hiddenLabel()
                 ->maxLength(64)
                 // Sin código propio se escanea el de la unidad y se elige el fardo.
-                ->placeholder(fn (Get $get): string => blank($get("matriz.{$clave}.base")) ? 'Escaneá el código' : 'Sin código: usa el de la unidad')
+                ->placeholder(fn (Get $get): string => blank($get("matriz.{$clave}.base")) ? 'Escaneá el código' : 'Usa el de la unidad')
                 ->extraInputAttributes(self::atributosDeEscaneo())
                 ->dehydrated(false)
                 ->rule(fn (Get $get): Closure => self::reglaDeCodigoDeCelda($get, (string) $clave)),
@@ -2337,7 +2338,7 @@ class ProductoForm
                             return;
                         }
 
-                        // La unidad se vende y se compra; lo demás, sin marcar.
+                        // La unidad se vende; «se compra» nace apagado en todas.
                         $set('marcas', self::marcasIniciales($state));
                         $set('con_sabores', 'uno');
                         $set('sabores_on', false);

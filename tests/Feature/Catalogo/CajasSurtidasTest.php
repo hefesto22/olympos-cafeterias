@@ -791,11 +791,11 @@ it('el producto nuevo nace como abarrote, con el campo de sabores listo para esc
         ->and($pantalla->get('data.valores.'.csPresentacionId()))->toBe([csValor('Unidad')]);
 
     // 14-dic-2026: sin selector de tipo ni «Se vende por». Los sabores son
-    // un interruptor; la unidad nace marcada para vender y comprar.
+    // un interruptor; la unidad nace marcada para vender; «se compra», apagado.
     $pantalla->assertSee('Viene en sabores')
         ->assertSet('data.con_sabores', 'uno')
         ->assertSet('data.sabores_on', false)
-        ->assertSet('data.marcas.'.csValor('Unidad'), ['vende' => true, 'compra' => true])
+        ->assertSet('data.marcas.'.csValor('Unidad'), ['vende' => true, 'compra' => false])
         ->assertDontSee('Abarrote por presentación')
         ->assertDontSee('Un solo sabor')
         ->assertFormFieldHidden('tipo_producto_id')
