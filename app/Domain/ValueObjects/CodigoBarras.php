@@ -65,6 +65,48 @@ final class CodigoBarras
     }
 
     /**
+     * La unidad que va adentro de un empaque (14-dic-2026).
+     *
+     * El código del fardo o de la caja suele ser un GTIN-14 (DUN-14): un
+     * dígito indicador del 1 al 8, los 12 primeros dígitos del EAN-13 de la
+     * unidad y su propio verificador. Del fardo sale la botella:
+     *
+     *   1 742100019876 2  →  742100019876 + verificador 5  →  7421000198765
+     *
+     * Null si no tiene esa forma o si el verificador del empaque no cuadra:
+     * no se adivina. Un UPC adentro sale con su 0 adelante, igual que lo
+     * guarda `normalizar`.
+     */
+    public static function unidadDelEmpaque(string $codigo): ?string
+    {
+        $limpio = self::normalizar($codigo);
+
+        if (preg_match('/^[1-8]\d{13}$/', $limpio) !== 1 || self::verificadorGtin(substr($limpio, 0, 13)) !== (int) $limpio[13]) {
+            return null;
+        }
+
+        $doce = substr($limpio, 1, 12);
+
+        return $doce.self::digitoVerificador($doce);
+    }
+
+    /**
+     * Verificador GS1 de cualquier largo: desde la derecha, el último dígito
+     * pesa 3, el anterior 1, y así.
+     */
+    private static function verificadorGtin(string $cuerpo): int
+    {
+        $suma = 0;
+        $largo = strlen($cuerpo);
+
+        foreach (str_split($cuerpo) as $i => $digito) {
+            $suma += (int) $digito * (($largo - $i) % 2 === 1 ? 3 : 1);
+        }
+
+        return (10 - ($suma % 10)) % 10;
+    }
+
+    /**
      * ¿Parece salido de un lector? Solo dígitos y largo de EAN/UPC.
      *
      * Sirve para decidir qué hacer cuando no se encuentra: un código de

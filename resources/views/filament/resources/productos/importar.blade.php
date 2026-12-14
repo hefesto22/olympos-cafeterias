@@ -161,7 +161,7 @@
                                     @endif
                                 </td>
                                 <td class="{{ $base }} {{ $celda($fila, 'categoria') }}">{{ $ver['categoria'] }}</td>
-                                <td class="{{ $base }} {{ $celda($fila, 'se_vende_por') }} {{ $celda($fila, 'combo') }} {{ $celda($fila, 'presentacion') }} {{ $celda($fila, 'trae') }} {{ $celda($fila, 'codigo_presentacion') }} {{ $celda($fila, 'precio_presentacion') }}">
+                                <td class="{{ $base }} {{ $celda($fila, 'se_vende_por') }} {{ $celda($fila, 'combo') }} {{ $celda($fila, 'presentacion') }} {{ $celda($fila, 'trae') }} {{ $celda($fila, 'codigo_presentacion') }} {{ $celda($fila, 'precio_presentacion') }} {{ $celda($fila, 'ganancia_presentacion') }}">
                                     <span class="block">{{ $ver['se_vende_por'] !== '' ? $ver['se_vende_por'] : '—' }}</span>
                                     @if (($ver['combo'] ?? '') !== '')
                                         <span @class(['block text-xs', 'text-gray-600 dark:text-gray-400' => ! in_array('combo', $fila['mal'], true)])>{{ $ver['combo'] }}</span>
@@ -169,7 +169,7 @@
                                     @if ($ver['presentacion'] !== '' || $ver['trae'] !== '')
                                         <span class="block text-xs">{{ $ver['presentacion'] !== '' ? $ver['presentacion'] : '—' }}{{ $ver['presentacion'] !== '' && ! str_contains($ver['presentacion'], ' de ') && $ver['trae'] !== '' ? ' de '.$ver['trae'] : '' }}</span>
                                         @if ($ver['precio_presentacion'] !== '')
-                                            <span @class(['block text-xs tabular-nums', 'font-semibold text-primary-700 dark:text-primary-400' => in_array('precio_presentacion', $fila['calculado'], true), 'text-gray-500' => ! in_array('precio_presentacion', $fila['calculado'], true)])>L {{ $ver['precio_presentacion'] }}</span>
+                                            <span @class(['block text-xs tabular-nums', 'font-semibold text-primary-700 dark:text-primary-400' => in_array('precio_presentacion', $fila['calculado'], true), 'text-gray-500' => ! in_array('precio_presentacion', $fila['calculado'], true)])>L {{ $ver['precio_presentacion'] }}{{ ($ver['ganancia_presentacion'] ?? '') !== '' ? ' · '.$ver['ganancia_presentacion'] : '' }}</span>
                                         @endif
                                         @if ($ver['codigo_presentacion'] !== '')
                                             <span class="block font-mono text-xs text-gray-500">{{ $ver['codigo_presentacion'] }}</span>
@@ -190,6 +190,10 @@
                                     @else
                                         <span class="inline-flex items-center gap-1 rounded-full bg-success-50 px-2 py-0.5 text-xs font-bold text-success-700 ring-1 ring-success-600/20 dark:bg-success-400/10 dark:text-success-300">✓ Lista</span>
                                     @endif
+                                    {{-- Con pérdida o más caro que sueltas (14-dic-2026): se importa igual. --}}
+                                    @foreach ($fila['avisos'] as $aviso)
+                                        <span class="mt-1 block text-xs font-semibold leading-snug text-warning-700 dark:text-warning-400">⚠ {{ $aviso }}</span>
+                                    @endforeach
                                     @foreach ($fila['notas'] as $nota)
                                         <span class="mt-1 block text-xs leading-snug text-gray-500 dark:text-gray-400">{{ $nota }}</span>
                                     @endforeach
@@ -214,6 +218,9 @@
                     <p class="min-w-0 flex-1 leading-relaxed">
                         <strong class="text-success-300">Todo listo.</strong>
                         Entran {{ number_format($revision['productos_total']) }} {{ $revision['productos_total'] === 1 ? 'producto' : 'productos' }}{{ $revision['con_existencia'] > 0 ? ' y su existencia, en una entrada «CARGA INICIAL»' : '' }}.
+                        @if ($revision['con_aviso'] > 0)
+                            <span class="text-warning-300">⚠ {{ $revision['con_aviso'] === 1 ? '1 fila tiene' : number_format($revision['con_aviso']).' filas tienen' }} aviso de precio: entran igual, revisalas.</span>
+                        @endif
                     </p>
                 @endif
 

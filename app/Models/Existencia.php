@@ -8,6 +8,7 @@ use App\Support\Dinero;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -74,6 +75,29 @@ class Existencia extends Model
     public function scopePorRevisar(Builder $query): Builder
     {
         return $query->where(fn (Builder $q) => $q->where('revisar', true)->orWhere('cantidad', '<', 0));
+    }
+
+    /**
+     * Se vende con pérdida (14-dic-2026): la unidad o alguna de sus
+     * presentaciones tiene un precio que no cubre el costo promedio con ISV.
+     * El mismo criterio que `AvisosDePrecio::conPerdida`, en SQL: precio y
+     * costo con ISV, al centavo. Sin costo todavía no avisa.
+     *
+     * @param Builder<Existencia> $query
+     *
+     * @return Builder<Existencia>
+     */
+    public function scopeConPerdida(Builder $query): Builder
+    {
+        return $query
+            ->where('existencias.costo_promedio', '>', 0)
+            ->whereExists(fn (QueryBuilder $sub) => $sub->selectRaw('1')
+                ->from('variantes as vp')
+                ->where(fn (QueryBuilder $q) => $q->whereColumn('vp.id', 'existencias.variante_id')->orWhereColumn('vp.variante_base_id', 'existencias.variante_id'))
+                ->where('vp.activo', true)
+                ->whereNull('vp.deleted_at')
+                ->where('vp.precio_venta', '>', 0)
+                ->whereRaw('vp.precio_venta < round(existencias.costo_promedio * vp.factor_base * (1 + vp.tasa_isv), 2)'));
     }
 
     /*

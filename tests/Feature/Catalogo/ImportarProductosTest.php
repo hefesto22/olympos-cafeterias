@@ -374,9 +374,9 @@ it('el Excel con los errores trae la columna Errores y las casillas en rojo', fu
     $servicio = app(ImportarProductosService::class);
     $hoja = $servicio->conErrores($ruta, $servicio->revisar($ruta)['filas'])->getSheetByName('Productos');
 
-    expect($hoja?->getCell('P1')->getValue())->toBe('Errores')
-        ->and($hoja?->getCell('P6')->getValue())->toContain('11 dígitos')
-        ->and($hoja?->getCell('P2')->getValue())->toBeNull()
+    expect($hoja?->getCell('Q1')->getValue())->toBe('Errores')
+        ->and($hoja?->getCell('Q6')->getValue())->toContain('11 dígitos')
+        ->and($hoja?->getCell('Q2')->getValue())->toBeNull()
         ->and($hoja?->getStyle('A6')->getFill()->getStartColor()->getRGB())->toBe('FEE2E2');
 });
 
@@ -577,3 +577,62 @@ it('lo que no se entiende del combo se marca', function (string $trae, array $ex
     'con presentación'   => ['1 Champu 700 ml', ['presentacion' => 'Caja', 'trae' => 6], 'Un combo no lleva presentación'],
     'sin nada'           => [' + ', [], 'Escribí qué trae así'],
 ]);
+
+// ── La ganancia de la presentación y los avisos de precio (14-dic-2026) ──
+//
+// "La unidad al 15, el paquete de 3 al 12": el paquete de promoción lleva su
+// propia ganancia. GOLDEN a mano (costo de la unidad con ISV, ISV 15 %):
+//   costo   30.00 ÷ 1.15 = 26.0870 sin ISV
+//   unidad  26.0870 × 1.15 × 1.15 = 34.50 → L 35.00
+//   paquete 26.0870 × 3 × 1.12 × 1.15 = 100.80 → L 101.00 (al 15 % serían L 104.00)
+
+it('GOLDEN · el paquete de 3 con su propia ganancia: la unidad al 15, el paquete al 12', function (): void {
+    $fila = ['codigo' => '7422999000031', 'nombre' => 'Jabón Protex 110 g', 'categoria' => 'Jabón y champú', 'presentacion' => 'Paquete', 'trae' => 3, 'costo' => 30, 'ganancia' => 15, 'ganancia_presentacion' => 12];
+    $revision = ipRevisar([$fila]);
+    $vista = ipFila($revision, 2);
+
+    expect($revision['con_error'])->toBe(0)
+        ->and($vista['ver']['precio'])->toBe('35.00')
+        ->and($vista['ver']['precio_presentacion'])->toBe('101.00')
+        ->and($vista['ver']['ganancia_presentacion'])->toBe('12 %')
+        ->and($vista['avisos'])->toBe([]);
+
+    app(ImportarProductosService::class)->importar(ipExcel([$fila]), laTienda(), elCajero(), 'protex.xlsx');
+
+    $paquete = Variante::query()->whereNotNull('variante_base_id')->whereHas('producto', fn ($q) => $q->where('nombre', 'JABÓN PROTEX 110 G'))->firstOrFail();
+
+    expect($paquete->ganancia)->toBe('12.00')
+        ->and($paquete->precio_venta)->toBe('101.00')
+        ->and($paquete->producto->ganancia)->toBe('15.00');
+});
+
+it('la ganancia de la presentación sin presentación, o con letras, es error', function (array $fila, string $columna): void {
+    $vista = ipFila(ipRevisar([['nombre' => 'Prueba', 'categoria' => 'Galletas', 'costo' => 10, 'ganancia' => 20, ...$fila]]), 2);
+
+    expect($vista['mal'])->toContain($columna);
+})->with([
+    'sin presentación' => [['ganancia_presentacion' => 12], 'presentacion'],
+    'con letras'       => [['presentacion' => 'Paquete', 'trae' => 3, 'ganancia_presentacion' => 'doce'], 'ganancia_presentacion'],
+]);
+
+it('avisa sin frenar: con pérdida y el paquete más caro que sueltas', function (): void {
+    // Costo 30.00 con ISV; precio escrito 25.00. Paquete de 3 a 120.00 > 3 × 25.
+    $revision = ipRevisar([['nombre' => 'Jabón Protex 110 g', 'categoria' => 'Jabón y champú', 'presentacion' => 'Paquete', 'trae' => 3, 'costo' => 30, 'precio' => 25, 'precio_presentacion' => 120]]);
+    $vista = ipFila($revision, 2);
+
+    expect($vista['errores'])->toBe([])
+        ->and($vista['avisos'])->toBe([
+            'Se vende con pérdida: a L 25.00 y cuesta L 30.00 con ISV.',
+            'Paquete de 3 a L 120.00 sale más caro que 3 sueltas (L 75.00).',
+        ])
+        ->and($revision['con_aviso'])->toBe(1)
+        ->and($revision['productos'])->toHaveCount(1);
+});
+
+it('un nombre del catálogo con otra tilde o en minúscula es el mismo: dice cuál es', function (): void {
+    ipExistente('CHÍCHARO', '7422999000048');
+
+    $vista = ipFila(ipRevisar([['nombre' => 'chicharo', 'categoria' => 'Galletas', 'precio' => 46]]), 2);
+
+    expect($vista['errores'])->toContain('Ya hay un producto que se llama «CHÍCHARO» en el catálogo.');
+});

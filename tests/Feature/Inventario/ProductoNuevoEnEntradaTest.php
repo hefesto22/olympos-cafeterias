@@ -176,6 +176,7 @@ it('los precios se calculan en el servidor: costo de la unidad, sugerido y sin c
             'empaque'        => '166.00',
             'precio_exacto'  => '6.90',
             'empaque_exacto' => '165.60',
+            'avisos'         => [],
         ]);
 });
 

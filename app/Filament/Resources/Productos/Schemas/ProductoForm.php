@@ -21,12 +21,14 @@ use App\Services\Catalogo\GenerarVariantesService;
 use App\Services\Catalogo\GuardarImagenesService;
 use App\Services\Catalogo\PrecioSugeridoService;
 use App\Services\Catalogo\SurtidoService;
+use App\Support\AvisosDePrecio;
 use App\Support\Cantidad;
 use App\Support\CostoConIsv;
 use App\Support\Dinero;
 use App\Support\ImageOptimizer;
 use App\Support\Mayusculas;
 use App\Support\Negocio;
+use App\Support\NombreDeProducto;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
@@ -1316,6 +1318,15 @@ class ProductoForm
         $hayOtros = false;
         $sinCodigo = false;
         $unidad = null;
+        /** @var list<string> $avisos con pérdida o más caro que sueltas (14-dic-2026) */
+        $avisos = [];
+        $precioPorClave = [];
+
+        foreach ($matriz as $fila) {
+            if (is_array($fila) && isset($fila['clave'])) {
+                $precioPorClave[(string) $fila['clave']] = $fila['precio_venta'] ?? null;
+            }
+        }
 
         foreach ($matriz as $clave => $fila) {
             if (! is_array($fila) || ! (bool) ($fila['activo'] ?? true)) {
@@ -1353,6 +1364,24 @@ class ProductoForm
             // Los otros códigos (6-dic-2026): con contorno, y venden lo mismo.
             foreach ($otros as $otro) {
                 $chip .= self::chip('+ '.e($otro), 'bg-white font-mono text-gray-600 ring-1 ring-inset ring-gray-950/10 dark:bg-white/5 dark:text-gray-300 dark:ring-white/10', 'Otro código: vende y recibe lo mismo');
+            }
+
+            // Con pérdida o más caro que sueltas (14-dic-2026): avisa, no frena.
+            $tasaFila = is_numeric($fila['tasa_isv'] ?? null) ? (string) $fila['tasa_isv'] : self::tasaGeneral();
+            $deQuien = ($sabor !== '' ? $sabor.' · ' : '').$presentacion;
+            $perdida = AvisosDePrecio::conPerdida($fila['precio_venta'] ?? null, $fila['costo'] ?? null, $tasaFila);
+            $masCara = $esEmpaque
+                ? AvisosDePrecio::masCaraQueSueltas($fila['precio_venta'] ?? null, $fila['factor_base'] ?? null, $precioPorClave[(string) $fila['base']] ?? null, $deQuien)
+                : null;
+
+            if ($perdida !== null) {
+                $chip .= self::chip('con pérdida', 'bg-danger-50 text-danger-700 ring-1 ring-inset ring-danger-600/20 dark:bg-danger-400/10 dark:text-danger-400', $perdida);
+                $avisos[] = "{$deQuien}: {$perdida}";
+            }
+
+            if ($masCara !== null) {
+                $chip .= self::chip('más caro que sueltas', 'bg-warning-50 text-warning-700 ring-1 ring-inset ring-warning-600/20 dark:bg-warning-400/10 dark:text-warning-400', $masCara);
+                $avisos[] = $masCara;
             }
 
             $tarjetas[$sabor][] = '<li class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">'
@@ -1437,8 +1466,13 @@ class ProductoForm
             .$cifra($presentaciones, $presentaciones === 1 ? 'presentación' : 'presentaciones')
             .$cifra($codigos, $codigos === 1 ? 'código' : 'códigos');
 
+        $alertas = $avisos === [] ? '' : '<div class="space-y-1 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger-700 ring-1 ring-inset ring-danger-600/20 dark:bg-danger-400/10 dark:text-danger-400" role="alert">'
+            .implode('', array_map(static fn (string $aviso): string => '<p>'.e($aviso).'</p>', $avisos))
+            .'<p class="text-gray-600 dark:text-gray-400">Se puede guardar igual; revisá el precio.</p></div>';
+
         return new HtmlString(
             '<div class="space-y-5">'
+            .$alertas
             .'<div class="grid gap-2 text-center '.($conSabores ? 'grid-cols-3' : 'grid-cols-2').'">'.$cifras.'</div>'
             .'<div class="space-y-2.5">'.$html.'</div>'
             .'<div class="space-y-3.5 border-t border-gray-100 pt-4 dark:border-white/10">'
@@ -1551,6 +1585,15 @@ class ProductoForm
                     ->label('Nombre')
                     ->required()
                     ->maxLength(255)
+                    // Lo que no trae código se encuentra por nombre: no se
+                    // repite, ni con otras tildes (14-dic-2026).
+                    ->rule(static fn (?Producto $record): Closure => static function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+                        $problema = is_string($value) ? NombreDeProducto::problema($value, $record?->getKey() !== null ? (int) $record->getKey() : null) : null;
+
+                        if ($problema !== null) {
+                            $fail($problema);
+                        }
+                    })
                     ->autofocus()
                     ->live(onBlur: true)
                     ->afterStateUpdated(function (Set $set, ?string $state, string $operation): void {

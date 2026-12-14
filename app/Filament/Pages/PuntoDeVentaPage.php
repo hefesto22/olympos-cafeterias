@@ -926,7 +926,14 @@ class PuntoDeVentaPage extends Page
     private function buscarEnModoEscaner(string $texto): void
     {
         if (CodigoBarras::pareceCodigo($texto)) {
-            $this->avisar("El código {$texto} no está registrado. Buscá el producto por nombre o cargale el código en Catálogo → Productos.");
+            // 14-dic-2026: el código del fardo lleva adentro el de la unidad.
+            // Si la unidad está, se dice de qué es: la cajera no se queda adivinando.
+            $deLaUnidad = CodigoBarras::unidadDelEmpaque($texto);
+            $unidad = $deLaUnidad !== null ? $this->porCodigoExacto($deLaUnidad) : null;
+
+            $this->avisar($unidad instanceof Variante
+                ? "El código {$texto} es de un empaque de «{$unidad->producto->nombre}» que todavía no tiene código. Vendé las unidades, o buscalo por nombre y elegí el empaque. Al recibirlo en una entrada, el código se le pone solo."
+                : "El código {$texto} no está registrado. Buscá el producto por nombre o cargale el código en Catálogo → Productos.");
             $this->limpiarBusqueda();
 
             return;

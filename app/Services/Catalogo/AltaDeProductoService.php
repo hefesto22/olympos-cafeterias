@@ -19,6 +19,7 @@ use App\Models\Variante;
 use App\Support\Cantidad;
 use App\Support\Dinero;
 use App\Support\Negocio;
+use App\Support\NombreDeProducto;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -138,11 +139,11 @@ final class AltaDeProductoService
      *
      * @return array{precio: string, empaque: ?string}
      */
-    public function sugeridos(string $costo, string $ganancia, string $tasaIsv, ?string $trae = null): array
+    public function sugeridos(string $costo, string $ganancia, string $tasaIsv, ?string $trae = null, ?string $gananciaEmpaque = null): array
     {
         return [
             'precio'  => PrecioSugeridoService::precioPara($costo, $ganancia, $tasaIsv),
-            'empaque' => $trae !== null ? PrecioSugeridoService::precioPara(Dinero::multiplicar($costo, $trae), $ganancia, $tasaIsv) : null,
+            'empaque' => $trae !== null ? PrecioSugeridoService::precioPara(Dinero::multiplicar($costo, $trae), $gananciaEmpaque ?? $ganancia, $tasaIsv) : null,
         ];
     }
 
@@ -157,13 +158,14 @@ final class AltaDeProductoService
         $forma = $this->formas()[$datos->seVendePor] ?? null;
 
         $comun = match (true) {
-            $nombre === ''                                                                                                         => 'Falta el nombre.',
-            $forma === null                                                                                                        => 'Se vende por '.$this->listaDeFormas().'.',
-            self::nombreOcupado($nombre)                                                                                           => "Ya hay un producto que se llama «{$nombre}».",
-            ! Categoria::query()->whereKey($datos->categoriaId)->exists()                                                          => 'No existe esa categoría.',
-            ! is_numeric($datos->tasaIsv) || Dinero::esNegativo($datos->tasaIsv) || Dinero::comparar($datos->tasaIsv, '1', 4) >= 0 => 'El ISV es 15 %, 18 % o exento.',
-            $datos->ganancia !== null && (! is_numeric($datos->ganancia) || Dinero::esNegativo($datos->ganancia))                  => 'La ganancia va en porcentaje, sin signo menos.',
-            default                                                                                                                => null,
+            $nombre === ''                                                                                                             => 'Falta el nombre.',
+            $forma === null                                                                                                            => 'Se vende por '.$this->listaDeFormas().'.',
+            NombreDeProducto::ocupado($nombre) !== null                                                                                => (string) NombreDeProducto::problema($nombre),
+            ! Categoria::query()->whereKey($datos->categoriaId)->exists()                                                              => 'No existe esa categoría.',
+            ! is_numeric($datos->tasaIsv) || Dinero::esNegativo($datos->tasaIsv) || Dinero::comparar($datos->tasaIsv, '1', 4) >= 0     => 'El ISV es 15 %, 18 % o exento.',
+            $datos->ganancia !== null && (! is_numeric($datos->ganancia) || Dinero::esNegativo($datos->ganancia))                      => 'La ganancia va en porcentaje, sin signo menos.',
+            $datos->gananciaEmpaque !== null && (! is_numeric($datos->gananciaEmpaque) || Dinero::esNegativo($datos->gananciaEmpaque)) => 'La ganancia del empaque va en porcentaje, sin signo menos.',
+            default                                                                                                                    => null,
         };
 
         if ($comun !== null || $forma === null) {
@@ -247,6 +249,9 @@ final class AltaDeProductoService
                         ...self::fila([(int) $this->empaqueDe($forma, $datos->empaque), ...$valores], $sabor->codigoEmpaque, (string) $sabor->precioEmpaque, Dinero::redondear(Dinero::multiplicar($costo, $trae), 4), $tasa),
                         'base'        => $claveBase,
                         'factor_base' => $trae,
+                        // Su propia ganancia (14-dic-2026): la entrada le
+                        // recalcula el precio con esa, no con la del producto.
+                        ...($datos->gananciaEmpaque !== null ? ['ganancia' => Dinero::redondear($datos->gananciaEmpaque)] : []),
                     ];
                 }
             }
@@ -270,6 +275,78 @@ final class AltaDeProductoService
         $base = $variantes->first(static fn (Variante $v): bool => $v->variante_base_id === null);
 
         return [$base, $variantes->first(static fn (Variante $v): bool => $v->variante_base_id !== null)];
+    }
+
+    /**
+     * Le agrega un empaque a un producto que ya existe (14-dic-2026): el
+     * fardo de la Coca que llegó con su código de 14 dígitos y el producto
+     * solo tenía la botella. Con sabores, el empaque es del sabor de esa
+     * base. Todo o nada: si el código ya lo tiene otro, no queda nada.
+     *
+     * @param Variante $base La unidad (o la libra) donde cuenta la existencia
+     * @param string $empaque «Fardo», «Caja»… de los de esa forma de vender
+     * @param string $precio El del empaque, con ISV
+     * @param ?string $ganancia La propia del empaque; null = la del producto
+     */
+    public function agregarEmpaque(Variante $base, string $empaque, string $trae, ?string $codigo, string $precio, ?string $ganancia = null): Variante
+    {
+        $producto = $base->producto;
+        $forma = null;
+
+        foreach ($this->formas() as $candidata) {
+            if ($producto instanceof Producto && $candidata['tipo'] === (int) $producto->tipo_producto_id && $candidata['unidad'] === (int) $producto->unidad_id) {
+                $forma = $candidata;
+            }
+        }
+
+        $empaqueId = $forma !== null ? $this->empaqueDe($forma, $empaque) : null;
+        $trae = Cantidad::leer($trae);
+        $codigo = self::codigo($codigo);
+
+        $problema = match (true) {
+            ! $producto instanceof Producto || $base->variante_base_id !== null                                                                 => 'Elegí la unidad del producto, no un empaque.',
+            $forma === null                                                                                                                     => "«{$producto->nombre}» no lleva empaques: agregáselo en Catálogo → Productos.",
+            $empaqueId === null                                                                                                                 => 'Los empaques son '.implode(', ', array_keys($forma['empaques'])).'.',
+            $trae === null || Dinero::comparar($trae, '1', Cantidad::ESCALA) <= 0 || (! $forma['decimales'] && Cantidad::tieneDecimales($trae)) => "Decí cuántas trae {$empaque}: un número entero mayor que 1.",
+            ! is_numeric($precio) || Dinero::comparar($precio, '0') <= 0                                                                        => "Falta el precio de {$empaque}.",
+            $ganancia !== null && (! is_numeric($ganancia) || Dinero::esNegativo($ganancia))                                                    => 'La ganancia va en porcentaje, sin signo menos.',
+            $codigo !== null && ($conflicto = $this->codigos->conflicto($codigo, null)) !== null                                                => $conflicto,
+            default                                                                                                                             => null,
+        };
+
+        if ($problema !== null || $forma === null || $empaqueId === null || $trae === null || ! $producto instanceof Producto) {
+            throw CatalogoException::altaInvalida($problema ?? 'Revisá el empaque.');
+        }
+
+        // El sabor de la base va también en el empaque: «VAINILLA · CAJA».
+        $sabores = $base->valores()->whereHas('atributo', fn ($q) => $q->where('valores_libres', true))->pluck('atributo_valores.id')->map(intval(...))->all();
+        $clave = Variante::construirClaveAtributos([$empaqueId, ...$sabores]);
+
+        if (Variante::query()->where('producto_id', $producto->id)->where('clave_atributos', $clave)->where('activo', true)->exists()) {
+            throw CatalogoException::altaInvalida("«{$producto->nombre}» ya tiene {$empaque}: elegilo para ponerle el código.");
+        }
+
+        return DB::transaction(function () use ($producto, $base, $empaqueId, $sabores, $trae, $codigo, $precio, $ganancia): Variante {
+            $datos = [
+                'precio_venta'        => Dinero::redondear($precio),
+                'costo'               => Dinero::redondear(Dinero::multiplicar($base->costo, $trae), 4),
+                'tasa_isv'            => $base->tasa_isv,
+                'controla_existencia' => true,
+                'activo'              => true,
+                'ganancia'            => $ganancia !== null ? Dinero::redondear($ganancia) : null,
+            ];
+
+            /** @var Variante $empaque */
+            $empaque = $this->generador->paraProducto($producto, array_map(static fn (int $id): array => [$id], [$empaqueId, ...$sabores]), $datos)->firstOrFail();
+
+            if ($codigo !== null) {
+                $this->codigos->asignarPrincipal($empaque, $codigo);
+            }
+
+            $this->generador->enlazarPresentacion($empaque->refresh(), $base->refresh(), $trae);
+
+            return $empaque->refresh();
+        });
     }
 
     /**
@@ -335,16 +412,16 @@ final class AltaDeProductoService
 
     public static function nombreLimpio(string $nombre): string
     {
-        return trim((string) preg_replace('/\s+/u', ' ', $nombre));
+        return NombreDeProducto::limpio($nombre);
     }
 
     /**
-     * ¿Ya hay un producto con ese nombre? Sin importar mayúsculas: en el súper
-     * todo se guarda en mayúsculas (6-dic-2026).
+     * ¿Ya hay un producto con ese nombre? Sin importar mayúsculas ni tildes
+     * (6 y 14-dic-2026): ver `NombreDeProducto`.
      */
     public static function nombreOcupado(string $nombre): bool
     {
-        return Producto::query()->whereRaw('lower(nombre) = ?', [mb_strtolower(self::nombreLimpio($nombre))])->exists();
+        return NombreDeProducto::ocupado($nombre) !== null;
     }
 
     // ── Lo que se revisa ─────────────────────────────────────────────────
@@ -388,7 +465,7 @@ final class AltaDeProductoService
         $codigos = [];
 
         foreach ($datos->sabores as $sabor) {
-            $nombre = mb_strtolower(self::nombreLimpio($sabor->nombre));
+            $nombre = NombreDeProducto::clave($sabor->nombre);
 
             if ($nombre === '') {
                 return 'Falta el nombre de un sabor.';

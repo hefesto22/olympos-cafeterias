@@ -45,6 +45,7 @@
         combo: null,
         nuevo: null,
         tNuevo: null,
+        empaque: null,
 
         foco() { this.$nextTick(() => this.$refs.campo?.focus()) },
 
@@ -71,7 +72,8 @@
             if (r.estado === 'caja') { this.abrirCaja(r.caja); return; }
             if (r.estado === 'combo') { this.abrirCombo(r.combo); return; }
             if (r.estado === 'nuevo') { this.abrirNuevo(r.nuevo); return; }
-            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; this.combo = null; this.nuevo = null; }
+            if (r.estado === 'empaque') { this.abrirEmpaque(r.empaque); return; }
+            if (r.estado === 'agregado') { this.$refs.campo.value = ''; this.opciones = []; this.caja = null; this.combo = null; this.nuevo = null; this.empaque = null; }
             if (r.estado === 'varios') { this.opciones = r.opciones; this.sel = 0; }
             if (r.estado === 'error') { this.opciones = []; this.$refs.campo.select(); }
         },
@@ -161,6 +163,7 @@
             this.opciones = [];
             this.$refs.campo.value = '';
             this.caja = null;
+            this.empaque = null;
             this.combo = { ...combo };
             setTimeout(() => { this.$refs.costoCombo?.focus(); this.$refs.costoCombo?.select(); }, 60);
         },
@@ -176,11 +179,61 @@
 
         cancelarCombo() { this.combo = null; this.aviso = ''; this.foco(); },
 
+        {{-- El fardo que se reconoce por su código de 14 dígitos (14-dic-2026). --}}
+        abrirEmpaque(e) {
+            this.opciones = [];
+            this.$refs.campo.value = '';
+            this.caja = null;
+            this.combo = null;
+            this.nuevo = null;
+            this.empaque = {
+                ...e,
+                elegido: e.empaques.includes('Fardo') ? 'Fardo' : (e.empaques[0] ?? ''),
+                trae: '', precio: '', gananciaPropia: '', error: '',
+            };
+            setTimeout(() => (e.sin_codigo.length > 0 ? this.$root.querySelector('[data-primer-empaque=true]') : this.$refs.traeEmpaque)?.focus(), 60);
+        },
+
+        async asignarAlEmpaque(id) {
+            if (this.empaque === null || this.ocupado) return;
+            const e = this.empaque;
+            this.ocupado = true;
+            e.error = '';
+            try {
+                const r = await $wire.asignarCodigo(id, e.codigo, e.cantidad);
+                if (r.estado === 'error') { e.error = r.mensaje; } else { this.empaque = null; this.mostrar(r); }
+            } finally { this.ocupado = false; if (this.empaque === null) this.foco(); }
+        },
+
+        async crearEmpaque() {
+            if (this.empaque === null || this.ocupado) return;
+            const e = this.empaque;
+            this.ocupado = true;
+            e.error = '';
+            try {
+                const r = await $wire.crearEmpaque({
+                    base_id: e.base_id, codigo: e.codigo, cantidad: e.cantidad, empaque: e.elegido,
+                    trae: e.trae, precio: e.precio, ganancia: e.gananciaPropia,
+                });
+                if (r.estado === 'error') { e.error = r.mensaje; } else { this.empaque = null; this.mostrar(r); }
+            } finally { this.ocupado = false; if (this.empaque === null) this.foco(); }
+        },
+
+        async otroProducto() {
+            if (this.empaque === null || this.ocupado) return;
+            const e = this.empaque;
+            this.empaque = null;
+            this.mostrar(await $wire.productoNuevoCon(e.codigo, e.cantidad));
+        },
+
+        cancelarEmpaque() { this.empaque = null; this.aviso = ''; this.foco(); },
+
         abrirNuevo(n) {
             this.opciones = [];
             this.$refs.campo.value = '';
             this.caja = null;
             this.combo = null;
+            this.empaque = null;
             const forma = n.formas[0];
             this.nuevo = {
                 ...n,
@@ -188,7 +241,7 @@
                 deEmpaque: n.de_empaque && forma.empaques.length > 0,
                 empaque: this.empaqueInicial(forma),
                 trae: '', codigoUnidad: '', llegaron: n.cantidad, costo: '', ganancia: n.ganancia,
-                precio: '', precioEmpaque: '', sug: {}, error: '',
+                precio: '', precioEmpaque: '', gananciaEmpaque: '', sug: {}, error: '',
                 buscando: false, busqueda: '', resultados: [], sel: 0,
             };
             setTimeout(() => this.$refs.nombreNuevo?.focus(), 60);
@@ -232,20 +285,24 @@
 
         conGanancia() { return String(this.nuevo?.ganancia ?? '').trim() !== '' },
 
+        {{-- El empaque sale de su ganancia, o de la del producto (14-dic-2026). --}}
+        conGananciaDelEmpaque() { return this.conGanancia() || String(this.nuevo?.gananciaEmpaque ?? '').trim() !== '' },
+
         recalcularNuevo() {
             clearTimeout(this.tNuevo);
             this.tNuevo = setTimeout(async () => {
                 const n = this.nuevo;
                 if (n === null) return;
-                const s = await $wire.preciosDelNuevo(n.costo, n.ganancia, n.tasa, n.trae, n.deEmpaque);
+                const s = await $wire.preciosDelNuevo(n.costo, n.ganancia, n.tasa, n.trae, n.deEmpaque, n.gananciaEmpaque, n.precio, n.precioEmpaque, n.empaque);
                 if (this.nuevo !== n) return;
                 n.sug = s;
-                if (this.conGanancia()) { n.precio = s.precio ?? ''; n.precioEmpaque = s.empaque ?? ''; }
+                if (this.conGanancia()) n.precio = s.precio ?? '';
+                if (this.conGananciaDelEmpaque()) n.precioEmpaque = s.empaque ?? '';
             }, 250);
         },
 
-        ayudaPrecio(cerrado, exacto) {
-            if (! this.conGanancia()) return 'Escribilo a mano o poné la ganancia.';
+        ayudaPrecio(cerrado, exacto, delEmpaque = false) {
+            if (! (delEmpaque ? this.conGananciaDelEmpaque() : this.conGanancia())) return 'Escribilo a mano o poné la ganancia.';
             if (! cerrado) return 'Sale de la ganancia al escribir el costo.';
             return exacto && exacto !== cerrado ? `Sale de la ganancia: ${exacto} cerrado a ${cerrado}` : 'Sale de la ganancia.';
         },
@@ -260,6 +317,7 @@
                     codigo: n.codigo, nombre: n.nombre, categoria: n.categoria, forma: n.forma, tasa: n.tasa,
                     de_empaque: n.deEmpaque, empaque: n.empaque, trae: n.trae, codigo_unidad: n.codigoUnidad,
                     llegaron: n.llegaron, costo: n.costo, ganancia: n.ganancia, precio: n.precio, precio_empaque: n.precioEmpaque,
+                    ganancia_empaque: n.gananciaEmpaque,
                 });
                 if (r.estado === 'error') { n.error = r.mensaje; } else { this.nuevo = null; this.mostrar(r); }
             } finally { this.ocupado = false; if (this.nuevo === null) this.foco(); }
@@ -547,6 +605,120 @@
         </div>
     </template>
 
+    {{-- El fardo que se reconoce: su código lleva adentro el de la unidad. --}}
+    <template x-if="empaque">
+        <div
+            x-on:keydown.escape.prevent.stop="cancelarEmpaque()"
+            class="mt-3 rounded-xl border border-primary-200 bg-primary-50/60 p-4 dark:border-primary-400/20 dark:bg-primary-400/5"
+        >
+            <div>
+                <p class="text-base font-semibold text-gray-950 dark:text-white">
+                    El código <span class="tabular-nums" x-text="empaque.codigo"></span> es de un empaque de <span x-text="empaque.producto"></span>
+                </p>
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                    Lleva adentro el código de <span x-text="empaque.unidad"></span><span x-show="empaque.costo_unidad" x-text="' (' + empaque.costo_unidad + ' c/u)'"></span>. ¿Cuál empaque es?
+                </p>
+            </div>
+
+            <div class="mt-3 flex flex-wrap gap-2" x-show="empaque.sin_codigo.length > 0">
+                <template x-for="(opcion, i) in empaque.sin_codigo" :key="opcion.id">
+                    <button
+                        type="button"
+                        x-on:click="asignarAlEmpaque(opcion.id)"
+                        x-bind:data-primer-empaque="i === 0"
+                        x-bind:disabled="ocupado"
+                        class="rounded-lg bg-primary-600 px-3 py-2 text-sm font-semibold text-white shadow-xs hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+                        x-text="'Es ' + opcion.etiqueta.replace(empaque.producto + ' · ', '') + ': ponerle este código'"
+                    ></button>
+                </template>
+            </div>
+
+            <div class="mt-4" x-show="empaque.empaques.length > 0">
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="empaque.sin_codigo.length > 0 ? 'O es un empaque que todavía no tiene:' : 'Todavía no tiene empaques. Creálo con este código:'"></p>
+                <div class="mt-2 flex flex-wrap items-end gap-4">
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Empaque</span>
+                        <select
+                            x-model="empaque.elegido"
+                            class="mt-1 block w-36 rounded-lg border border-gray-300 bg-white py-1.5 text-sm dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        >
+                            <template x-for="nombre in empaque.empaques" :key="nombre">
+                                <option x-bind:value="nombre" x-text="nombre" x-bind:selected="nombre === empaque.elegido"></option>
+                            </template>
+                        </select>
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Trae</span>
+                        <input
+                            type="number"
+                            min="2"
+                            step="1"
+                            x-ref="traeEmpaque"
+                            x-model="empaque.trae"
+                            x-on:keydown.enter.prevent.stop="crearEmpaque()"
+                            placeholder="24"
+                            class="mt-1 block w-24 rounded-lg border border-gray-300 bg-white py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Ganancia %</span>
+                        <input
+                            type="text"
+                            inputmode="decimal"
+                            x-model="empaque.gananciaPropia"
+                            x-on:keydown.enter.prevent.stop="crearEmpaque()"
+                            x-bind:placeholder="empaque.ganancia !== '' ? 'La misma: ' + empaque.ganancia + ' %' : 'Sin ganancia'"
+                            class="mt-1 block w-36 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200">Precio</span>
+                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-500/20 dark:border-white/10 dark:bg-white/5">
+                            <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
+                            <input
+                                type="text"
+                                inputmode="decimal"
+                                x-model="empaque.precio"
+                                x-on:keydown.enter.prevent.stop="crearEmpaque()"
+                                x-bind:placeholder="(empaque.gananciaPropia !== '' || empaque.ganancia !== '') && empaque.costo_unidad ? 'Sale de la ganancia' : 'Escribilo'"
+                                class="block w-36 border-0 bg-transparent py-1.5 pe-3 text-end text-sm tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
+                            />
+                        </span>
+                    </label>
+                </div>
+            </div>
+
+            <p x-show="empaque.error !== ''" x-text="empaque.error" class="mt-3 text-sm font-medium text-danger-600 dark:text-danger-400" role="alert"></p>
+
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <button
+                    type="button"
+                    x-on:click="otroProducto()"
+                    class="text-sm font-medium text-primary-700 hover:underline dark:text-primary-400"
+                >No, es de otro producto</button>
+
+                <div class="flex gap-2">
+                    <button
+                        type="button"
+                        x-on:click="cancelarEmpaque()"
+                        class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5"
+                    >Cancelar</button>
+                    <button
+                        type="button"
+                        x-show="empaque.empaques.length > 0"
+                        x-on:click="crearEmpaque()"
+                        x-bind:disabled="ocupado"
+                        class="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-primary-700 shadow-xs ring-1 ring-gray-300 hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/5 dark:text-primary-300"
+                        x-text="'Crear ' + (empaque.elegido || 'el empaque').toLowerCase() + ' y agregar ' + empaque.cantidad"
+                    ></button>
+                </div>
+            </div>
+        </div>
+    </template>
+
     {{-- Producto nuevo: el código no existe. --}}
     <template x-if="nuevo">
         <div
@@ -797,6 +969,7 @@
                                 inputmode="decimal"
                                 x-model="nuevo.precio"
                                 x-bind:readonly="conGanancia()"
+                                x-on:input="recalcularNuevo()"
                                 x-on:keydown.enter.prevent.stop="crearNuevo()"
                                 class="block w-full border-0 bg-transparent py-2 pe-3 text-end text-sm font-semibold tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
                             />
@@ -804,22 +977,46 @@
                         <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="ayudaPrecio(nuevo.sug.precio, nuevo.sug.precio_exacto)"></span>
                     </label>
 
+                    {{-- Su propia ganancia: el paquete de promoción al 12 y la unidad al 15. --}}
+                    <label class="block" x-show="nuevo.deEmpaque">
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'Ganancia ' + delEmpaque() + ' %'"></span>
+                        <input
+                            type="text"
+                            inputmode="decimal"
+                            x-model="nuevo.gananciaEmpaque"
+                            x-on:input="recalcularNuevo()"
+                            x-on:keydown.enter.prevent.stop="crearNuevo()"
+                            x-bind:placeholder="conGanancia() ? 'La misma: ' + nuevo.ganancia + ' %' : 'Sin ganancia'"
+                            class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-end text-sm tabular-nums dark:border-white/10 dark:bg-white/5 dark:text-white"
+                        />
+                    </label>
+
                     <label class="block" x-show="nuevo.deEmpaque">
                         <span class="text-sm font-medium text-gray-700 dark:text-gray-200" x-text="'Precio ' + delEmpaque() + (nuevo.trae ? ' de ' + nuevo.trae : '')"></span>
-                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white dark:border-white/10 dark:bg-white/5" x-bind:class="conGanancia() ? 'bg-gray-50 dark:bg-white/0' : ''">
+                        <span class="mt-1 flex items-center rounded-lg border border-gray-300 bg-white dark:border-white/10 dark:bg-white/5" x-bind:class="conGananciaDelEmpaque() ? 'bg-gray-50 dark:bg-white/0' : ''">
                             <span class="ps-3 text-sm text-gray-500 dark:text-gray-400">L</span>
                             <input
                                 type="text"
                                 inputmode="decimal"
                                 x-model="nuevo.precioEmpaque"
-                                x-bind:readonly="conGanancia()"
+                                x-bind:readonly="conGananciaDelEmpaque()"
+                                x-on:input="recalcularNuevo()"
                                 x-on:keydown.enter.prevent.stop="crearNuevo()"
                                 class="block w-full border-0 bg-transparent py-2 pe-3 text-end text-sm font-semibold tabular-nums shadow-none outline-none focus:border-0 focus:outline-none focus:ring-0 dark:text-white"
                             />
                         </span>
-                        <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="ayudaPrecio(nuevo.sug.empaque, nuevo.sug.empaque_exacto)"></span>
+                        <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="ayudaPrecio(nuevo.sug.empaque, nuevo.sug.empaque_exacto, true)"></span>
                     </label>
                 </div>
+
+                {{-- Con pérdida o más caro que sueltas (14-dic-2026): avisa, no frena. --}}
+                <template x-if="(nuevo.sug.avisos ?? []).length > 0">
+                    <div class="space-y-1 rounded-lg bg-warning-50 px-3 py-2 text-sm font-medium text-warning-700 ring-1 ring-inset ring-warning-600/20 dark:bg-warning-400/10 dark:text-warning-400" role="status">
+                        <template x-for="aviso in nuevo.sug.avisos" :key="aviso">
+                            <p x-text="'⚠ ' + aviso"></p>
+                        </template>
+                    </div>
+                </template>
 
                 <p x-show="nuevo.error !== ''" x-text="nuevo.error" class="text-sm font-medium text-danger-600 dark:text-danger-400" role="alert"></p>
 

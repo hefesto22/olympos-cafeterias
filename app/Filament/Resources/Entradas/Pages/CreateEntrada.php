@@ -25,6 +25,7 @@ use App\Services\Catalogo\CodigosDeBarraService;
 use App\Services\Catalogo\PrecioSugeridoService;
 use App\Services\Catalogo\SurtidoService;
 use App\Services\Inventario\RegistrarEntradaService;
+use App\Support\AvisosDePrecio;
 use App\Support\Cantidad;
 use App\Support\CostoConIsv;
 use App\Support\Dinero;
@@ -118,6 +119,26 @@ class CreateEntrada extends CreateRecord
                 ->success()
                 ->send();
         }
+
+        // 14-dic-2026: lo que tiene precio a mano no se movió. Si el costo
+        // nuevo lo pasó, se dice ahora y no el día que alguien saque cuentas.
+        $conPerdida = Existencia::query()
+            ->conPerdida()
+            ->where('tienda_id', $entrada->tienda_id)
+            ->whereIn('variante_id', $bases)
+            ->with('variante.producto:id,nombre')
+            ->get();
+
+        if ($conPerdida->isNotEmpty()) {
+            $nombres = $conPerdida->map(fn (Existencia $e): string => $e->variante->producto->nombre ?? '')->filter()->unique()->values();
+
+            Notification::make()
+                ->title($nombres->count() === 1 ? 'Un producto quedó vendiéndose con pérdida' : "{$nombres->count()} productos quedaron vendiéndose con pérdida")
+                ->body('El costo nuevo pasó al precio: '.$nombres->take(5)->implode(', ').($nombres->count() > 5 ? ' y '.($nombres->count() - 5).' más' : '').'. Cambiales el precio en Productos, o poneles ganancia % para que se ajuste solo.')
+                ->warning()
+                ->persistent()
+                ->send();
+        }
     }
 
     /**
@@ -125,7 +146,7 @@ class CreateEntrada extends CreateRecord
      * (14-oct-2026). Devuelve a Alpine qué pasó, para que lo diga debajo del
      * buscador sin una notificación por cada escaneo.
      *
-     * @return array{estado: string, mensaje?: string, opciones?: list<array{id: int, etiqueta: string}>, caja?: array<string, mixed>, combo?: array<string, mixed>, nuevo?: array<string, mixed>}
+     * @return array{estado: string, mensaje?: string, opciones?: list<array{id: int, etiqueta: string}>, caja?: array<string, mixed>, combo?: array<string, mixed>, nuevo?: array<string, mixed>, empaque?: array<string, mixed>}
      */
     public function agregarPorTexto(string $texto): array
     {
@@ -146,7 +167,10 @@ class CreateEntrada extends CreateRecord
         }
 
         if (CodigoBarras::pareceCodigo($buscado)) {
-            return $this->ofrecerProductoNuevo(CodigoBarras::normalizar($buscado), $cantidad);
+            // El fardo de algo que ya está: su código de 14 dígitos lleva
+            // adentro el de la unidad (14-dic-2026).
+            return $this->empaqueReconocido(CodigoBarras::normalizar($buscado), $cantidad)
+                ?? $this->ofrecerProductoNuevo(CodigoBarras::normalizar($buscado), $cantidad);
         }
 
         if (mb_strlen($buscado) < 2) {
@@ -230,12 +254,17 @@ class CreateEntrada extends CreateRecord
      * calcula el servidor con bcmath: 34.50 en JavaScript puede ser
      * 34.4999… y cerrar para abajo.
      *
-     * @return array{unidad: ?string, precio: ?string, empaque: ?string, precio_exacto: ?string, empaque_exacto: ?string}
+     * El empaque puede llevar su propia ganancia (14-dic-2026: "la unidad al
+     * 15, el paquete de 3 al 12"); vacía, la del producto. Y los avisos de
+     * `AvisosDePrecio` con los precios como van a quedar —los calculados o
+     * los escritos a mano—: con pérdida, o el empaque más caro que sueltas.
+     *
+     * @return array{unidad: ?string, precio: ?string, empaque: ?string, precio_exacto: ?string, empaque_exacto: ?string, avisos: list<string>}
      */
     #[Renderless]
-    public function preciosDelNuevo(mixed $costo, mixed $ganancia, mixed $tasa, mixed $trae, bool $deEmpaque): array
+    public function preciosDelNuevo(mixed $costo, mixed $ganancia, mixed $tasa, mixed $trae, bool $deEmpaque, mixed $gananciaEmpaque = null, mixed $precio = null, mixed $precioEmpaque = null, mixed $empaque = null): array
     {
-        $vacio = ['unidad' => null, 'precio' => null, 'empaque' => null, 'precio_exacto' => null, 'empaque_exacto' => null];
+        $vacio = ['unidad' => null, 'precio' => null, 'empaque' => null, 'precio_exacto' => null, 'empaque_exacto' => null, 'avisos' => []];
         $costo = self::numeroEscrito($costo);
         $tasa = self::tasaElegida($tasa);
         $trae = $deEmpaque ? Cantidad::leer(is_scalar($trae) ? (string) $trae : '') : null;
@@ -247,25 +276,35 @@ class CreateEntrada extends CreateRecord
         $porUnidad = $trae !== null ? Dinero::dividir($costo, $trae) : $costo;
         $salida = [...$vacio, 'unidad' => $trae !== null ? Dinero::formatearCosto(Dinero::redondear($porUnidad, 4)) : null];
         $ganancia = self::numeroEscrito($ganancia);
-
-        if ($ganancia === null || Dinero::comparar($costo, '0') <= 0) {
-            return $salida;
-        }
-
+        $delEmpaque = $trae !== null ? (self::numeroEscrito($gananciaEmpaque) ?? $ganancia) : null;
         $sinIsv = CostoConIsv::paraGuardar($porUnidad, $tasa);
-        $sugeridos = app(AltaDeProductoService::class)->sugeridos($sinIsv, $ganancia, $tasa, $trae);
-        $exacto = static fn (string $costoBase): string => Dinero::redondear(Dinero::multiplicar(
-            Dinero::multiplicar($costoBase, Dinero::sumar('1', Dinero::dividir($ganancia, '100'))),
+        $exacto = static fn (string $costoBase, string $conGanancia): string => Dinero::redondear(Dinero::multiplicar(
+            Dinero::multiplicar($costoBase, Dinero::sumar('1', Dinero::dividir($conGanancia, '100'))),
             Dinero::sumar('1', $tasa),
         ));
 
-        return [
-            ...$salida,
-            'precio'         => $sugeridos['precio'],
-            'empaque'        => $sugeridos['empaque'],
-            'precio_exacto'  => $exacto($sinIsv),
-            'empaque_exacto' => $trae !== null ? $exacto(Dinero::multiplicar($sinIsv, $trae)) : null,
-        ];
+        if (Dinero::comparar($costo, '0') > 0 && $ganancia !== null) {
+            $salida['precio'] = PrecioSugeridoService::precioPara($sinIsv, $ganancia, $tasa);
+            $salida['precio_exacto'] = $exacto($sinIsv, $ganancia);
+        }
+
+        if (Dinero::comparar($costo, '0') > 0 && $trae !== null && $delEmpaque !== null) {
+            $salida['empaque'] = PrecioSugeridoService::precioPara(Dinero::multiplicar($sinIsv, $trae), $delEmpaque, $tasa);
+            $salida['empaque_exacto'] = $exacto(Dinero::multiplicar($sinIsv, $trae), $delEmpaque);
+        }
+
+        $precioFinal = $salida['precio'] ?? self::numeroEscrito($precio);
+        $empaqueFinal = $trae !== null ? ($salida['empaque'] ?? self::numeroEscrito($precioEmpaque)) : null;
+        $nombre = is_string($empaque) && trim($empaque) !== '' ? trim($empaque) : 'El empaque';
+        $perdidaDelEmpaque = $trae !== null ? AvisosDePrecio::conPerdida($empaqueFinal, Dinero::multiplicar($sinIsv, $trae), $tasa) : null;
+
+        $salida['avisos'] = array_values(array_filter([
+            AvisosDePrecio::conPerdida($precioFinal, $sinIsv, $tasa),
+            $perdidaDelEmpaque !== null ? "{$nombre}: {$perdidaDelEmpaque}" : null,
+            $trae !== null ? AvisosDePrecio::masCaraQueSueltas($empaqueFinal, $trae, $precioFinal, $nombre) : null,
+        ], static fn (?string $aviso): bool => $aviso !== null));
+
+        return $salida;
     }
 
     /**
@@ -304,6 +343,7 @@ class CreateEntrada extends CreateRecord
         $tasa = self::tasaElegida($datos['tasa'] ?? null);
         $costo = self::numeroEscrito($datos['costo'] ?? null);
         $ganancia = self::numeroEscrito($datos['ganancia'] ?? null);
+        $gananciaEmpaque = $deEmpaque ? self::numeroEscrito($datos['ganancia_empaque'] ?? null) : null;
         $categoria = is_numeric($datos['categoria'] ?? null) ? (int) $datos['categoria'] : 0;
 
         $problema = match (true) {
@@ -324,14 +364,16 @@ class CreateEntrada extends CreateRecord
 
         $costoBase = CostoConIsv::paraGuardar($trae !== null ? Dinero::dividir($costo, $trae) : $costo, $tasa);
 
-        if ($ganancia !== null) {
-            $sugeridos = $alta->sugeridos($costoBase, $ganancia, $tasa, $trae);
-            $precio = $sugeridos['precio'];
-            $precioEmpaque = $sugeridos['empaque'];
-        } else {
-            $precio = self::numeroEscrito($datos['precio'] ?? null) ?? '0';
-            $precioEmpaque = $deEmpaque ? self::numeroEscrito($datos['precio_empaque'] ?? null) : null;
-        }
+        // Cada precio sale de su ganancia, o queda como se escribió.
+        $precio = $ganancia !== null
+            ? $alta->sugeridos($costoBase, $ganancia, $tasa)['precio']
+            : (self::numeroEscrito($datos['precio'] ?? null) ?? '0');
+        $delEmpaque = $gananciaEmpaque ?? $ganancia;
+        $precioEmpaque = match (true) {
+            ! $deEmpaque         => null,
+            $delEmpaque !== null => $alta->sugeridos($costoBase, $delEmpaque, $tasa, $trae)['empaque'],
+            default              => self::numeroEscrito($datos['precio_empaque'] ?? null),
+        };
 
         $codigoUnidad = CodigoBarras::normalizar(is_scalar($datos['codigo_unidad'] ?? null) ? (string) $datos['codigo_unidad'] : '');
 
@@ -349,6 +391,7 @@ class CreateEntrada extends CreateRecord
                 trae: $trae,
                 codigoEmpaque: $deEmpaque ? $codigo : null,
                 precioEmpaque: $precioEmpaque,
+                gananciaEmpaque: $gananciaEmpaque,
             ));
         } catch (GrupoOlympoException $e) {
             return ['estado' => 'error', 'mensaje' => $e->getMessage()];
@@ -395,6 +438,146 @@ class CreateEntrada extends CreateRecord
 
         if ($resultado['estado'] === 'agregado') {
             $resultado['mensaje'] = '✓ El código '.CodigoBarras::normalizar($codigo).' ahora también es de '.(EntradaForm::etiquetaDe($varianteId) ?? $variante->producto->nombre).'. '.($resultado['mensaje'] ?? '');
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * EL FARDO QUE SE RECONOCE (14-dic-2026). El código de 14 dígitos del
+     * fardo lleva adentro el de la botella (`CodigoBarras::unidadDelEmpaque`).
+     * Si la botella ya está en el catálogo, en vez de «Producto nuevo» se
+     * pregunta: ¿es el fardo que ya tiene sin código, o un empaque nuevo de
+     * ese producto? Null si no se reconoce: sigue «Producto nuevo».
+     *
+     * @return array{estado: string, mensaje?: string, empaque?: array<string, mixed>}|null
+     */
+    private function empaqueReconocido(string $codigo, string $cantidad): ?array
+    {
+        $deLaUnidad = CodigoBarras::unidadDelEmpaque($codigo);
+        $id = $deLaUnidad !== null ? EntradaForm::porCodigo($deLaUnidad) : null;
+        $encontrada = $id !== null ? Variante::query()->with('producto')->find($id) : null;
+
+        if (! $encontrada instanceof Variante || ! $encontrada->producto instanceof Producto) {
+            return null;
+        }
+
+        $base = $encontrada->variante_base_id !== null
+            ? Variante::query()->with('producto')->find($encontrada->variante_base_id)
+            : $encontrada;
+
+        if (! $base instanceof Variante || ! $base->producto instanceof Producto) {
+            return null;
+        }
+
+        $usuario = Auth::user();
+
+        if (! $usuario instanceof User || ! $usuario->can('update', $base->producto)) {
+            return ['estado' => 'error', 'mensaje' => "El código {$codigo} parece un empaque de «{$base->producto->nombre}», pero no está registrado. Pedile a quien maneja el catálogo que se lo ponga."];
+        }
+
+        $alta = app(AltaDeProductoService::class);
+        $forma = null;
+
+        foreach ($alta->formas() as $nombre => $candidata) {
+            if ($candidata['tipo'] === (int) $base->producto->tipo_producto_id && $candidata['unidad'] === (int) $base->producto->unidad_id) {
+                $forma = ['nombre' => $nombre, ...$candidata];
+            }
+        }
+
+        // Los empaques que ya tiene sin código: el más probable es uno de esos.
+        $sinCodigo = Variante::query()
+            ->with('producto:id,nombre,unidad_id')
+            ->where('variante_base_id', $base->id)
+            ->where('activo', true)
+            ->whereDoesntHave('codigosBarra')
+            ->orderBy('factor_base')
+            ->get()
+            ->map(static fn (Variante $v): array => ['id' => $v->id, 'etiqueta' => EntradaForm::etiquetaPara($v)])
+            ->all();
+
+        $costo = app(SurtidoService::class)->costosVigentes([$base->id])[$base->id] ?? '0';
+        $ganancia = $base->ganancia ?? $base->producto->ganancia;
+
+        return [
+            'estado'  => 'empaque',
+            'empaque' => [
+                'codigo'     => $codigo,
+                'cantidad'   => Cantidad::formatear($cantidad),
+                'base_id'    => $base->id,
+                'producto'   => $base->producto->nombre,
+                'unidad'     => EntradaForm::etiquetaPara($base),
+                'forma'      => $forma['nombre'] ?? '',
+                'sin_codigo' => $sinCodigo,
+                // Lo que se puede crear: los empaques de esa forma de vender.
+                'empaques'     => $forma !== null ? array_keys($forma['empaques']) : [],
+                'decimales'    => $forma['decimales'] ?? false,
+                'ganancia'     => is_numeric($ganancia) ? rtrim(rtrim(Dinero::redondear((string) $ganancia), '0'), '.') : '',
+                'costo_unidad' => Dinero::comparar($costo, '0') > 0 ? Dinero::formatearCosto(EntradaForm::comoEnFactura($base, $costo)) : null,
+            ],
+        ];
+    }
+
+    /**
+     * «No, es otro producto»: el código no era del fardo de ese, se abre
+     * «Producto nuevo» como siempre.
+     *
+     * @return array{estado: string, mensaje?: string, nuevo?: array<string, mixed>}
+     */
+    public function productoNuevoCon(string $codigo, string $cantidad = '1'): array
+    {
+        return $this->ofrecerProductoNuevo(CodigoBarras::normalizar($codigo), Cantidad::leer($cantidad) ?? '1');
+    }
+
+    /**
+     * «Crear el empaque y agregar»: el fardo nace en el producto que ya
+     * existe, con el código escaneado, y entra a la entrada. El precio: el
+     * escrito, o el que da la ganancia sobre el costo de la unidad.
+     *
+     * @param array<string, mixed> $datos
+     *
+     * @return array{estado: string, mensaje?: string}
+     */
+    public function crearEmpaque(array $datos): array
+    {
+        $base = Variante::query()->with('producto')->find(is_numeric($datos['base_id'] ?? null) ? (int) $datos['base_id'] : 0);
+        $usuario = Auth::user();
+
+        if (! $base instanceof Variante || ! $base->producto instanceof Producto || ! $base->activo) {
+            return ['estado' => 'error', 'mensaje' => 'Ese producto ya no está activo.'];
+        }
+
+        if (! $usuario instanceof User || ! $usuario->can('update', $base->producto)) {
+            return ['estado' => 'error', 'mensaje' => 'No tenés permiso para cambiar los productos.'];
+        }
+
+        $empaque = is_string($datos['empaque'] ?? null) ? $datos['empaque'] : '';
+        $trae = is_scalar($datos['trae'] ?? null) ? (string) $datos['trae'] : '';
+        $codigo = is_scalar($datos['codigo'] ?? null) ? CodigoBarras::normalizar((string) $datos['codigo']) : '';
+        $llegaron = Cantidad::leer(is_scalar($datos['cantidad'] ?? null) ? (string) $datos['cantidad'] : '') ?? '1';
+        $ganancia = self::numeroEscrito($datos['ganancia'] ?? null);
+        $precio = self::numeroEscrito($datos['precio'] ?? null);
+        $costo = app(SurtidoService::class)->costosVigentes([$base->id])[$base->id] ?? '0';
+        $cuantas = Cantidad::leer($trae);
+        $conGanancia = $ganancia ?? (is_numeric($base->ganancia ?? $base->producto->ganancia) ? (string) ($base->ganancia ?? $base->producto->ganancia) : null);
+
+        if ($precio === null && $cuantas !== null && $conGanancia !== null && Dinero::comparar($costo, '0') > 0) {
+            $precio = PrecioSugeridoService::precioPara(Dinero::multiplicar($costo, $cuantas), $conGanancia, $base->tasa_isv);
+        }
+
+        try {
+            $nuevo = app(AltaDeProductoService::class)->agregarEmpaque($base, $empaque, $trae, $codigo, $precio ?? '0', $ganancia);
+        } catch (GrupoOlympoException $e) {
+            return ['estado' => 'error', 'mensaje' => $e->getMessage()];
+        }
+
+        $sugerido = $cuantas !== null && Dinero::comparar($costo, '0') > 0
+            ? self::legible(Dinero::redondear(EntradaForm::comoEnFactura($base, Dinero::multiplicar($costo, $cuantas)), 2))
+            : null;
+        $resultado = $this->agregarLinea($nuevo->id, Cantidad::formatear($llegaron), $sugerido);
+
+        if ($resultado['estado'] === 'agregado') {
+            $resultado['mensaje'] = '✓ '.(EntradaForm::etiquetaDe($nuevo->id) ?? $empaque).' quedó con el código '.$codigo.' a '.Dinero::formatear($nuevo->precio_venta).'. '.($resultado['mensaje'] ?? '');
         }
 
         return $resultado;

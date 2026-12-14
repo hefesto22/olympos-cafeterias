@@ -197,6 +197,11 @@ class ExistenciaResource extends Resource
                 Filter::make('debajo_del_sugerido')
                     ->label('Precio debajo del sugerido')
                     ->query(fn (Builder $query): Builder => $query->whereIn('existencias.id', self::debajoDelSugerido())),
+                // 14-dic-2026: peor que debajo del sugerido, el precio ni
+                // siquiera cubre lo que costó.
+                Filter::make('con_perdida')
+                    ->label('Se vende con pérdida')
+                    ->query(fn (Builder $query): Builder => $query->whereIn('existencias.id', Existencia::query()->conPerdida()->select('existencias.id'))),
             ])
             ->recordActions([
                 Action::make('ajustar')

@@ -31,6 +31,7 @@ final readonly class ProductoNuevo
      * @param ?string $trae cuántas unidades (o libras) trae el empaque
      * @param list<SaborNuevo> $sabores
      * @param list<array{variante_id: int, cantidad: string}> $combo lo que trae el combo
+     * @param ?string $gananciaEmpaque la del empaque, si es otra (14-dic-2026: "la unidad al 15, el paquete de 3 al 12"); null = la del producto
      */
     public function __construct(
         public string $nombre,
@@ -47,5 +48,6 @@ final readonly class ProductoNuevo
         public ?string $precioEmpaque = null,
         public array $sabores = [],
         public array $combo = [],
+        public ?string $gananciaEmpaque = null,
     ) {}
 }

@@ -62,6 +62,12 @@ class AvisosWidget extends StatsOverviewWidget
         if (Negocio::actual()->usa('inventario')) {
             $avisos[] = $this->inventario();
 
+            $perdida = $this->conPerdida();
+
+            if ($perdida instanceof Stat) {
+                $avisos[] = $perdida;
+            }
+
             $vencimientos = $this->vencimientos();
 
             if ($vencimientos instanceof Stat) {
@@ -144,6 +150,31 @@ class AvisosWidget extends StatsOverviewWidget
             ->url(ExistenciaResource::canViewAny() ? ExistenciaResource::getUrl('index', [
                 'filters' => [$principal === 'revisar' ? 'por_revisar' : $principal => ['isActive' => true]],
             ]) : null);
+    }
+
+    /**
+     * Lo que se vende por debajo del costo (14-dic-2026): la compra llegó más
+     * cara y el precio a mano se quedó en el de antes. Solo aparece si hay
+     * alguno, y solo a quien ve costos (Existencias): el costo no es de la
+     * cajera (§9.E7).
+     */
+    private function conPerdida(): ?Stat
+    {
+        if (! ExistenciaResource::canViewAny()) {
+            return null;
+        }
+
+        $cuantos = Existencia::query()->conPerdida()->count();
+
+        if ($cuantos === 0) {
+            return null;
+        }
+
+        return Stat::make('Con pérdida', (string) $cuantos)
+            ->description($cuantos === 1 ? 'Un producto se vende por debajo del costo' : "{$cuantos} productos se venden por debajo del costo")
+            ->descriptionIcon('heroicon-m-arrow-trending-down')
+            ->color('danger')
+            ->url(ExistenciaResource::getUrl('index', ['filters' => ['con_perdida' => ['isActive' => true]]]));
     }
 
     private static function cuantos(int $n, string $uno, string $varios): string

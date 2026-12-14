@@ -11,6 +11,7 @@ use App\Models\Producto;
 use App\Models\Variante;
 use App\Support\Cantidad;
 use App\Support\Dinero;
+use App\Support\NombreDeProducto;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -56,12 +57,11 @@ final class DuplicarProductoService
             throw CatalogoException::duplicadoInvalido('ponele nombre al nuevo.');
         }
 
-        $repetido = Producto::query()
-            ->whereRaw('lower(nombre) = ?', [mb_strtolower($nombre)])
-            ->exists();
+        // Sin mayúsculas ni tildes (14-dic-2026): ver `NombreDeProducto`.
+        $repetido = NombreDeProducto::ocupado($nombre);
 
-        if ($repetido) {
-            throw CatalogoException::duplicadoInvalido("ya hay un producto que se llama «{$nombre}».");
+        if ($repetido !== null) {
+            throw CatalogoException::duplicadoInvalido("ya hay un producto que se llama «{$repetido}».");
         }
 
         $variantes = $this->variantesDe($original);
