@@ -213,8 +213,9 @@ it('sin mercadería todavía, el costo de la libra se escribe y los empaques lo 
 
     expect($pantalla->get("data.matriz.{$libra}.costo_fijo"))->toBeFalse();
 
-    // Exento: el costo con ISV es el costo (10-dic-2026).
-    $pantalla->set("data.matriz.{$libra}.costo_isv", '16');
+    // Exento: el costo con ISV es el costo (10-dic-2026). Se escribe una
+    // vez, arriba (14-dic-2026).
+    $pantalla->set('data.costo_unidad', '16');
 
     expect(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.costo')))->toBe('400.00')
         ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Quintal').'.costo')))->toBe('1600.00');
@@ -228,8 +229,8 @@ it('el costo inicial se escribe con ISV y se guarda sin él (10-dic-2026)', func
     // 17.25 con ISV ÷ 1.15 = 15.00; la arroba, 15 × 25 = 375.00 (431.25 con
     // ISV); la libra con 20 %: 15 × 1.20 × 1.15 = 20.70 → al lempira, 21.00.
     $pantalla->set('data.tasa_isv_general', '0.1500')
-        ->set("data.matriz.{$libra}.costo_isv", '17.25')
-        ->assertSee('Costo con ISV')
+        ->set('data.costo_unidad', '17.25')
+        ->assertSee('con ISV')
         ->assertSee('L 431.25');
 
     expect(Dinero::redondear($pantalla->get("data.matriz.{$libra}.costo")))->toBe('15.00')
@@ -241,17 +242,27 @@ it('el costo inicial se escribe con ISV y se guarda sin él (10-dic-2026)', func
     expect((string) gpPresentacion($producto, 'Libra')->refresh()->costo)->toBe('15.0000');
 
     $otraVez = gpEditar($producto);
-    $otraVez->assertSet('data.matriz.'.gpFila($otraVez, 'Libra').'.costo_isv', '17.25');
+    $otraVez->assertSet('data.matriz.'.gpFila($otraVez, 'Libra').'.costo_isv', '17.25')
+        ->assertSet('data.costo_unidad', '17.25');
 });
 
-it('debajo de cada precio está el sugerido, con la ganancia de esa presentación', function (): void {
-    gpEditar(gpFrijol(gananciaQuintal: '15'))
-        // La libra ya está en su sugerido: 15 × 1.20 = 18.00.
-        ->assertSee('✓ L 18.00')
-        // La arroba con la general: 375 × 1.20 = 450.00.
-        ->assertSee('L 450.00</button>', false)
-        // El quintal con la suya: 1,500 × 1.15 = 1,725.00.
-        ->assertSee('L 1,725.00</button>', false);
+it('cada presentación tiene su ganancia; la vacía muestra la de la unidad (14-dic-2026)', function (): void {
+    $pantalla = gpEditar(gpFrijol(gananciaQuintal: '15'));
+    $quintal = gpFila($pantalla, 'Quintal');
+    $arroba = gpFila($pantalla, 'Arroba');
+
+    // El quintal con la suya; la arroba vacía, con la del producto de guía.
+    expect(Dinero::comparar((string) $pantalla->get("data.matriz.{$quintal}.ganancia"), '15'))->toBe(0)
+        ->and($pantalla->get("data.matriz.{$arroba}.ganancia"))->toBeNull();
+
+    $pantalla->assertSeeHtml('placeholder="20"')
+        ->assertSee('Ganancia %');
+
+    // Cambiar la de la arroba no toca la del quintal: 375 × 1.18 = 442.50 → 443.
+    $pantalla->set("data.matriz.{$arroba}.ganancia", '18');
+
+    expect(Dinero::redondear($pantalla->get("data.matriz.{$arroba}.precio_venta")))->toBe('443.00')
+        ->and(Dinero::redondear($pantalla->get("data.matriz.{$quintal}.precio_venta")))->toBe('1725.00');
 });
 
 it('la ganancia que se escribe en una fila recalcula solo el precio de esa fila', function (): void {
@@ -290,10 +301,11 @@ it('sin ganancia % el precio no se toca: se cambia a mano', function (): void {
     expect(Dinero::redondear($pantalla->get("data.matriz.{$libra}.precio_venta")))->toBe('18.00');
 });
 
-it('la principal lleva su etiqueta y no ofrece «Es empaque de»', function (): void {
+it('la libra con mercadería muestra el promedio y no deja escribir el costo', function (): void {
     gpEditar(gpFrijol())
-        ->assertSee('Principal')
-        ->assertSee('Promedio del inventario');
+        ->assertSee('Promedio del inventario')
+        ->assertSee('Es el promedio del inventario: cambia con cada entrada.')
+        ->assertFormFieldDisabled('costo_unidad');
 });
 
 it('guarda la ganancia de cada presentación; vacía usa la del producto', function (): void {

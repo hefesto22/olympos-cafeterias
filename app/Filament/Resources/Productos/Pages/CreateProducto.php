@@ -10,6 +10,7 @@ use App\Filament\Resources\Productos\Schemas\ProductoForm;
 use App\Models\Producto;
 use App\Models\Tienda;
 use App\Models\TipoProducto;
+use App\Services\Catalogo\AltaDeProductoService;
 use App\Services\Catalogo\GuardarImagenesService;
 use App\Services\Catalogo\GuardarMatrizVariantesService;
 use App\Services\Catalogo\SurtidoService;
@@ -31,9 +32,17 @@ class CreateProducto extends CreateRecord
     /** «Guardar y hacer otro tamaño»: al llegar a la edición abre «Duplicar». */
     protected bool $hacerOtroTamano = false;
 
+    /** Desde «Nuevo combo» de la lista (14-dic-2026). */
+    public bool $esCombo = false;
+
     public function getBreadcrumb(): string
     {
-        return 'Nuevo';
+        return $this->esCombo ? 'Nuevo combo' : 'Nuevo';
+    }
+
+    public function getTitle(): string
+    {
+        return $this->esCombo ? 'Nuevo combo' : 'Nuevo producto';
     }
 
     /**
@@ -43,19 +52,53 @@ class CreateProducto extends CreateRecord
      */
     protected function afterFill(): void
     {
-        $slug = Negocio::actual()->tipoPorDefecto();
+        // 14-dic-2026: el combo tiene su botón en la lista; ya no es un tipo
+        // que se elige arriba del producto.
+        $combo = request()->boolean('combo') ? app(AltaDeProductoService::class)->tipoDeCombo() : null;
+        $this->esCombo = $combo !== null;
+
+        $this->ponerTipo($combo ?? $this->tipoPorSlug(Negocio::actual()->tipoPorDefecto()));
+    }
+
+    /**
+     * «Se vende por libra» / «Se vende por unidad» (14-dic-2026): el enlace
+     * debajo de las presentaciones. Es otro tipo de producto, así que solo
+     * se cambia al crear, y solo a una forma de las del negocio.
+     */
+    public function cambiarTipo(string $slug): void
+    {
+        if (! in_array($slug, Negocio::actual()->altaRapida(), true)) {
+            return;
+        }
+
+        $this->ponerTipo($this->tipoPorSlug($slug));
+    }
+
+    private function tipoPorSlug(?string $slug): ?int
+    {
         $tipo = $slug === null ? null : TipoProducto::query()->where('slug', $slug)->where('activo', true)->value('id');
 
-        if (! is_numeric($tipo)) {
+        return is_numeric($tipo) ? (int) $tipo : null;
+    }
+
+    /**
+     * El mismo camino que elegir el tipo a mano: arma la tabla con la unidad
+     * marcada.
+     */
+    private function ponerTipo(?int $tipo): void
+    {
+        if ($tipo === null) {
             return;
         }
 
         $campo = $this->form->getComponent(
             static fn (mixed $componente): bool => $componente instanceof Select && $componente->getName() === 'tipo_producto_id',
+            // En el súper el selector va escondido: el tipo lo pone la página.
+            withHidden: true,
         );
 
         if ($campo instanceof Select) {
-            $campo->state((int) $tipo);
+            $campo->state($tipo);
             $campo->callAfterStateUpdated();
         }
     }

@@ -790,20 +790,23 @@ it('el producto nuevo nace como abarrote, con el campo de sabores listo para esc
         ->and($pantalla->get('data.libres'))->toBe([csAtributoSabor()->id => []])
         ->and($pantalla->get('data.valores.'.csPresentacionId()))->toBe([csValor('Unidad')]);
 
-    // 6-dic-2026: el tipo va en una línea (era el que mandaba al «Combo») y
-    // los sabores se piden aparte, con «Un solo sabor» marcado.
-    $pantalla->assertSee('¿Viene en sabores o variedades?')
-        ->assertSee('Un solo sabor')
-        ->assertSee('Varios sabores')
+    // 14-dic-2026: sin selector de tipo ni «Se vende por». Los sabores son
+    // un interruptor; la unidad nace marcada para vender y comprar.
+    $pantalla->assertSee('Viene en sabores')
         ->assertSet('data.con_sabores', 'uno')
-        ->assertSee('Abarrote por presentación')
-        ->assertSee('¿Es un combo de productos distintos, granel o por medida?')
-        ->assertDontSee('Combo o canasta (productos distintos)')
-        ->assertSee('Marcá cada forma en que se vende o te llega');
+        ->assertSet('data.sabores_on', false)
+        ->assertSet('data.marcas.'.csValor('Unidad'), ['vende' => true, 'compra' => true])
+        ->assertDontSee('Abarrote por presentación')
+        ->assertDontSee('Un solo sabor')
+        ->assertFormFieldHidden('tipo_producto_id')
+        ->assertFormFieldHidden('unidad_id')
+        ->assertSee('Se vende por libra')
+        ->assertSee('Lo que no se marca no se crea.');
 
-    // Un clic y aparece el selector con todos los tipos.
-    $pantalla->set('data.elegir_tipo', true)
-        ->assertSee('Combo o canasta (productos distintos)');
+    // Prendido, aparece el campo de los sabores.
+    $pantalla->set('data.sabores_on', true)
+        ->assertSet('data.con_sabores', 'varios')
+        ->assertSee('Escribí el sabor y Enter');
 });
 
 it('antes de guardar dice cómo se va a vender y a recibir', function (): void {
@@ -992,7 +995,7 @@ it('la caja abre con lo que cuesta hoy, como se escribe en la factura: con ISV o
 it('el paso 3 es una fila por presentación y el 4 un código por sabor, que salta solo', function (): void {
     $pantalla = csMalteadaEnElFormulario();
 
-    $pantalla->assertSee('¿Cómo se vende y cómo llega?')
+    $pantalla->assertSee('Presentaciones, códigos y precios')
         ->assertSee('Mismo precio para los 3 sabores')
         ->assertSee('Códigos de barras de cada sabor')
         ->assertSee('Caja de 24')

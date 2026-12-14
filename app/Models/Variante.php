@@ -40,6 +40,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $ganancia % sobre el costo de esta presentación; null = la del producto (5-dic-2026)
  * @property string|null $existencia_minima Debajo de esto avisa por agotarse; null = sin aviso (3-dic-2026)
  * @property bool $activo
+ * @property bool $se_vende Sale en caja; false = solo se compra (14-dic-2026)
+ * @property bool $se_compra Se ofrece en Entradas (14-dic-2026)
  * @property-read Variante|null $base
  * @property-read Collection<int, VarianteComponente> $componentes
  * @property Carbon|null $created_at
@@ -73,6 +75,8 @@ class Variante extends Model
         'existencia_minima',
         'ganancia',
         'activo',
+        'se_vende',
+        'se_compra',
     ];
 
     /**
@@ -83,6 +87,8 @@ class Variante extends Model
      */
     protected $attributes = [
         'factor_base' => '1.000',
+        'se_vende'    => true,
+        'se_compra'   => true,
     ];
 
     /**
@@ -102,6 +108,8 @@ class Variante extends Model
             'existencia_minima'   => 'decimal:3',
             'ganancia'            => 'decimal:2',
             'activo'              => 'boolean',
+            'se_vende'            => 'boolean',
+            'se_compra'           => 'boolean',
         ];
     }
 

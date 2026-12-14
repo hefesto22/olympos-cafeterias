@@ -674,7 +674,8 @@ class CreateEntrada extends CreateRecord
             return [];
         }
 
-        $empaques = $principal->empaquesSinCodigoPropio();
+        // Lo que solo se vende no llega así (14-dic-2026).
+        $empaques = $principal->empaquesSinCodigoPropio()->filter(static fn (Variante $v): bool => $v->se_compra)->values();
 
         if ($empaques->isEmpty()) {
             return [];

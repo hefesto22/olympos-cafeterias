@@ -234,8 +234,9 @@ it('el formulario del producto abre con códigos y presentaciones, y guarda sin 
 
     Livewire\Livewire::test(EditProducto::class, ['record' => $producto->getRouteKey()])
         ->assertOk()
-        ->assertSee('Códigos de barras')
-        ->assertSee('Fardo de 24')
+        ->assertSee('Presentaciones, códigos y precios')
+        ->assertSee('Código de barras')
+        ->assertSee('Fardo')
         ->call('save')
         ->assertHasNoFormErrors();
 

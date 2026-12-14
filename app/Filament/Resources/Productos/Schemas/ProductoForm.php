@@ -31,6 +31,7 @@ use App\Support\Negocio;
 use App\Support\NombreDeProducto;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
@@ -136,6 +137,10 @@ class ProductoForm
      */
     private static function enCuatroPasos(): array
     {
+        if (self::formularioSimple()) {
+            return self::enUnaPantalla();
+        }
+
         return [
             Grid::make(['default' => 1, 'lg' => 3])
                 ->columnSpanFull()
@@ -154,6 +159,623 @@ class ProductoForm
                     ])->columnSpan(['lg' => 1]),
                 ]),
         ];
+    }
+
+    /**
+     * EL FORMULARIO DEL SÚPER (14-dic-2026, diseño aprobado por Mauricio):
+     * "registrar productos debería de ser fácil y rápido… ese de se vende por
+     * no tiene lógica si después se puede volver a seleccionar… debería de
+     * haber para marcar cómo se compra". En una sola pantalla:
+     *
+     *   El producto       nombre, categoría, EL costo de la unidad (uno solo:
+     *                     el de cada presentación sale de lo que trae) y el ISV
+     *   Presentaciones    una fila por presentación: ¿se vende?, ¿se compra?,
+     *                     cuánto trae, su código, su costo, SU ganancia y su
+     *                     precio final (con ganancia e ISV, cerrado al lempira)
+     *   Viene en sabores  un interruptor, no un paso
+     *   Más datos         descripción y fotos, cerrado: son de la vitrina
+     *
+     * Sin «Se vende por» ni la línea del tipo: la libra se elige con un
+     * enlace debajo de la tabla y el combo tiene su botón en la lista. Por
+     * debajo sigue siendo la misma `matriz` (más `se_vende` y `se_compra` en
+     * cada fila): lo que guarda GuardarMatrizVariantesService no cambia.
+     */
+    private static function formularioSimple(): bool
+    {
+        return Negocio::actual()->usa('inventario') && Negocio::actual()->tipoPorDefecto() !== null;
+    }
+
+    /**
+     * @return list<Component>
+     */
+    private static function enUnaPantalla(): array
+    {
+        return [
+            Grid::make(['default' => 1, 'lg' => 3])
+                ->columnSpanFull()
+                ->schema([
+                    Group::make([
+                        self::seccionProducto(),
+                        self::seccionSurtido(),
+                        self::seccionPresentacionesSimple(),
+                        self::seccionCodigos()
+                            ->heading('Códigos de barras de cada sabor')
+                            ->visible(fn (Get $get): bool => self::conSabores((array) ($get('matriz') ?? []))),
+                        self::seccionMasDatos(),
+                    ])->columnSpan(['lg' => 2]),
+                    Group::make([
+                        self::seccionAsiQueda(),
+                        self::seccionVenta(),
+                    ])->columnSpan(['lg' => 1]),
+                ]),
+        ];
+    }
+
+    private static function seccionPresentacionesSimple(): Section
+    {
+        return Section::make(fn (Get $get): string => (bool) $get('es_surtido') ? 'Código y precio' : 'Presentaciones, códigos y precios')
+            ->description(fn (Get $get): string => (bool) $get('es_surtido')
+                ? 'El precio del combo ya lleva el ISV.'
+                : 'Marcá cómo se vende y cómo te llega. Cada una lleva su código; la existencia se cuenta siempre en unidades. El precio ya lleva la ganancia y el ISV.')
+            ->icon('heroicon-o-table-cells')
+            ->key('presentaciones')
+            // El salto del lector recorre las casillas de código de la tabla.
+            ->extraAttributes(['data-codigos' => 'si'])
+            ->visible(fn (Get $get): bool => filled($get('tipo_producto_id')))
+            ->schema([
+                Hidden::make('mas_presentaciones')->default(false)->dehydrated(false),
+                Hidden::make('con_sabores')->default('uno')->dehydrated(false),
+
+                /*
+                 * Lo que mueve la matriz por dentro: las casillas de siempre
+                 * (`valores`) y la ganancia del producto, escondidas. Las
+                 * marcas de la tabla las llenan; un test o una llamada que
+                 * las cambie directo sigue armando la matriz igual.
+                 */
+                Group::make(fn (Get $get): array => [
+                    ...self::casillasOcultas($get('tipo_producto_id')),
+                    TextInput::make('ganancia')
+                        ->hiddenLabel()
+                        ->numeric()
+                        ->minValue(0)
+                        ->maxValue(1000)
+                        ->live(onBlur: true)
+                        ->afterStateUpdated(function (Get $get, Set $set): void {
+                            self::recalcularTodo($get, $set);
+                        }),
+                ])->extraAttributes(['class' => 'hidden']),
+
+                Group::make(fn (Get $get): array => self::tablaDePresentaciones($get)),
+
+                Text::make(fn (Get $get, string $operation): HtmlString => self::enlacesDePresentaciones($get, $operation))
+                    ->visible(fn (Get $get): bool => ! (bool) $get('es_surtido')),
+
+                Toggle::make('mismo_precio')
+                    ->label(fn (Get $get): string => 'Mismo precio para los '.count(self::ordenDeSabores((array) ($get('matriz') ?? []))).' sabores')
+                    ->helperText('Apagalo si un sabor cuesta distinto: abajo, en los códigos de cada sabor, aparece su precio.')
+                    ->onColor('success')
+                    ->default(true)
+                    ->dehydrated(false)
+                    ->live()
+                    ->afterStateUpdated(function (Get $get, Set $set): void {
+                        self::recalcularTodo($get, $set, precios: false);
+                    })
+                    ->visible(fn (Get $get): bool => count(self::ordenDeSabores((array) ($get('matriz') ?? []))) >= 2),
+
+                Group::make(fn (Get $get): array => self::camposDeSaboresSimple($get))
+                    ->visible(fn (Get $get): bool => self::muestraSabores($get)),
+
+                self::interruptorDeOtrosCodigos()
+                    ->visible(fn (Get $get): bool => ! self::conSabores((array) ($get('matriz') ?? [])) && self::presentacionesDelTipo($get('tipo_producto_id')) !== []),
+            ]);
+    }
+
+    /**
+     * Las presentaciones del tipo, en su orden: UNIDAD, BOLSA, PAQUETE…
+     *
+     * @return list<array{id: int, nombre: string, atributo: int}>
+     */
+    private static function presentacionesDelTipo(mixed $tipoProductoId): array
+    {
+        if (! is_numeric($tipoProductoId)) {
+            return [];
+        }
+
+        $atributo = Atributo::query()
+            ->with('valores')
+            ->where('tipo_producto_id', (int) $tipoProductoId)
+            ->where('genera_variante', true)
+            ->where('valores_libres', false)
+            ->orderBy('orden')
+            ->first();
+
+        if (! $atributo instanceof Atributo) {
+            return [];
+        }
+
+        $lista = $atributo->valores
+            ->sortBy('orden')
+            ->map(static fn (AtributoValor $valor): array => ['id' => (int) $valor->id, 'nombre' => (string) $valor->valor, 'atributo' => (int) $atributo->id])
+            ->values()
+            ->all();
+
+        return array_values($lista);
+    }
+
+    /** Las que se ven sin abrir «Más presentaciones». */
+    private const PRESENTACIONES_A_LA_VISTA = ['unidad', 'fardo', 'caja', 'six pack', 'paquete', 'libra', 'arroba', 'quintal'];
+
+    /**
+     * La tabla: una fila por presentación. Las marcadas apuntan a su fila de
+     * la matriz (con sabores, a la del primero: lo que se escribe ahí lo toman
+     * los demás); las no marcadas van en gris.
+     *
+     * @return list<Component>
+     */
+    private static function tablaDePresentaciones(Get $get): array
+    {
+        $presentaciones = self::presentacionesDelTipo($get('tipo_producto_id'));
+
+        // El combo no tiene presentaciones: una sola fila y su código.
+        if ($presentaciones === []) {
+            return [...self::tablaDePrecios($get), self::campoCodigoDelProducto()->prefixIcon('heroicon-o-qr-code')];
+        }
+
+        /** @var array<int|string, mixed> $matriz */
+        $matriz = (array) ($get('matriz') ?? []);
+        $conSabores = self::conSabores($matriz);
+        $principal = $conSabores ? null : self::indicePrincipal($matriz);
+        $ids = array_column($presentaciones, 'id');
+        $claves = [];
+
+        foreach (self::filasDePrecios($matriz) as $clave) {
+            $presentacion = is_array($matriz[$clave] ?? null) ? self::presentacionDeFila($matriz[$clave], $ids) : null;
+
+            if ($presentacion !== null) {
+                $claves[$presentacion] ??= $clave;
+            }
+        }
+
+        $mas = (bool) $get('mas_presentaciones');
+        $filas = [];
+
+        foreach ($presentaciones as $presentacion) {
+            $clave = $claves[$presentacion['id']] ?? null;
+
+            if ($clave === null && ! $mas && ! in_array(mb_strtolower($presentacion['nombre']), self::PRESENTACIONES_A_LA_VISTA, true)) {
+                continue;
+            }
+
+            $filas[] = self::filaDePresentacion($presentacion, $clave, $principal, $conSabores);
+        }
+
+        $encabezado = [
+            self::encabezado('Presentación')->columnSpan(2),
+            self::encabezado('¿Se vende?')->columnSpan(1),
+            self::encabezado('¿Se compra?')->columnSpan(1),
+            self::encabezado('Trae', derecha: true)->columnSpan(1),
+            self::encabezado('Código de barras')->columnSpan(3),
+            self::encabezado('Costo', derecha: true)->columnSpan(1),
+            self::encabezado('Ganancia %', derecha: true)->columnSpan(1),
+            self::encabezado('Precio', derecha: true)->columnSpan(2),
+        ];
+
+        return [self::tabla($encabezado, $filas, 12, '60rem')];
+    }
+
+    /**
+     * Una fila de la tabla. Sin marcar, solo el nombre y las dos casillas.
+     *
+     * @param array{id: int, nombre: string, atributo: int} $presentacion
+     *
+     * @return list<Component>
+     */
+    private static function filaDePresentacion(array $presentacion, int|string|null $clave, int|string|null $principal, bool $conSabores): array
+    {
+        $id = $presentacion['id'];
+        $guion = static fn (int $columnas): Text => self::textoDeCelda(self::celdaDeTexto('<span class="text-gray-400 dark:text-gray-500">—</span>'))->columnSpan($columnas);
+        $guionDerecha = static fn (int $columnas): Text => self::textoDeCelda(self::celdaDeTexto('<span class="text-gray-400 dark:text-gray-500">—</span>', derecha: true))->columnSpan($columnas);
+        $marca = static fn (string $cual, string $etiqueta): Checkbox => Checkbox::make("marcas.{$id}.{$cual}")
+            ->label($etiqueta.' '.$presentacion['nombre'])
+            ->hiddenLabel()
+            ->dehydrated(false)
+            ->live()
+            ->afterStateUpdated(function (Get $get, Set $set): void {
+                self::aplicarMarcas($get, $set);
+            })
+            ->extraAttributes(['class' => 'mt-2.5'])
+            ->columnSpan(1);
+
+        $nombre = self::textoDeCelda(self::celdaDeTexto(
+            '<span class="font-semibold '.($clave === null ? 'text-gray-500 dark:text-gray-400' : 'text-gray-950 dark:text-white').'">'.e($presentacion['nombre']).'</span>'
+        ))->columnSpan(2);
+
+        if ($clave === null) {
+            return [$nombre, $marca('vende', 'Se vende'), $marca('compra', 'Se compra'), $guionDerecha(1), $guion(3), $guionDerecha(1), $guionDerecha(1), $guionDerecha(2)];
+        }
+
+        $fila = "matriz.{$clave}";
+        $seVende = static fn (Get $get): bool => (bool) ($get("{$fila}.se_vende") ?? true);
+
+        $trae = Group::make([
+            TextInput::make("{$fila}.factor_base")
+                ->label('Cuántas trae')
+                ->hiddenLabel()
+                ->numeric()
+                ->minValue(0.001)
+                ->placeholder('¿?')
+                ->required(fn (Get $get): bool => filled($get("{$fila}.base")))
+                ->validationMessages(['required' => '¿Cuántas trae?'])
+                ->extraInputAttributes(['class' => 'text-right tabular-nums'])
+                ->dehydrated(false)
+                ->live(onBlur: true)
+                ->afterStateUpdated(function (Get $get, Set $set): void {
+                    self::recalcularTodo($get, $set);
+                })
+                ->visible(fn (Get $get): bool => filled($get("{$fila}.base"))),
+            self::textoDeCelda(self::celdaDeTexto('1', derecha: true))
+                ->visible(fn (Get $get): bool => blank($get("{$fila}.base"))),
+        ])->columnSpan(1);
+
+        $codigo = match (true) {
+            $conSabores                             => self::textoDeCelda(self::celdaDeTexto('<span class="text-gray-500 dark:text-gray-400">por sabor, abajo</span>'))->columnSpan(3),
+            (string) $clave === (string) $principal => Group::make([
+                self::campoCodigoDelProducto()->hiddenLabel(),
+                self::campoOtrosCodigos($clave),
+            ])->dense()->columnSpan(3),
+            default => self::celdaDeCodigo($clave, conPrecio: false)->columnSpan(3),
+        };
+
+        $costo = self::textoDeCelda(fn (Get $get): HtmlString => self::costoDeFila((array) ($get('matriz') ?? []), (string) $clave, (bool) $get('es_surtido')))
+            ->columnSpan(1);
+
+        $ganancia = Group::make([
+            TextInput::make("{$fila}.ganancia")
+                ->label('Ganancia de '.$presentacion['nombre'])
+                ->hiddenLabel()
+                ->numeric()
+                ->minValue(0)
+                ->maxValue(1000)
+                ->placeholder(fn (Get $get): string => is_numeric($get('ganancia')) ? self::porcentaje((string) $get('ganancia')) : '%')
+                ->extraInputAttributes(['class' => 'text-right tabular-nums'])
+                ->dehydrated(false)
+                ->live(onBlur: true)
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($clave): void {
+                    // La de la unidad es la del producto: las demás la toman
+                    // si no tienen la suya.
+                    if ((string) self::claveDeLaUnidad((array) ($get('matriz') ?? [])) === (string) $clave) {
+                        $set('ganancia', is_numeric($state) ? (string) $state : null);
+                    }
+
+                    self::recalcularTodo($get, $set);
+                })
+                ->visible($seVende),
+            self::textoDeCelda(self::celdaDeTexto('<span class="text-gray-400 dark:text-gray-500">—</span>', derecha: true))
+                ->visible(fn (Get $get): bool => ! $seVende($get)),
+        ])->columnSpan(1);
+
+        $precio = Group::make([
+            self::campoPrecio($clave),
+            self::textoDeCelda(self::celdaDeTexto('<span class="text-gray-500 dark:text-gray-400">por sabor, abajo</span>', derecha: true))
+                ->visible(fn (Get $get): bool => $seVende($get) && ! self::precioEnElPaso3($get)),
+            self::textoDeCelda(self::celdaDeTexto('<span class="rounded-md bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:bg-white/10 dark:text-gray-300" title="No sale en caja ni lleva precio: se recibe en Entradas como lo que trae.">Solo se compra</span>', derecha: true))
+                ->visible(fn (Get $get): bool => ! $seVende($get)),
+        ])->columnSpan(2);
+
+        return [$nombre, $marca('vende', 'Se vende'), $marca('compra', 'Se compra'), $trae, $codigo, $costo, $ganancia, $precio];
+    }
+
+    /**
+     * Las casillas de siempre (`valores`), escondidas: las llenan las marcas.
+     * Si alguien las cambia directo, las marcas las siguen.
+     *
+     * @return list<CheckboxList>
+     */
+    private static function casillasOcultas(mixed $tipoProductoId): array
+    {
+        $presentaciones = self::presentacionesDelTipo($tipoProductoId);
+
+        if ($presentaciones === []) {
+            return [];
+        }
+
+        return [
+            CheckboxList::make('valores.'.$presentaciones[0]['atributo'])
+                ->hiddenLabel()
+                ->options(array_column($presentaciones, 'nombre', 'id'))
+                ->live()
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($presentaciones): void {
+                    $marcadas = array_map(intval(...), (array) $state);
+                    $marcas = (array) ($get('marcas') ?? []);
+
+                    foreach ($presentaciones as $presentacion) {
+                        $esta = in_array($presentacion['id'], $marcadas, true);
+                        $antes = (array) ($marcas[$presentacion['id']] ?? []);
+                        $estaba = (bool) ($antes['vende'] ?? false) || (bool) ($antes['compra'] ?? false);
+
+                        if ($esta !== $estaba) {
+                            $marcas[$presentacion['id']] = ['vende' => $esta, 'compra' => $esta];
+                        }
+                    }
+
+                    $set('marcas', $marcas);
+                    self::recalcularMatriz($get, $set);
+                    self::marcarFilas($get, $set);
+                })
+                ->dehydrated(false),
+        ];
+    }
+
+    /**
+     * Una marca cambió: la presentación existe si se vende o se compra. Arma
+     * la matriz, le pone las marcas a cada fila, el costo de la unidad y los
+     * precios.
+     */
+    private static function aplicarMarcas(Get $get, Set $set): void
+    {
+        $presentaciones = self::presentacionesDelTipo($get('tipo_producto_id'));
+
+        if ($presentaciones === []) {
+            return;
+        }
+
+        $marcas = (array) ($get('marcas') ?? []);
+        $ids = [];
+
+        foreach ($presentaciones as $presentacion) {
+            $marca = (array) ($marcas[$presentacion['id']] ?? []);
+
+            if ((bool) ($marca['vende'] ?? false) || (bool) ($marca['compra'] ?? false)) {
+                $ids[] = $presentacion['id'];
+            }
+        }
+
+        $set('valores.'.$presentaciones[0]['atributo'], $ids);
+        self::recalcularMatriz($get, $set);
+        self::marcarFilas($get, $set);
+        self::aplicarCostoUnidad($get, $set);
+        self::recalcularTodo($get, $set);
+    }
+
+    /**
+     * `se_vende` y `se_compra` de cada fila, según la marca de su
+     * presentación (en todos los sabores).
+     */
+    private static function marcarFilas(Get $get, Set $set): void
+    {
+        $ids = array_column(self::presentacionesDelTipo($get('tipo_producto_id')), 'id');
+
+        if ($ids === []) {
+            return;
+        }
+
+        $marcas = (array) ($get('marcas') ?? []);
+        /** @var array<int|string, mixed> $matriz */
+        $matriz = (array) ($get('matriz') ?? []);
+
+        foreach ($matriz as $indice => $fila) {
+            $presentacion = is_array($fila) ? self::presentacionDeFila($fila, $ids) : null;
+
+            if ($presentacion === null) {
+                continue;
+            }
+
+            $marca = (array) ($marcas[$presentacion] ?? []);
+            $matriz[$indice]['se_vende'] = (bool) ($marca['vende'] ?? true);
+            $matriz[$indice]['se_compra'] = (bool) ($marca['compra'] ?? true);
+        }
+
+        $set('matriz', $matriz);
+    }
+
+    /**
+     * @param array<mixed> $fila
+     * @param list<int> $ids las presentaciones del tipo
+     */
+    private static function presentacionDeFila(array $fila, array $ids): ?int
+    {
+        foreach ((array) ($fila['valores'] ?? []) as $valor) {
+            if (is_numeric($valor) && in_array((int) $valor, $ids, true)) {
+                return (int) $valor;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Las marcas de un producto nuevo: la primera presentación (la unidad)
+     * se vende y se compra; las demás, sin marcar.
+     *
+     * @return array<int, array{vende: bool, compra: bool}>
+     */
+    private static function marcasIniciales(mixed $tipoProductoId): array
+    {
+        $marcadas = array_map(intval(...), array_merge(...array_values(array_map(static fn (mixed $ids): array => (array) $ids, self::valoresIniciales($tipoProductoId)))));
+        $marcas = [];
+
+        foreach (self::presentacionesDelTipo($tipoProductoId) as $presentacion) {
+            $esta = in_array($presentacion['id'], $marcadas, true);
+            $marcas[$presentacion['id']] = ['vende' => $esta, 'compra' => $esta];
+        }
+
+        return $marcas;
+    }
+
+    /**
+     * Las marcas de un producto guardado, desde sus filas.
+     *
+     * @param array<int|string, mixed> $matriz
+     *
+     * @return array<int, array{vende: bool, compra: bool}>
+     */
+    private static function marcasDesde(array $matriz, mixed $tipoProductoId): array
+    {
+        $presentaciones = self::presentacionesDelTipo($tipoProductoId);
+        $ids = array_column($presentaciones, 'id');
+        $marcas = [];
+
+        foreach ($presentaciones as $presentacion) {
+            $marcas[$presentacion['id']] = ['vende' => false, 'compra' => false];
+        }
+
+        foreach ($matriz as $fila) {
+            $presentacion = is_array($fila) ? self::presentacionDeFila($fila, $ids) : null;
+
+            if ($presentacion !== null) {
+                $antes = $marcas[$presentacion] ?? ['vende' => false, 'compra' => false];
+                $marcas[$presentacion] = [
+                    'vende'  => $antes['vende'] || (bool) ($fila['se_vende'] ?? true),
+                    'compra' => $antes['compra'] || (bool) ($fila['se_compra'] ?? true),
+                ];
+            }
+        }
+
+        return $marcas;
+    }
+
+    /**
+     * El costo de arriba va a la unidad (con sabores, a la del primero; los
+     * demás lo toman). La que ya tiene mercadería queda con su promedio.
+     */
+    private static function aplicarCostoUnidad(Get $get, Set $set): void
+    {
+        $costo = $get('costo_unidad');
+        /** @var array<int|string, mixed> $matriz */
+        $matriz = (array) ($get('matriz') ?? []);
+        $unidad = self::claveDeLaUnidad($matriz);
+
+        if (! is_numeric($costo) || $unidad === null || (bool) ($matriz[$unidad]['costo_fijo'] ?? false)) {
+            return;
+        }
+
+        $set("matriz.{$unidad}.".(Negocio::actual()->costoConIsv() ? 'costo_isv' : 'costo'), (string) $costo);
+    }
+
+    /**
+     * La fila de la que salen los demás costos: sin sabores, la principal;
+     * con sabores, la unidad del primero.
+     *
+     * @param array<int|string, mixed> $matriz
+     */
+    private static function claveDeLaUnidad(array $matriz): int|string|null
+    {
+        foreach (self::filasDePrecios($matriz) as $clave) {
+            $fila = $matriz[$clave] ?? null;
+
+            if (is_array($fila) && blank($fila['base'] ?? null)) {
+                return $clave;
+            }
+        }
+
+        return null;
+    }
+
+    private static function costoDeLaUnidadFijo(Get $get): bool
+    {
+        /** @var array<int|string, mixed> $matriz */
+        $matriz = (array) ($get('matriz') ?? []);
+        $unidad = self::claveDeLaUnidad($matriz);
+
+        return $unidad !== null && (bool) ($matriz[$unidad]['costo_fijo'] ?? false);
+    }
+
+    /** «unidad», «libra»: lo que es la unidad de este producto. */
+    private static function nombreDeLaUnidad(Get $get): string
+    {
+        /** @var array<int|string, mixed> $matriz */
+        $matriz = (array) ($get('matriz') ?? []);
+        $unidad = self::claveDeLaUnidad($matriz);
+        $nombre = $unidad !== null && is_string($matriz[$unidad]['nombre'] ?? null) ? (string) $matriz[$unidad]['nombre'] : 'Unidad';
+
+        return mb_strtolower(str_contains($nombre, ' · ') ? Str::after($nombre, ' · ') : $nombre);
+    }
+
+    /**
+     * Debajo de la tabla: «+ Más presentaciones», la libra (solo al crear) y
+     * lo que no se marca no se crea.
+     */
+    private static function enlacesDePresentaciones(Get $get, string $operation): HtmlString
+    {
+        $presentaciones = self::presentacionesDelTipo($get('tipo_producto_id'));
+        $escondidas = array_values(array_filter($presentaciones, static fn (array $p): bool => ! in_array(mb_strtolower($p['nombre']), self::PRESENTACIONES_A_LA_VISTA, true)));
+        $boton = static fn (string $texto, string $accion): string => '<button type="button" class="text-sm font-semibold text-primary-600 hover:underline dark:text-primary-400" x-on:click="'.e($accion).'">'.e($texto).'</button>';
+        $enlaces = [];
+
+        if ($escondidas !== []) {
+            $enlaces[] = (bool) $get('mas_presentaciones')
+                ? $boton('Menos presentaciones', "\$wire.set('data.mas_presentaciones', false)")
+                : $boton('+ Más presentaciones ('.mb_strtolower(implode(', ', array_column($escondidas, 'nombre'))).')', "\$wire.set('data.mas_presentaciones', true)");
+        }
+
+        // Por libra o por unidad: es otro tipo, solo se cambia al crear.
+        if ($operation === 'create') {
+            $actual = is_numeric($get('tipo_producto_id')) ? TipoProducto::query()->whereKey((int) $get('tipo_producto_id'))->value('slug') : null;
+
+            foreach (Negocio::actual()->altaRapida() as $forma => $slug) {
+                if ($slug !== $actual && TipoProducto::query()->where('slug', $slug)->where('activo', true)->exists()) {
+                    $enlaces[] = $boton('Se vende por '.mb_strtolower($forma), "\$wire.cambiarTipo('{$slug}')");
+                }
+            }
+        }
+
+        return new HtmlString(
+            '<div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">'
+            .'<div class="flex flex-wrap gap-x-5 gap-y-2">'.implode('', $enlaces).'</div>'
+            .'<span class="text-sm text-gray-500 dark:text-gray-400">Lo que no se marca no se crea.</span></div>'
+        );
+    }
+
+    /**
+     * «Viene en sabores»: un interruptor en vez del paso. Prendido, se
+     * escriben los sabores; apagado, se quitan (si todavía no se guardaron).
+     *
+     * @return list<Component>
+     */
+    private static function camposDeSaboresSimple(Get $get): array
+    {
+        $campos = self::camposDeSabores($get);
+        array_shift($campos);
+
+        return [
+            Toggle::make('sabores_on')
+                ->label('Viene en sabores')
+                ->helperText('La malteada de vainilla, fresa y chocolate: un solo producto, cada sabor con su código y su existencia.')
+                ->dehydrated(false)
+                ->live()
+                ->disabled(fn (?Producto $record, mixed $state): bool => (bool) $state && self::guardadoConSabores($record))
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state): void {
+                    $set('con_sabores', (bool) $state ? 'varios' : 'uno');
+
+                    if ((bool) $state) {
+                        return;
+                    }
+
+                    foreach (array_keys((array) ($get('libres') ?? [])) as $id) {
+                        $set("libres.{$id}", []);
+                    }
+
+                    $set('surtida_activa', false);
+                    self::recalcularMatriz($get, $set);
+                    self::marcarFilas($get, $set);
+                    self::aplicarCostoUnidad($get, $set);
+                    self::recalcularTodo($get, $set);
+                }),
+            ...$campos,
+        ];
+    }
+
+    /**
+     * Descripción y fotos: son de la vitrina, van cerradas al final.
+     */
+    private static function seccionMasDatos(): Section
+    {
+        return Section::make('Más datos')
+            ->description('Descripción y fotos, para la vitrina')
+            ->icon('heroicon-o-photo')
+            ->collapsible()
+            ->collapsed()
+            ->schema([self::campoDescripcion(), ...self::camposDeFotos()]);
     }
 
     /**
@@ -215,6 +837,7 @@ class ProductoForm
 
                     $set('surtida_activa', false);
                     self::recalcularMatriz($get, $set);
+                    self::marcarFilas($get, $set);
                 })
                 // Guardado con sabores, cada uno tiene su existencia: no se
                 // juntan de un clic. Se quita el sabor que ya no se vende.
@@ -250,9 +873,11 @@ class ProductoForm
 
                     if (is_array($state) && $state !== []) {
                         $set('con_sabores', 'varios');
+                        $set('sabores_on', true);
                     }
 
                     self::recalcularMatriz($get, $set);
+                    self::marcarFilas($get, $set);
                     self::repartirCajaSurtida($get, $set);
                 });
         }
@@ -603,7 +1228,8 @@ class ProductoForm
         return TextInput::make("matriz.{$clave}.precio_venta")
             ->label('Precio')
             ->hiddenLabel()
-            ->required()
+            // Lo que solo se compra no sale en caja: no lleva precio.
+            ->required(fn (Get $get): bool => self::seVende($get, $clave))
             ->inputMode('decimal')
             ->rules(['numeric', 'min:0'])
             ->placeholder($delSabor ? 'Precio' : '0.00')
@@ -615,7 +1241,13 @@ class ProductoForm
             ->afterStateUpdated(function (Get $get, Set $set): void {
                 self::recalcularTodo($get, $set, precios: false);
             })
-            ->visible(fn (Get $get): bool => $delSabor ? ! self::precioEnElPaso3($get) : self::precioEnElPaso3($get));
+            ->visible(fn (Get $get): bool => self::seVende($get, $clave) && ($delSabor ? ! self::precioEnElPaso3($get) : self::precioEnElPaso3($get)));
+    }
+
+    /** ¿La fila sale en caja? Sin la marca (formulario de siempre), sí. */
+    private static function seVende(Get $get, int|string $clave): bool
+    {
+        return (bool) ($get("matriz.{$clave}.se_vende") ?? true);
     }
 
     /**
@@ -1374,6 +2006,15 @@ class ProductoForm
                 ? AvisosDePrecio::masCaraQueSueltas($fila['precio_venta'] ?? null, $fila['factor_base'] ?? null, $precioPorClave[(string) $fila['base']] ?? null, $deQuien)
                 : null;
 
+            // Solo se compra (14-dic-2026): no sale en caja, no lleva precio.
+            $soloCompra = ! (bool) ($fila['se_vende'] ?? true);
+
+            if ($soloCompra) {
+                $perdida = null;
+                $masCara = null;
+                $chip .= self::chip('solo se compra', 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300', 'No sale en caja: se recibe en Entradas como lo que trae');
+            }
+
             if ($perdida !== null) {
                 $chip .= self::chip('con pérdida', 'bg-danger-50 text-danger-700 ring-1 ring-inset ring-danger-600/20 dark:bg-danger-400/10 dark:text-danger-400', $perdida);
                 $avisos[] = "{$deQuien}: {$perdida}";
@@ -1386,7 +2027,7 @@ class ProductoForm
 
             $tarjetas[$sabor][] = '<li class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">'
                 .'<span class="min-w-0 flex-1 text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">'.e($presentacion).$trae.'</span>'
-                .'<span class="text-sm font-semibold tabular-nums text-gray-950 dark:text-white">'.self::precioDeTarjeta($fila['precio_venta'] ?? null).'</span>'
+                .($soloCompra ? '' : '<span class="text-sm font-semibold tabular-nums text-gray-950 dark:text-white">'.self::precioDeTarjeta($fila['precio_venta'] ?? null).'</span>')
                 .$chip
                 .'</li>';
         }
@@ -1577,7 +2218,11 @@ class ProductoForm
 
     private static function seccionProducto(): Section
     {
-        return Section::make(Negocio::actual()->usa('inventario') ? '1 · El producto' : 'Producto')
+        return Section::make(match (true) {
+            self::formularioSimple()             => 'El producto',
+            Negocio::actual()->usa('inventario') => '1 · El producto',
+            default                              => 'Producto',
+        })
             ->icon('heroicon-o-cube')
             ->columns(['default' => 1, 'md' => 2])
             ->schema([
@@ -1628,14 +2273,30 @@ class ProductoForm
                         $set('libres', self::saboresIniciales($state));
                         $set('valores', self::valoresIniciales($state));
                         $set('matriz', []);
+
+                        if (! self::formularioSimple()) {
+                            self::recalcularMatriz($get, $set);
+
+                            return;
+                        }
+
+                        // La unidad se vende y se compra; lo demás, sin marcar.
+                        $set('marcas', self::marcasIniciales($state));
+                        $set('con_sabores', 'uno');
+                        $set('sabores_on', false);
+                        $set('mas_presentaciones', false);
+                        $set('unidad_id', self::unidadDelTipo($state));
                         self::recalcularMatriz($get, $set);
+                        self::marcarFilas($get, $set);
+                        self::aplicarCostoUnidad($get, $set);
+                        self::recalcularTodo($get, $set);
                     })
                     // Cambiar el tipo después de tener variantes las dejaría
                     // apuntando a atributos de otro tipo (§10.3).
                     ->disabledOn('edit')
                     // En el súper ya viene puesto y va en una línea, abajo.
                     // Escondido igual se guarda: es la columna del producto.
-                    ->visible(fn (Get $get, string $operation): bool => ! self::tipoVaEnLinea($get, $operation))
+                    ->visible(fn (Get $get, string $operation): bool => ! self::formularioSimple() && ! self::tipoVaEnLinea($get, $operation))
                     ->dehydratedWhenHidden()
                     ->hintIcon(fn (string $operation): string => $operation === 'edit' ? 'heroicon-o-lock-closed' : 'heroicon-o-information-circle')
                     ->hintIconTooltip(fn (string $operation): string => $operation === 'edit'
@@ -1682,17 +2343,12 @@ class ProductoForm
                     ->preload()
                     ->native(false)
                     ->default(fn (): ?int => Unidad::query()->where('nombre', 'Unidad')->value('id'))
-                    ->hintIcon('heroicon-o-information-circle', tooltip: 'Libra o kilo dejan vender con decimales: 1.5 lb.'),
+                    ->hintIcon('heroicon-o-information-circle', tooltip: 'Libra o kilo dejan vender con decimales: 1.5 lb.')
+                    // En el súper la pone el tipo: unidad o libra.
+                    ->hidden(fn (): bool => self::formularioSimple())
+                    ->dehydratedWhenHidden(),
 
-                Textarea::make('descripcion')
-                    ->label('Descripción')
-                    ->rows(2)
-                    ->autosize()
-                    ->maxLength(1000)
-                    ->hintIcon('heroicon-o-information-circle', tooltip: 'Opcional. Sale en el catálogo público.')
-                    ->placeholder(fn (): string => Negocio::actual()->texto('ejemplo_descripcion'))
-                    ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
-                    ->columnSpanFull(),
+                ...(self::formularioSimple() ? self::costoEIsv() : [self::campoDescripcion()]),
 
                 // Lo pone el tipo (6-dic-2026). No es columna de productos.
                 Hidden::make('es_surtido')
@@ -1700,7 +2356,7 @@ class ProductoForm
                     ->dehydrated(false),
 
                 Text::make(fn (Get $get): HtmlString => self::tipoEnLinea($get))
-                    ->visible(fn (Get $get, string $operation): bool => self::tipoVaEnLinea($get, $operation))
+                    ->visible(fn (Get $get, string $operation): bool => ! self::formularioSimple() && self::tipoVaEnLinea($get, $operation))
                     ->columnSpanFull(),
                 // «¿Es un combo…?» lo enciende: aparece el selector del tipo.
                 Hidden::make('elegir_tipo')
@@ -1781,41 +2437,124 @@ class ProductoForm
     {
         return Section::make('Fotos')
             ->icon('heroicon-o-camera')
-            ->schema([
-                FileUpload::make('fotos')
-                    ->hiddenLabel()
-                    ->image()
-                    ->multiple()
-                    ->reorderable()
-                    ->imageEditor()
-                    ->panelLayout('grid')
-                    ->directory('productos')
-                    ->maxSize(4096)
-                    ->maxFiles(6)
-                    // dehydrated(false): `fotos` no es columna de productos.
-                    // Las persiste GuardarImagenesService desde la Page, en la
-                    // tabla `imagenes`.
-                    ->dehydrated(false)
-                    /*
+            ->schema(self::camposDeFotos());
+    }
+
+    private static function campoDescripcion(): Textarea
+    {
+        return Textarea::make('descripcion')
+            ->label('Descripción')
+            ->rows(2)
+            ->autosize()
+            ->maxLength(1000)
+            ->hintIcon('heroicon-o-information-circle', tooltip: 'Opcional. Sale en el catálogo público.')
+            ->placeholder(fn (): string => Negocio::actual()->texto('ejemplo_descripcion'))
+            ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
+            ->columnSpanFull();
+    }
+
+    /**
+     * EL costo del producto y su ISV (14-dic-2026): uno solo. El de la caja
+     * o el fardo sale de este por lo que traen; se escribe como viene en la
+     * factura (con ISV si es gravado, solo el costo si es exento).
+     *
+     * @return list<Component>
+     */
+    private static function costoEIsv(): array
+    {
+        return [
+            TextInput::make('costo_unidad')
+                ->label(fn (Get $get): string => 'Costo de la '.self::nombreDeLaUnidad($get))
+                ->hint(fn (Get $get): ?string => ! Negocio::actual()->costoConIsv() ? null : (Dinero::comparar(is_numeric($get('tasa_isv_general')) ? (string) $get('tasa_isv_general') : self::tasaGeneral(), '0') > 0 ? 'con ISV' : 'exento: solo el costo'))
+                ->prefix('L')
+                ->numeric()
+                ->minValue(0)
+                ->step('0.0001')
+                ->placeholder('0.00')
+                ->dehydrated(false)
+                ->live(onBlur: true)
+                ->afterStateUpdated(function (Get $get, Set $set): void {
+                    self::aplicarCostoUnidad($get, $set);
+                    self::recalcularTodo($get, $set);
+                })
+                // Con mercadería manda el promedio del inventario.
+                ->disabled(fn (Get $get): bool => self::costoDeLaUnidadFijo($get))
+                ->helperText(fn (Get $get): string => self::costoDeLaUnidadFijo($get)
+                    ? 'Es el promedio del inventario: cambia con cada entrada.'
+                    : 'El de cada caja o fardo sale solo: este × lo que trae.')
+                ->visible(fn (Get $get): bool => filled($get('tipo_producto_id')) && ! (bool) $get('es_surtido')),
+
+            ToggleButtons::make('tasa_isv_general')
+                ->label('ISV')
+                ->options(self::OPCIONES_ISV)
+                ->grouped()
+                ->default(fn (): string => self::tasaGeneral())
+                ->dehydrated(false)
+                ->live()
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state): void {
+                    foreach (array_keys((array) ($get('matriz') ?? [])) as $clave) {
+                        $set("matriz.{$clave}.tasa_isv", $state);
+                    }
+
+                    self::aplicarCostoUnidad($get, $set);
+                    self::recalcularTodo($get, $set);
+                })
+                ->helperText('Uno para todo el producto. La canasta básica va exenta.')
+                ->visible(fn (Get $get): bool => filled($get('tipo_producto_id'))),
+        ];
+    }
+
+    /** Unidad o libra, según el tipo: lo que dice Negocio::altaRapida(). */
+    private static function unidadDelTipo(mixed $tipoProductoId): ?int
+    {
+        $slug = is_numeric($tipoProductoId) ? TipoProducto::query()->whereKey((int) $tipoProductoId)->value('slug') : null;
+        $forma = array_search($slug, Negocio::actual()->altaRapida(), true);
+        $id = Unidad::query()->where('nombre', is_string($forma) ? $forma : 'Unidad')->value('id')
+            ?? Unidad::query()->where('nombre', 'Unidad')->value('id');
+
+        return is_numeric($id) ? (int) $id : null;
+    }
+
+    /**
+     * @return list<Component>
+     */
+    private static function camposDeFotos(): array
+    {
+        return [
+            FileUpload::make('fotos')
+                ->hiddenLabel()
+                ->image()
+                ->multiple()
+                ->reorderable()
+                ->imageEditor()
+                ->panelLayout('grid')
+                ->directory('productos')
+                ->maxSize(4096)
+                ->maxFiles(6)
+                // dehydrated(false): `fotos` no es columna de productos.
+                // Las persiste GuardarImagenesService desde la Page, en la
+                // tabla `imagenes`.
+                ->dehydrated(false)
+                /*
                      * §9.G.7: la clienta abre el catálogo con datos móviles. Se
                      * reduce a 1200 px de ancho ANTES de subir y se guarda en
                      * WebP, que pesa 25-35% menos sin pérdida visible.
                      */
-                    ->imageResizeMode('contain')
-                    ->imageResizeTargetWidth('1200')
-                    ->imageResizeUpscale(false)
-                    ->saveUploadedFileUsing(
-                        // maxWidth en el servidor: el resize del navegador es
-                        // una optimización, no una garantía. Esta línea sí.
-                        fn (TemporaryUploadedFile $file): string => ImageOptimizer::toWebp(
-                            file: $file,
-                            directory: 'productos',
-                            quality: 82,
-                            maxWidth: 1200,
-                        )
+                ->imageResizeMode('contain')
+                ->imageResizeTargetWidth('1200')
+                ->imageResizeUpscale(false)
+                ->saveUploadedFileUsing(
+                    // maxWidth en el servidor: el resize del navegador es
+                    // una optimización, no una garantía. Esta línea sí.
+                    fn (TemporaryUploadedFile $file): string => ImageOptimizer::toWebp(
+                        file: $file,
+                        directory: 'productos',
+                        quality: 82,
+                        maxWidth: 1200,
                     )
-                    ->helperText('Hasta 6. La primera es la portada.'),
-            ]);
+                )
+                ->helperText('Hasta 6. La primera es la portada.'),
+        ];
     }
 
     /**
@@ -2673,6 +3412,13 @@ class ProductoForm
         /** @var array<int|string, mixed> $matriz */
         $matriz = is_array($data['matriz'] ?? null) ? $data['matriz'] : [];
 
+        // Lo que solo se compra no sale en caja: sin precio escrito, va en 0.
+        foreach ($matriz as $indice => $fila) {
+            if (is_array($fila) && ! (bool) ($fila['se_vende'] ?? true) && ! is_numeric($fila['precio_venta'] ?? null)) {
+                $matriz[$indice]['precio_venta'] = '0.00';
+            }
+        }
+
         // La caja surtida no lleva existencia propia: sale de lo que trae.
         if ((bool) ($data['es_surtido'] ?? false)) {
             foreach ($matriz as $indice => $fila) {
@@ -3340,6 +4086,8 @@ class ProductoForm
                 'tasa_isv'            => $variante->tasa_isv,
                 'controla_existencia' => $variante->controla_existencia,
                 'activo'              => $variante->activo,
+                'se_vende'            => $variante->se_vende,
+                'se_compra'           => $variante->se_compra,
                 'variedad'            => self::saborDe($variante)?->id,
             ];
         }
@@ -3794,6 +4542,16 @@ class ProductoForm
             ? Cantidad::formatear(array_reduce($data['surtida_trae'], static fn (string $suma, string $c): string => Dinero::sumar($suma, $c), '0'))
             : null;
         $data['elegir_tipo'] = false;
+
+        // El formulario del súper (14-dic-2026): las marcas de cada
+        // presentación, el costo de arriba como se escribe y los sabores.
+        $data['marcas'] = self::marcasDesde($data['matriz'], $producto->tipo_producto_id);
+        $data['mas_presentaciones'] = false;
+        $data['sabores_on'] = $data['con_sabores'] === 'varios';
+        $unidad = self::claveDeLaUnidad($data['matriz']);
+        $filaDeLaUnidad = $unidad !== null && is_array($data['matriz'][$unidad] ?? null) ? $data['matriz'][$unidad] : [];
+        $costoDeLaUnidad = Negocio::actual()->costoConIsv() ? ($filaDeLaUnidad['costo_isv'] ?? null) : ($filaDeLaUnidad['costo'] ?? null);
+        $data['costo_unidad'] = is_numeric($costoDeLaUnidad) && Dinero::comparar((string) $costoDeLaUnidad, '0') > 0 ? (string) $costoDeLaUnidad : null;
 
         $data['fotos'] = app(GuardarImagenesService::class)->rutasDe($producto);
 

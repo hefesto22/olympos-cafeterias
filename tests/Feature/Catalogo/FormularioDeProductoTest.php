@@ -64,8 +64,11 @@ it('en la abarrotería la matriz sí trae presentaciones e inventario', function
 
     Livewire::test(EditProducto::class, ['record' => $variante->producto->getRouteKey()])
         ->assertOk()
-        // 6-dic-2026: en pasos; el 3 es una fila por presentación.
-        ->assertSee('¿Cómo se vende y cómo llega?')
+        // 14-dic-2026: una pantalla; una fila por presentación, con lo que
+        // se vende y lo que se compra.
+        ->assertSee('Presentaciones, códigos y precios')
+        ->assertSee('¿Se vende?')
+        ->assertSee('¿Se compra?')
         ->assertSee('Trae')
         // 5-dic-2026: el inventario es del producto, arriba de la tabla.
         ->assertSee('Lleva inventario')

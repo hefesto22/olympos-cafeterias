@@ -97,7 +97,8 @@ final class ArmarMenuPublicoService
         $productos = Producto::query()
             ->publicados()
             ->with([
-                'variantes' => fn ($q) => $q->where('activo', true)
+                // Lo que solo se compra no se ofrece en la vitrina (14-dic-2026).
+                'variantes' => fn ($q) => $q->where('activo', true)->where('se_vende', true)
                     ->select(['id', 'producto_id', 'nombre_variante', 'precio_venta'])
                     ->orderBy('precio_venta'),
                 'imagenes'                                     => fn ($q) => $q->orderBy('orden'),

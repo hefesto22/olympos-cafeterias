@@ -795,6 +795,24 @@ class PuntoDeVentaPage extends Page
 
         $variante = $this->porCodigoExacto($texto);
 
+        // 14-dic-2026: el paquete que solo se compra no sale en caja. Si la
+        // clienta lo trae entero, su código vende lo que trae, en unidades.
+        if ($variante instanceof Variante && ! $variante->se_vende) {
+            $base = $variante->base;
+
+            if (! $base instanceof Variante || ! $base->activo || ! $base->se_vende) {
+                $this->avisar("«{$variante->producto->nombre} {$variante->nombre_variante}» solo se compra: no se vende en caja.");
+                $this->limpiarBusqueda();
+
+                return;
+            }
+
+            $this->cantidadPendiente = Dinero::multiplicar($this->cantidadPendiente ?? '1', $variante->factor_base);
+            $this->agregar($base->id);
+
+            return;
+        }
+
         if ($variante instanceof Variante) {
             $codigo = CodigoBarras::pareceCodigo($texto) ? CodigoBarra::normalizar($texto) : null;
 
@@ -881,6 +899,7 @@ class PuntoDeVentaPage extends Page
             ->select('variantes.*')
             ->join('productos', 'productos.id', '=', 'variantes.producto_id')
             ->where('variantes.activo', true)
+            ->where('variantes.se_vende', true)
             ->where('productos.activo', true)
             ->whereNull('productos.deleted_at')
             ->where(function ($consulta) use ($filtro): void {
@@ -978,7 +997,7 @@ class PuntoDeVentaPage extends Page
             ->activos()
             ->with([
                 'imagenPrincipal',
-                'variantes' => fn ($q) => $q->where('activo', true)->orderBy('precio_venta'),
+                'variantes' => fn ($q) => $q->where('activo', true)->where('se_vende', true)->orderBy('precio_venta'),
             ])
             ->orderBy('orden_menu')
             ->orderBy('nombre');
@@ -1086,6 +1105,7 @@ class PuntoDeVentaPage extends Page
     {
         $variantes = Variante::query()
             ->activas()
+            ->where('se_vende', true)
             ->where('producto_id', $productoId)
             ->get(['id']);
 
@@ -1105,7 +1125,8 @@ class PuntoDeVentaPage extends Page
      */
     private function preguntarPresentacion(Variante $principal, string $codigo): bool
     {
-        $empaques = $principal->empaquesSinCodigoPropio();
+        // Lo que solo se compra no se ofrece en caja (14-dic-2026).
+        $empaques = $principal->empaquesSinCodigoPropio()->filter(static fn (Variante $v): bool => $v->se_vende)->values();
 
         if ($empaques->isEmpty()) {
             return false;

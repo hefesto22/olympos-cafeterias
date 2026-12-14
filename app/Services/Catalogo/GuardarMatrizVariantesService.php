@@ -256,6 +256,13 @@ final class GuardarMatrizVariantesService
             $datos['ganancia'] = is_numeric($fila['ganancia']) ? (string) $fila['ganancia'] : null;
         }
 
+        // Si se vende y si se compra (14-dic-2026). Igual: solo si la fila lo trae.
+        foreach (['se_vende', 'se_compra'] as $marca) {
+            if (array_key_exists($marca, $fila)) {
+                $datos[$marca] = (bool) $fila[$marca];
+            }
+        }
+
         // Un SKU vacío deja que el generador lo construya; uno escrito a mano
         // manda, porque la dueña puede estar copiando el de su proveedor.
         if (filled($fila['sku'] ?? null)) {

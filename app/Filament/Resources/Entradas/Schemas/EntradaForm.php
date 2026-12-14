@@ -332,6 +332,9 @@ class EntradaForm
             ->select('variantes.id')
             ->join('productos', 'productos.id', '=', 'variantes.producto_id')
             ->where('variantes.activo', true)
+            // 14-dic-2026: lo que solo se vende no llega así (la unidad sí:
+            // es donde se cuenta la existencia).
+            ->where(fn ($q) => $q->where('variantes.se_compra', true)->orWhereNull('variantes.variante_base_id'))
             ->whereNull('productos.deleted_at')
             // La caja surtida se abre con el escáner de arriba; en la línea
             // a mano no, porque no tiene existencia propia (6-dic-2026).
