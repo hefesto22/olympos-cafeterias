@@ -122,9 +122,10 @@ class PerfilAbarroteriaSeeder extends Seeder
         $definicion = [
             'abarrote' => [
                 // De la más chica a la más grande (5-dic-2026: se sumaron la
-                // bolsa de leche o de harina y el bulto de alimento o cemento).
+                // bolsa de leche o de harina y el bulto de alimento o cemento;
+                // 14-dic-2026: el medio cartón de huevos, que trae 15).
                 ['nombre' => 'Presentación', 'genera_variante' => true, 'valores' => [
-                    'Unidad', 'Bolsa', 'Paquete', 'Six pack', 'Docena', 'Cartón', 'Fardo', 'Caja', 'Bulto',
+                    'Unidad', 'Bolsa', 'Paquete', 'Six pack', 'Docena', 'Medio cartón', 'Cartón', 'Fardo', 'Caja', 'Bulto',
                 ]],
                 // 6-dic-2026: la malteada de vainilla, chocolate y fresa en UN
                 // producto. Cada sabor con su código y su existencia; los
