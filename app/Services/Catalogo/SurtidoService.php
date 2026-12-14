@@ -93,9 +93,11 @@ final class SurtidoService
 
         $caja = $this->generador->surtidaDe($producto, [
             'precio_venta' => is_numeric($precio) ? Dinero::redondear($precio) : '0.00',
-            'costo'        => $this->costoDe($filas),
-            'tasa_isv'     => $tasa ?? config('honduras.impuestos.isv.tasa_general'),
-            'activo'       => true,
+            // Sin precio, solo se compra: no sale en caja (14-dic-2026).
+            'se_vende' => is_numeric($precio) && Dinero::comparar($precio, '0') > 0,
+            'costo'    => $this->costoDe($filas),
+            'tasa_isv' => $tasa ?? config('honduras.impuestos.isv.tasa_general'),
+            'activo'   => true,
         ]);
 
         $this->codigos->asignarPrincipal($caja, $codigo);

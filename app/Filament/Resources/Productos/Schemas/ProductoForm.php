@@ -4256,7 +4256,10 @@ class ProductoForm
                             ->prefix('L')
                             ->inputMode('decimal')
                             ->rules(['numeric', 'min:0'])
-                            ->required()
+                            // En el súper la caja surtida casi siempre solo se
+                            // compra (14-dic-2026): sin precio, no sale en caja.
+                            ->required(fn (): bool => ! self::formularioSimple())
+                            ->helperText(fn (): ?string => self::formularioSimple() ? 'Vacío si solo se compra: no sale en caja.' : null)
                             ->placeholder('0.00')
                             ->dehydrated(false)
                             ->live(onBlur: true),
