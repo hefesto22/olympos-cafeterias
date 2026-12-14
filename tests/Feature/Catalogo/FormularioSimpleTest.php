@@ -210,3 +210,49 @@ it('el combo tiene su botón en la lista y abre con su tipo', function (): void 
         ->assertSee('Nuevo combo')
         ->assertSee('Código y precio');
 });
+
+it('se registra sin costo con la ganancia; la caja no lo vende a L 0 y la entrada le pone el precio', function (): void {
+    $fardo = fsValor('Fardo');
+
+    $pantalla = Livewire::test(CreateProducto::class)
+        ->set('data.nombre', 'Coca-Cola 3 litros')
+        ->set('data.categoria_id', Categoria::query()->value('id'))
+        ->set('data.marcas.'.fsValor('Unidad').'.compra', false)
+        ->set("data.marcas.{$fardo}.vende", true);
+
+    $pantalla->set("data.marcas.{$fardo}.compra", true);
+
+    $unidad = fsFila($pantalla, fsValor('Unidad'));
+    $filaFardo = fsFila($pantalla, $fardo);
+
+    $pantalla->set("data.matriz.{$filaFardo}.factor_base", '6')
+        ->set("data.matriz.{$unidad}.ganancia", '15')
+        ->set("data.matriz.{$filaFardo}.ganancia", '12')
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $producto = Producto::query()->where('nombre', 'Coca-Cola 3 litros')->firstOrFail();
+    $laUnidad = fsVariante($producto, 'Unidad');
+
+    expect((string) $laUnidad->precio_venta)->toBe('0.00')
+        ->and($laUnidad->se_compra)->toBeFalse();
+
+    // En Entradas sale solo el fardo: así se compra.
+    expect(array_keys(EntradaForm::buscar('coca-cola 3')))->toBe([fsVariante($producto, 'Fardo')->id]);
+
+    // En caja no se regala.
+    turnoAbierto();
+    Livewire::test(PuntoDeVentaPage::class)
+        ->call('agregar', $laUnidad->id)
+        ->assertSet('lineas', []);
+});
+
+it('sin precio ni ganancia no deja guardar', function (): void {
+    Livewire::test(CreateProducto::class)
+        ->set('data.nombre', 'Sin precio')
+        ->set('data.categoria_id', Categoria::query()->value('id'))
+        ->call('create')
+        ->assertHasFormErrors();
+
+    expect(Producto::query()->where('nombre', 'Sin precio')->exists())->toBeFalse();
+});

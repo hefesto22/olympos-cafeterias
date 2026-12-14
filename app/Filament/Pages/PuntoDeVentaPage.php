@@ -1250,6 +1250,15 @@ class PuntoDeVentaPage extends Page
         $cantidad = $this->cantidadPendiente ?? '1';
         $this->cantidadPendiente = null;
 
+        // 14-dic-2026: el producto registrado sin costo espera su primera
+        // entrada para tener precio. En el súper no se regala nada.
+        if ($this->modoEscaner() && Dinero::comparar((string) $variante->precio_venta, '0') <= 0) {
+            $this->avisar("«{$variante->producto->nombre}» todavía no tiene precio. Recibilo en una entrada o ponele precio en Productos.");
+            $this->limpiarBusqueda();
+
+            return;
+        }
+
         $this->limpiarBusqueda();
         $this->eligiendo = null;
         $antes = $this->lineas;

@@ -161,9 +161,12 @@ class CreateEntrada extends CreateRecord
         if ($porCodigo !== null) {
             $opciones = $this->presentacionesDelCodigo($porCodigo);
 
-            return $opciones === []
-                ? $this->agregarLinea($porCodigo, $cantidad)
-                : ['estado' => 'varios', 'opciones' => $opciones];
+            // La unidad que no se compra con un solo fardo: entra el fardo.
+            return match (count($opciones)) {
+                0       => $this->agregarLinea($porCodigo, $cantidad),
+                1       => $this->agregarLinea($opciones[0]['id'], $cantidad),
+                default => ['estado' => 'varios', 'opciones' => $opciones],
+            };
         }
 
         if (CodigoBarras::pareceCodigo($buscado)) {
@@ -683,7 +686,7 @@ class CreateEntrada extends CreateRecord
 
         $lista = [];
 
-        foreach ([$principal, ...$empaques->all()] as $variante) {
+        foreach (array_filter([$principal, ...$empaques->all()], static fn (Variante $v): bool => $v->se_compra) as $variante) {
             $lista[] = ['id' => (int) $variante->id, 'etiqueta' => EntradaForm::etiquetaDe((int) $variante->id) ?? (string) $variante->nombre_variante];
         }
 

@@ -1265,8 +1265,11 @@ class ProductoForm
         return TextInput::make("matriz.{$clave}.precio_venta")
             ->label('Precio')
             ->hiddenLabel()
-            // Lo que solo se compra no sale en caja: no lleva precio.
-            ->required(fn (Get $get): bool => self::seVende($get, $clave))
+            // Lo que solo se compra no sale en caja: no lleva precio. En el
+            // súper, con ganancia % el precio sale de la primera entrada
+            // (14-dic-2026): se registra el producto sin costo todavía.
+            ->required(fn (Get $get): bool => self::seVende($get, $clave) && ! (self::formularioSimple() && self::tieneGanancia($get, $clave)))
+            ->validationMessages(['required' => 'Poné el precio o la ganancia %.'])
             ->inputMode('decimal')
             ->rules(['numeric', 'min:0'])
             ->placeholder($delSabor ? 'Precio' : '0.00')
@@ -1279,6 +1282,12 @@ class ProductoForm
                 self::recalcularTodo($get, $set, precios: false);
             })
             ->visible(fn (Get $get): bool => self::seVende($get, $clave) && ($delSabor ? ! self::precioEnElPaso3($get) : self::precioEnElPaso3($get)));
+    }
+
+    /** La suya o la del producto: con ganancia, el precio sale del costo. */
+    private static function tieneGanancia(Get $get, int|string $clave): bool
+    {
+        return is_numeric($get("matriz.{$clave}.ganancia")) || is_numeric($get('ganancia'));
     }
 
     /** ¿La fila sale en caja? Sin la marca (formulario de siempre), sí. */
@@ -3439,9 +3448,11 @@ class ProductoForm
         /** @var array<int|string, mixed> $matriz */
         $matriz = is_array($data['matriz'] ?? null) ? $data['matriz'] : [];
 
-        // Lo que solo se compra no sale en caja: sin precio escrito, va en 0.
+        // Sin precio escrito va en 0: lo que solo se compra, y en el súper lo
+        // que espera la primera entrada para sacarlo de su ganancia. La caja
+        // no vende nada a L 0.00.
         foreach ($matriz as $indice => $fila) {
-            if (is_array($fila) && ! (bool) ($fila['se_vende'] ?? true) && ! is_numeric($fila['precio_venta'] ?? null)) {
+            if (is_array($fila) && ! is_numeric($fila['precio_venta'] ?? null) && (! (bool) ($fila['se_vende'] ?? true) || self::formularioSimple())) {
                 $matriz[$indice]['precio_venta'] = '0.00';
             }
         }
