@@ -203,7 +203,7 @@ class ProductoForm
                 ]),
             self::seccionPresentacionesSimple()->columnSpanFull(),
             self::seccionCodigos()
-                ->heading('Códigos de barras de cada sabor')
+                ->heading('Códigos de barras de cada sabor u olor')
                 ->visible(fn (Get $get): bool => self::conSabores((array) ($get('matriz') ?? [])))
                 ->columnSpanFull(),
             self::seccionAsiQueda()->columnSpanFull(),
@@ -253,7 +253,7 @@ class ProductoForm
                     ->visible(fn (Get $get): bool => self::costoDeLaUnidadFijo($get) && ! (bool) $get('es_surtido')),
 
                 Toggle::make('mismo_precio')
-                    ->label(fn (Get $get): string => 'Mismo precio para los '.count(self::ordenDeSabores((array) ($get('matriz') ?? []))).' sabores')
+                    ->label(fn (Get $get): string => 'Mismo precio para los '.count(self::ordenDeSabores((array) ($get('matriz') ?? []))).' sabores u olores')
                     ->helperText('Apagalo si un sabor cuesta distinto: abajo, en los códigos de cada sabor, aparece su precio.')
                     ->onColor('success')
                     ->default(true)
@@ -774,8 +774,9 @@ class ProductoForm
 
         return [
             Toggle::make('sabores_on')
-                ->label('Viene en sabores')
-                ->helperText('La malteada de vainilla, fresa y chocolate: un solo producto, cada sabor con su código y su existencia.')
+                // "Que diga sabores u olores, para que se entienda" (14-dic-2026).
+                ->label('Viene en sabores u olores')
+                ->helperText('La malteada de vainilla, fresa y chocolate; el Suavitel de lavanda y primavera: un solo producto, cada sabor u olor con su código y su existencia.')
                 ->dehydrated(false)
                 ->live()
                 ->disabled(fn (?Producto $record, mixed $state): bool => (bool) $state && self::guardadoConSabores($record))
@@ -886,13 +887,13 @@ class ProductoForm
 
         foreach ($atributos as $atributo) {
             $campos[] = TagsInput::make("libres.{$atributo->id}")
-                ->label('Sabores')
-                ->placeholder('Escribí el sabor y Enter: VAINILLA, FRESA…')
+                ->label('Sabores u olores')
+                ->placeholder('Escribí el sabor u olor y Enter: VAINILLA, LAVANDA…')
                 ->suggestions($atributo->valores->pluck('valor')->all())
                 ->splitKeys(['Tab', ','])
                 ->reorderable()
                 ->extraInputAttributes(fn (): array => Mayusculas::estilo(), merge: true)
-                ->helperText('Cada sabor tiene su propio código y su propia existencia. No se crean productos aparte.')
+                ->helperText('Cada sabor u olor tiene su propio código y su propia existencia. No se crean productos aparte.')
                 ->dehydrated(false)
                 ->live()
                 ->visible(fn (Get $get): bool => $get('con_sabores') === 'varios' || filled($get("libres.{$atributo->id}")))
@@ -978,7 +979,7 @@ class ProductoForm
                 Group::make(fn (Get $get): array => self::tablaDePrecios($get)),
 
                 Toggle::make('mismo_precio')
-                    ->label(fn (Get $get): string => 'Mismo precio para los '.count(self::ordenDeSabores((array) ($get('matriz') ?? []))).' sabores')
+                    ->label(fn (Get $get): string => 'Mismo precio para los '.count(self::ordenDeSabores((array) ($get('matriz') ?? []))).' sabores u olores')
                     ->helperText('Apagalo si un sabor cuesta distinto: en el paso de los códigos aparece el precio de cada sabor. El costo de la caja sale solo: el de la unidad × lo que trae.')
                     ->onColor('success')
                     ->default(true)
@@ -4217,7 +4218,7 @@ class ProductoForm
             // El recuadro punteado del diseño: es otra cosa que llega, no otro sabor.
             Group::make([
                 Toggle::make('surtida_activa')
-                    ->label('También llega en CAJA SURTIDA (varios sabores en una caja)')
+                    ->label('También llega en CAJA SURTIDA (varios sabores u olores en una caja)')
                     ->onColor('success')
                     ->dehydrated(false)
                     ->live()

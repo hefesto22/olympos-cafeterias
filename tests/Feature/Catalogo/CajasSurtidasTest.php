@@ -806,7 +806,7 @@ it('el producto nuevo nace como abarrote, con el campo de sabores listo para esc
     // Prendido, aparece el campo de los sabores.
     $pantalla->set('data.sabores_on', true)
         ->assertSet('data.con_sabores', 'varios')
-        ->assertSee('Escribí el sabor y Enter');
+        ->assertSee('Escribí el sabor u olor y Enter');
 });
 
 it('antes de guardar dice cómo se va a vender y a recibir', function (): void {
