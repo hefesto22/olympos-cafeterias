@@ -337,8 +337,8 @@ it('el combo toma el ISV y el costo de lo que trae, y sin uno de sus productos n
         ->set('data.categoria_id', Categoria::query()->value('id'))
         ->set('data.tasa_isv_general', '0.0000')
         ->set('data.componentes', [
-            'a' => ['componente_id' => $champu->id, 'cantidad' => '1'],
-            'b' => ['componente_id' => $acondicionador->id, 'cantidad' => '1'],
+            'a' => ['componente_id' => $champu->id, 'cantidad' => '1', 'medida' => '700'],
+            'b' => ['componente_id' => $acondicionador->id, 'cantidad' => '1', 'medida' => '300'],
         ])
         // Los dos pagan 15 %: el combo también, sin elegirlo.
         ->assertSet('data.tasa_isv_general', '0.1500')
@@ -350,7 +350,9 @@ it('el combo toma el ISV y el costo de lo que trae, y sin uno de sus productos n
 
     $combo = Variante::query()->whereHas('producto', fn ($q) => $q->where('nombre', 'like', '%Combo champu%'))->firstOrFail();
 
-    expect((string) $combo->tasa_isv)->toBe('0.1500');
+    expect((string) $combo->tasa_isv)->toBe('0.1500')
+        // El tamaño de cada uno queda guardado para repartir el costo por ml.
+        ->and($combo->componentes()->pluck('medida')->map(fn ($m): string => (string) $m)->all())->toBe(['700.000', '300.000']);
 
     // Sin existencia de lo que trae, la caja no lo arma.
     turnoAbierto();

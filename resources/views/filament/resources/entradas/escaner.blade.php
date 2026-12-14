@@ -210,6 +210,12 @@
             return this.combo.partes.reduce((a, p, i) => a + (parseFloat(this.costoDeParte(i)) || 0) * (parseFloat(p.n) || 0), 0);
         },
 
+        porMedida() {
+            const costo = parseFloat(this.combo?.costo);
+            const total = this.combo.partes.reduce((a, p) => a + (parseFloat(p.n) || 0) * (parseFloat(p.peso) || 0), 0);
+            return isNaN(costo) || total <= 0 ? '' : (costo / total).toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+        },
+
         cuadraElCombo() {
             const costo = parseFloat(this.combo?.costo);
             return isNaN(costo) || Math.abs(this.sumaDePartes() - costo) < 0.005;
@@ -610,7 +616,7 @@
                     <li class="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span class="font-medium tabular-nums" x-text="parte.cantidad"></span>
                         <span x-text="parte.nombre"></span>
-                        <span class="text-gray-500 dark:text-gray-400" x-text="(parte.precio ? '· se vende a ' + parte.precio : '· sin precio todavía') + (parte.isv ? ' · ' + parte.isv : '')"></span>
+                        <span class="text-gray-500 dark:text-gray-400" x-text="(parte.tamano ? '· tamaño ' + parte.tamano : (parte.precio ? '· se vende a ' + parte.precio : '· sin precio todavía')) + (parte.isv ? ' · ' + parte.isv : '')"></span>
                         <span class="ml-auto flex items-center gap-2">
                             <span class="text-gray-500 dark:text-gray-400">sale a</span>
                             <span class="flex items-center rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 dark:border-white/10 dark:bg-white/5">
@@ -640,7 +646,9 @@
                 <p
                     class="text-sm"
                     x-bind:class="combo.por_igual ? 'font-medium text-warning-700 dark:text-warning-400' : 'text-gray-600 dark:text-gray-400'"
-                    x-text="combo.por_igual
+                    x-text="combo.por_tamano
+                        ? 'El costo se reparte según el tamaño de cada uno' + (combo.costo !== '' && porMedida() ? ': sale a L ' + porMedida() + ' cada ml o g.' : '.') + ' Si querés otra cuenta, cambiá lo de cada uno.'
+                        : combo.por_igual
                         ? 'Alguno no tiene precio ni costo: el costo se reparte por igual y la ganancia le pone el precio al registrar.'
                         : 'El costo se reparte según el precio de cada uno suelto. Si querés otra cuenta, cambiá lo de cada uno: tiene que sumar lo del combo.'"
                 ></p>

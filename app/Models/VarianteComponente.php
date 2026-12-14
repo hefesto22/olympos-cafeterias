@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $variante_id La caja surtida
  * @property int $componente_id
  * @property string $cantidad
+ * @property string|null $medida Tamaño de cada uno (ml o g), para repartir el costo del combo
  * @property-read Variante|null $componente
  */
 class VarianteComponente extends Model
@@ -24,14 +25,14 @@ class VarianteComponente extends Model
     protected $table = 'variante_componentes';
 
     /** @var list<string> */
-    protected $fillable = ['variante_id', 'componente_id', 'cantidad'];
+    protected $fillable = ['variante_id', 'componente_id', 'cantidad', 'medida'];
 
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
-        return ['cantidad' => 'decimal:3'];
+        return ['cantidad' => 'decimal:3', 'medida' => 'decimal:3'];
     }
 
     /**

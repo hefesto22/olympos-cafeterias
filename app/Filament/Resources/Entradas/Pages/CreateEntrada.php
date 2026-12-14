@@ -20,6 +20,7 @@ use App\Models\Tienda;
 use App\Models\Unidad;
 use App\Models\User;
 use App\Models\Variante;
+use App\Models\VarianteComponente;
 use App\Services\Catalogo\AltaDeProductoService;
 use App\Services\Catalogo\CodigosDeBarraService;
 use App\Services\Catalogo\PrecioSugeridoService;
@@ -1052,9 +1053,10 @@ class CreateEntrada extends CreateRecord
                 'titulo' => $nombre,
                 'combos' => max(1, (int) $combos),
                 // Lo que cuestan hoy sus productos: el punto de partida.
-                'costo'     => Dinero::comparar($hoy, '0') > 0 ? Dinero::redondear($hoy) : '',
-                'isv'       => self::comoSeEscribe(array_values($tasas)),
-                'por_igual' => in_array(null, array_column($partes, 'peso'), true),
+                'costo'      => Dinero::comparar($hoy, '0') > 0 ? Dinero::redondear($hoy) : '',
+                'isv'        => self::comoSeEscribe(array_values($tasas)),
+                'por_igual'  => in_array(null, array_column($partes, 'peso'), true),
+                'por_tamano' => ! in_array(null, array_column($partes, 'tamano'), true),
                 // 14-dic-2026: lo que le toca a cada uno se ve mientras se
                 // escribe, y se puede cambiar a mano (el id y el peso son
                 // para la cuenta en la pantalla).
@@ -1064,7 +1066,8 @@ class CreateEntrada extends CreateRecord
                     'cantidad' => Cantidad::formatear($parte['cantidad']),
                     'n'        => Dinero::n($parte['cantidad']),
                     'peso'     => $parte['peso'],
-                    'precio'   => $parte['peso'] !== null ? Dinero::formatear($parte['peso']) : null,
+                    'precio'   => $parte['peso'] !== null && $parte['tamano'] === null ? Dinero::formatear($parte['peso']) : null,
+                    'tamano'   => $parte['tamano'],
                     'isv'      => self::comoSeEscribe([$tasas[$parte['variante_id']] ?? '0'], 'exento'),
                     'costo'    => '',
                     'manual'   => false,
@@ -1155,10 +1158,11 @@ class CreateEntrada extends CreateRecord
 
         $cuantos = (int) $combos === 1 ? '1 combo' : "{$combos} combos";
         $como = match (true) {
-            $reparto === null         => ' Cada uno con su último costo.',
-            isset($reparto['a_mano']) => ' Con lo que pusiste de cada uno.',
-            $reparto['por_igual']     => ' Repartido por igual: alguno no tiene precio ni costo para medirlo.',
-            default                   => ' Repartido según el precio de cada uno.',
+            $reparto === null                                       => ' Cada uno con su último costo.',
+            isset($reparto['a_mano'])                               => ' Con lo que pusiste de cada uno.',
+            $reparto['por_igual']                                   => ' Repartido por igual: alguno no tiene precio ni costo para medirlo.',
+            ! in_array(null, array_column($partes, 'tamano'), true) => ' Repartido según el tamaño de cada uno.',
+            default                                                 => ' Repartido según el precio de cada uno.',
         };
 
         return ['estado' => 'agregado', 'mensaje' => "✓ {$cuantos} de {$this->nombreDelCombo($combo)}: ".implode(' · ', $detalle).'.'.$como];
@@ -1202,7 +1206,7 @@ class CreateEntrada extends CreateRecord
      * ganancia sobre su costo; sin nada de eso, null. O el porqué no se puede
      * abrir.
      *
-     * @return list<array{variante_id: int, cantidad: string, nombre: string, peso: ?string}>|string
+     * @return list<array{variante_id: int, cantidad: string, nombre: string, peso: ?string, tamano: ?string}>|string
      */
     private function partesDelCombo(Variante $combo): array|string
     {
@@ -1218,15 +1222,21 @@ class CreateEntrada extends CreateRecord
         $etiquetas = $servicio->etiquetas($ids);
         $costos = $servicio->costosVigentes($ids);
         $precios = app(PrecioSugeridoService::class);
+        // 14-dic-2026: con el tamaño de todos (ml o g), se reparte por tamaño.
+        $medidas = VarianteComponente::query()->where('variante_id', $combo->id)->pluck('medida', 'componente_id');
+        $porTamano = $medidas->count() === count(array_unique($ids))
+            && $medidas->every(static fn (mixed $m): bool => is_numeric($m) && Dinero::comparar((string) $m, '0') > 0);
         // Del mismo producto basta el sabor: «VAINILLA · Unidad».
         $salida = [];
 
         foreach ($partes as $parte) {
             /** @var Variante $variante */
             $variante = $variantes[$parte['variante_id']];
-            $peso = Dinero::comparar($variante->precio_venta, '0') > 0
-                ? Dinero::redondear($variante->precio_venta)
-                : $precios->sugerido($variante, $costos[$variante->id] ?? '0');
+            $peso = match (true) {
+                $porTamano                                         => Dinero::n((string) $medidas[$variante->id]),
+                Dinero::comparar($variante->precio_venta, '0') > 0 => Dinero::redondear($variante->precio_venta),
+                default                                            => $precios->sugerido($variante, $costos[$variante->id] ?? '0'),
+            };
 
             $salida[] = [
                 'variante_id' => $variante->id,
@@ -1234,7 +1244,8 @@ class CreateEntrada extends CreateRecord
                 'nombre'      => $variante->producto_id === $combo->producto_id
                     ? (string) $variante->nombre_variante
                     : ($etiquetas[$variante->id] ?? $variante->producto->nombre),
-                'peso' => $peso,
+                'peso'   => $peso,
+                'tamano' => $porTamano ? Cantidad::formatear((string) $medidas[$variante->id]) : null,
             ];
         }
 

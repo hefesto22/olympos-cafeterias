@@ -316,3 +316,34 @@ it('lo de cada uno se puede poner a mano, si suma lo del combo (14-dic-2026)', f
     expect(ccLineas($pantalla)[$champu->id]['costo_unitario'])->toBe('700.00')
         ->and(ccLineas($pantalla)[$acondicionador->id]['costo_unitario'])->toBe('300.00');
 });
+
+it('con el tamaño de cada uno, el costo se reparte por ml (14-dic-2026)', function (): void {
+    // "Que calcule cuánto sale cada ml y a ese costo cada botella":
+    // 1,000 ÷ (700 + 300) = L 1 el ml → champú 700.00, acondicionador 300.00.
+    [$champu, $acondicionador, $combo] = ccPromo();
+
+    app(SurtidoService::class)->guardar($combo, [
+        ['componente_id' => $champu->id, 'cantidad' => '1', 'medida' => '700'],
+        ['componente_id' => $acondicionador->id, 'cantidad' => '1', 'medida' => '300'],
+    ]);
+
+    $pantalla = Livewire::test(CreateEntrada::class)
+        ->call('agregarPorTexto', CC_COMBO)
+        ->assertReturned(fn (array $r): bool => $r['combo']['por_tamano'] === true && $r['combo']['partes'][0]['tamano'] === '700')
+        ->call('recibirCombo', $combo->id, 1, '1000')
+        ->assertReturned(fn (array $r): bool => str_contains($r['mensaje'], 'según el tamaño'));
+
+    expect(ccLineas($pantalla)[$champu->id]['costo_unitario'])->toBe('700.00')
+        ->and(ccLineas($pantalla)[$acondicionador->id]['costo_unitario'])->toBe('300.00');
+
+    // 500 ml y 500 ml: mitad y mitad.
+    app(SurtidoService::class)->guardar($combo, [
+        ['componente_id' => $champu->id, 'cantidad' => '1', 'medida' => '500'],
+        ['componente_id' => $acondicionador->id, 'cantidad' => '1', 'medida' => '500'],
+    ]);
+
+    $lineas = ccLineas(Livewire::test(CreateEntrada::class)->call('recibirCombo', $combo->id, 1, '1000'));
+
+    expect($lineas[$champu->id]['costo_unitario'])->toBe('500.00')
+        ->and($lineas[$acondicionador->id]['costo_unitario'])->toBe('500.00');
+});

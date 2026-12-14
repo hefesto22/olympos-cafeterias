@@ -2620,9 +2620,10 @@ class ProductoForm
                     ->validationMessages(['required' => 'Decí qué trae la caja: al menos un producto.'])
                     ->addActionLabel('Agregar lo que trae')
                     ->table([
-                        TableColumn::make('Producto')->width('55%')->alignment(Alignment::Start)->markAsRequired(),
-                        TableColumn::make('Cuántas trae')->width('20%')->alignment(Alignment::End)->markAsRequired(),
-                        TableColumn::make('Costo')->width('25%')->alignment(Alignment::End),
+                        TableColumn::make('Producto')->width('45%')->alignment(Alignment::Start)->markAsRequired(),
+                        TableColumn::make('Cuántas trae')->width('15%')->alignment(Alignment::End)->markAsRequired(),
+                        TableColumn::make('Tamaño (ml o g)')->width('18%')->alignment(Alignment::End),
+                        TableColumn::make('Costo')->width('22%')->alignment(Alignment::End),
                     ])
                     ->schema([
                         Select::make('componente_id')
@@ -2653,6 +2654,14 @@ class ProductoForm
                             ->afterStateUpdated(function (Get $get, Set $set): void {
                                 self::recalcularCostoDeSurtida($get, $set, '../../');
                             }),
+                        // 14-dic-2026: "que calcule cuánto sale cada ml". Con
+                        // el de todos, la entrada reparte el costo por tamaño.
+                        TextInput::make('medida')
+                            ->hiddenLabel()
+                            ->numeric()
+                            ->minValue(0.001)
+                            ->placeholder('Ej. 700')
+                            ->extraInputAttributes(['class' => 'text-right tabular-nums']),
                         Text::make(fn (Get $get): HtmlString => self::costoDeComponente($get)),
                     ])
                     ->live()
@@ -4607,6 +4616,7 @@ class ProductoForm
                 $data['componentes'][(string) Str::uuid()] = [
                     'componente_id' => $componente->componente_id,
                     'cantidad'      => Cantidad::formatear($componente->cantidad),
+                    'medida'        => $componente->medida !== null ? Cantidad::formatear($componente->medida) : null,
                 ];
             }
 

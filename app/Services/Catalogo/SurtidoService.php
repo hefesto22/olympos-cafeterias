@@ -146,7 +146,9 @@ final class SurtidoService
             }
         }
 
-        DB::transaction(function () use ($surtida, $contenido): void {
+        $medidas = $this->medidas($filas);
+
+        DB::transaction(function () use ($surtida, $contenido, $medidas): void {
             VarianteComponente::query()->where('variante_id', $surtida->id)->delete();
 
             foreach ($contenido as $componenteId => $cantidad) {
@@ -154,6 +156,7 @@ final class SurtidoService
                     'variante_id'   => $surtida->id,
                     'componente_id' => $componenteId,
                     'cantidad'      => $cantidad,
+                    'medida'        => $medidas[$componenteId] ?? null,
                 ]);
             }
 
@@ -183,6 +186,33 @@ final class SurtidoService
         }
 
         $this->guardar($surtida, $filas);
+    }
+
+    /**
+     * El tamaño de cada uno (ml o g), si se escribió (14-dic-2026): con el de
+     * todos, el costo del combo se reparte por tamaño.
+     *
+     * @param array<int|string, mixed> $filas
+     *
+     * @return array<int, string>
+     */
+    public function medidas(array $filas): array
+    {
+        $medidas = [];
+
+        foreach ($filas as $fila) {
+            if (! is_array($fila) || ! is_numeric($fila['componente_id'] ?? null)) {
+                continue;
+            }
+
+            $medida = Cantidad::leer(is_scalar($fila['medida'] ?? null) ? (string) $fila['medida'] : '');
+
+            if ($medida !== null) {
+                $medidas[(int) $fila['componente_id']] ??= $medida;
+            }
+        }
+
+        return $medidas;
     }
 
     /**
