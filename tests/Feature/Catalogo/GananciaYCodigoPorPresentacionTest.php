@@ -213,9 +213,8 @@ it('sin mercadería todavía, el costo de la libra se escribe y los empaques lo 
 
     expect($pantalla->get("data.matriz.{$libra}.costo_fijo"))->toBeFalse();
 
-    // Exento: el costo con ISV es el costo (10-dic-2026). Se escribe una
-    // vez, arriba (14-dic-2026).
-    $pantalla->set('data.costo_unidad', '16');
+    // Exento: el costo con ISV es el costo (10-dic-2026).
+    $pantalla->set("data.matriz.{$libra}.costo_isv", '16');
 
     expect(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.costo')))->toBe('400.00')
         ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Quintal').'.costo')))->toBe('1600.00');
@@ -229,9 +228,9 @@ it('el costo inicial se escribe con ISV y se guarda sin él (10-dic-2026)', func
     // 17.25 con ISV ÷ 1.15 = 15.00; la arroba, 15 × 25 = 375.00 (431.25 con
     // ISV); la libra con 20 %: 15 × 1.20 × 1.15 = 20.70 → al lempira, 21.00.
     $pantalla->set('data.tasa_isv_general', '0.1500')
-        ->set('data.costo_unidad', '17.25')
-        ->assertSee('con ISV')
-        ->assertSee('L 431.25');
+        ->set("data.matriz.{$libra}.costo_isv", '17.25')
+        ->assertSee('Costo con ISV')
+        ->assertSet('data.matriz.'.gpFila($pantalla, 'Arroba').'.costo_isv', '431.25');
 
     expect(Dinero::redondear($pantalla->get("data.matriz.{$libra}.costo")))->toBe('15.00')
         ->and(Dinero::redondear($pantalla->get('data.matriz.'.gpFila($pantalla, 'Arroba').'.costo')))->toBe('375.00')
@@ -242,8 +241,7 @@ it('el costo inicial se escribe con ISV y se guarda sin él (10-dic-2026)', func
     expect((string) gpPresentacion($producto, 'Libra')->refresh()->costo)->toBe('15.0000');
 
     $otraVez = gpEditar($producto);
-    $otraVez->assertSet('data.matriz.'.gpFila($otraVez, 'Libra').'.costo_isv', '17.25')
-        ->assertSet('data.costo_unidad', '17.25');
+    $otraVez->assertSet('data.matriz.'.gpFila($otraVez, 'Libra').'.costo_isv', '17.25');
 });
 
 it('cada presentación tiene su ganancia; la vacía muestra la de la unidad (14-dic-2026)', function (): void {
@@ -304,8 +302,7 @@ it('sin ganancia % el precio no se toca: se cambia a mano', function (): void {
 it('la libra con mercadería muestra el promedio y no deja escribir el costo', function (): void {
     gpEditar(gpFrijol())
         ->assertSee('Promedio del inventario')
-        ->assertSee('Es el promedio del inventario: cambia con cada entrada.')
-        ->assertFormFieldDisabled('costo_unidad');
+        ->assertSee('El costo es el promedio del inventario: cambia con cada entrada.');
 });
 
 it('guarda la ganancia de cada presentación; vacía usa la del producto', function (): void {

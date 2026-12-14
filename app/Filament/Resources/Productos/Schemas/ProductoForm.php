@@ -190,23 +190,26 @@ class ProductoForm
      */
     private static function enUnaPantalla(): array
     {
+        // La tabla va a lo ancho (14-dic-2026, "eso de que tenga que hacer
+        // scroll lateral no me gusta"): en la columna de 2/3 no cabía.
         return [
             Grid::make(['default' => 1, 'lg' => 3])
                 ->columnSpanFull()
                 ->schema([
+                    Group::make([self::seccionProducto(), self::seccionSurtido()])->columnSpan(['lg' => 2]),
+                    Group::make([self::seccionVenta()])->columnSpan(['lg' => 1]),
+                ]),
+            self::seccionPresentacionesSimple()->columnSpanFull(),
+            Grid::make(['default' => 1, 'lg' => 3])
+                ->columnSpanFull()
+                ->schema([
                     Group::make([
-                        self::seccionProducto(),
-                        self::seccionSurtido(),
-                        self::seccionPresentacionesSimple(),
                         self::seccionCodigos()
                             ->heading('Códigos de barras de cada sabor')
                             ->visible(fn (Get $get): bool => self::conSabores((array) ($get('matriz') ?? []))),
                         self::seccionMasDatos(),
                     ])->columnSpan(['lg' => 2]),
-                    Group::make([
-                        self::seccionAsiQueda(),
-                        self::seccionVenta(),
-                    ])->columnSpan(['lg' => 1]),
+                    Group::make([self::seccionAsiQueda()])->columnSpan(['lg' => 1]),
                 ]),
         ];
     }
@@ -216,7 +219,7 @@ class ProductoForm
         return Section::make(fn (Get $get): string => (bool) $get('es_surtido') ? 'Código y precio' : 'Presentaciones, códigos y precios')
             ->description(fn (Get $get): string => (bool) $get('es_surtido')
                 ? 'El precio del combo ya lleva el ISV.'
-                : 'Marcá cómo se vende y cómo te llega. Cada una lleva su código; la existencia se cuenta siempre en unidades. El precio ya lleva la ganancia y el ISV.')
+                : 'Marcá cómo se vende y cómo te llega. El costo se escribe en una sola, como viene en la factura (la unidad o el fardo): las demás salen solas. El precio ya lleva la ganancia y el ISV.')
             ->icon('heroicon-o-table-cells')
             ->key('presentaciones')
             // El salto del lector recorre las casillas de código de la tabla.
@@ -249,6 +252,9 @@ class ProductoForm
 
                 Text::make(fn (Get $get, string $operation): HtmlString => self::enlacesDePresentaciones($get, $operation))
                     ->visible(fn (Get $get): bool => ! (bool) $get('es_surtido')),
+
+                Text::make('El costo es el promedio del inventario: cambia con cada entrada.')
+                    ->visible(fn (Get $get): bool => self::costoDeLaUnidadFijo($get) && ! (bool) $get('es_surtido')),
 
                 Toggle::make('mismo_precio')
                     ->label(fn (Get $get): string => 'Mismo precio para los '.count(self::ordenDeSabores((array) ($get('matriz') ?? []))).' sabores')
@@ -355,12 +361,15 @@ class ProductoForm
             self::encabezado('¿Se compra?')->columnSpan(1),
             self::encabezado('Trae', derecha: true)->columnSpan(1),
             self::encabezado('Código de barras')->columnSpan(3),
-            self::encabezado('Costo', derecha: true)->columnSpan(1),
+            self::textoDeCelda(fn (Get $get): HtmlString => new HtmlString(
+                '<span class="block text-end text-xs font-semibold text-gray-500 dark:text-gray-400">'.e(self::etiquetaDeCosto($get)).'</span>'
+            ))->columnSpan(1),
             self::encabezado('Ganancia %', derecha: true)->columnSpan(1),
             self::encabezado('Precio', derecha: true)->columnSpan(2),
         ];
 
-        return [self::tabla($encabezado, $filas, 12, '60rem')];
+        // A lo ancho cabe sin correrse; en el celular sí se corre.
+        return [self::tabla($encabezado, $filas, 12, '46rem')];
     }
 
     /**
@@ -409,7 +418,18 @@ class ProductoForm
                 ->extraInputAttributes(['class' => 'text-right tabular-nums'])
                 ->dehydrated(false)
                 ->live(onBlur: true)
-                ->afterStateUpdated(function (Get $get, Set $set): void {
+                ->afterStateUpdated(function (Get $get, Set $set) use ($clave): void {
+                    // El costo del fardo escrito antes de decir cuántas trae.
+                    $campo = Negocio::actual()->costoConIsv() ? 'costo_isv' : 'costo';
+                    $unidad = self::claveDeLaUnidad((array) ($get('matriz') ?? []));
+                    $deLaUnidad = $unidad !== null ? $get("matriz.{$unidad}.{$campo}") : null;
+
+                    if (! is_numeric($deLaUnidad) || Dinero::esCero($deLaUnidad)) {
+                        self::costoDesdeFila($get, $set, $clave, $get("matriz.{$clave}.{$campo}"));
+
+                        return;
+                    }
+
                     self::recalcularTodo($get, $set);
                 })
                 ->visible(fn (Get $get): bool => filled($get("{$fila}.base"))),
@@ -426,8 +446,30 @@ class ProductoForm
             default => self::celdaDeCodigo($clave, conPrecio: false)->columnSpan(3),
         };
 
-        $costo = self::textoDeCelda(fn (Get $get): HtmlString => self::costoDeFila((array) ($get('matriz') ?? []), (string) $clave, (bool) $get('es_surtido')))
-            ->columnSpan(1);
+        /*
+         * 14-dic-2026: "costo de la unidad, no tiene sentido ahí". El costo
+         * se escribe en la fila, en la que sea: la unidad o el fardo como
+         * viene en la factura. Las demás salen de esa por lo que traen. Con
+         * mercadería manda el promedio del inventario y no se escribe.
+         */
+        $costo = Group::make([
+            TextInput::make("{$fila}.".(Negocio::actual()->costoConIsv() ? 'costo_isv' : 'costo'))
+                ->label('Costo de '.$presentacion['nombre'])
+                ->hiddenLabel()
+                ->numeric()
+                ->minValue(0)
+                ->step('0.0001')
+                ->placeholder('0.00')
+                ->extraInputAttributes(['class' => 'text-right tabular-nums'])
+                ->dehydrated(false)
+                ->live(onBlur: true)
+                ->afterStateUpdated(function (Get $get, Set $set, mixed $state) use ($clave): void {
+                    self::costoDesdeFila($get, $set, $clave, $state);
+                })
+                ->visible(fn (Get $get): bool => ! self::costoDeLaUnidadFijo($get) && ! (bool) $get('es_surtido')),
+            self::textoDeCelda(fn (Get $get): HtmlString => self::costoDeFila((array) ($get('matriz') ?? []), (string) $clave, (bool) $get('es_surtido')))
+                ->visible(fn (Get $get): bool => self::costoDeLaUnidadFijo($get) || (bool) $get('es_surtido')),
+        ])->columnSpan(1);
 
         $ganancia = Group::make([
             TextInput::make("{$fila}.ganancia")
@@ -533,7 +575,6 @@ class ProductoForm
         $set('valores.'.$presentaciones[0]['atributo'], $ids);
         self::recalcularMatriz($get, $set);
         self::marcarFilas($get, $set);
-        self::aplicarCostoUnidad($get, $set);
         self::recalcularTodo($get, $set);
     }
 
@@ -635,21 +676,29 @@ class ProductoForm
     }
 
     /**
-     * El costo de arriba va a la unidad (con sabores, a la del primero; los
-     * demás lo toman). La que ya tiene mercadería queda con su promedio.
+     * Un costo escrito en una fila (14-dic-2026). En la unidad, es el suyo;
+     * en un empaque, la unidad cuesta eso entre lo que trae (el fardo de 24
+     * a L 331.20 deja la unidad a L 13.80). Después todo sale de la unidad.
      */
-    private static function aplicarCostoUnidad(Get $get, Set $set): void
+    private static function costoDesdeFila(Get $get, Set $set, int|string $clave, mixed $costo): void
     {
-        $costo = $get('costo_unidad');
         /** @var array<int|string, mixed> $matriz */
         $matriz = (array) ($get('matriz') ?? []);
         $unidad = self::claveDeLaUnidad($matriz);
+        $factor = $matriz[$clave]['factor_base'] ?? null;
 
-        if (! is_numeric($costo) || $unidad === null || (bool) ($matriz[$unidad]['costo_fijo'] ?? false)) {
-            return;
+        if ($unidad !== null && (string) $unidad !== (string) $clave && is_numeric($costo) && is_numeric($factor) && Dinero::comparar((string) $factor, '0', Cantidad::ESCALA) > 0) {
+            $set("matriz.{$unidad}.".(Negocio::actual()->costoConIsv() ? 'costo_isv' : 'costo'), self::costoLegible(Dinero::dividir((string) $costo, (string) $factor)));
         }
 
-        $set("matriz.{$unidad}.".(Negocio::actual()->costoConIsv() ? 'costo_isv' : 'costo'), (string) $costo);
+        self::recalcularTodo($get, $set);
+    }
+
+    private static function etiquetaDeCosto(Get $get): string
+    {
+        $tasa = is_numeric($get('tasa_isv_general')) ? (string) $get('tasa_isv_general') : self::tasaGeneral();
+
+        return Negocio::actual()->costoConIsv() && Dinero::comparar($tasa, '0') > 0 ? 'Costo con ISV' : 'Costo';
     }
 
     /**
@@ -678,17 +727,6 @@ class ProductoForm
         $unidad = self::claveDeLaUnidad($matriz);
 
         return $unidad !== null && (bool) ($matriz[$unidad]['costo_fijo'] ?? false);
-    }
-
-    /** «unidad», «libra»: lo que es la unidad de este producto. */
-    private static function nombreDeLaUnidad(Get $get): string
-    {
-        /** @var array<int|string, mixed> $matriz */
-        $matriz = (array) ($get('matriz') ?? []);
-        $unidad = self::claveDeLaUnidad($matriz);
-        $nombre = $unidad !== null && is_string($matriz[$unidad]['nombre'] ?? null) ? (string) $matriz[$unidad]['nombre'] : 'Unidad';
-
-        return mb_strtolower(str_contains($nombre, ' · ') ? Str::after($nombre, ' · ') : $nombre);
     }
 
     /**
@@ -758,7 +796,6 @@ class ProductoForm
                     $set('surtida_activa', false);
                     self::recalcularMatriz($get, $set);
                     self::marcarFilas($get, $set);
-                    self::aplicarCostoUnidad($get, $set);
                     self::recalcularTodo($get, $set);
                 }),
             ...$campos,
@@ -1423,6 +1460,20 @@ class ProductoForm
 
             // El de cada sabor sale de su costo; con «mismo precio», manda el primero.
             $filas = self::alinearSabores($filas, $mismo);
+        }
+
+        // El costo de cada empaque, como se escribe: con ISV (14-dic-2026).
+        if (Negocio::actual()->costoConIsv()) {
+            foreach ($filas as $clave => $fila) {
+                if (! is_array($fila) || blank($fila['base'] ?? null) || ! is_numeric($fila['factor_base'] ?? null) || Dinero::comparar((string) $fila['factor_base'], '0', Cantidad::ESCALA) <= 0) {
+                    continue;
+                }
+
+                $tasa = is_numeric($fila['tasa_isv'] ?? null) ? (string) $fila['tasa_isv'] : self::tasaGeneral();
+                $filas[$clave]['costo_isv'] = is_numeric($fila['costo'] ?? null) && Dinero::comparar((string) $fila['costo'], '0') > 0
+                    ? Dinero::redondear(CostoConIsv::paraMostrar((string) $fila['costo'], $tasa))
+                    : null;
+            }
         }
 
         $set('matriz', $filas);
@@ -2288,7 +2339,6 @@ class ProductoForm
                         $set('unidad_id', self::unidadDelTipo($state));
                         self::recalcularMatriz($get, $set);
                         self::marcarFilas($get, $set);
-                        self::aplicarCostoUnidad($get, $set);
                         self::recalcularTodo($get, $set);
                     })
                     // Cambiar el tipo después de tener variantes las dejaría
@@ -2348,7 +2398,7 @@ class ProductoForm
                     ->hidden(fn (): bool => self::formularioSimple())
                     ->dehydratedWhenHidden(),
 
-                ...(self::formularioSimple() ? self::costoEIsv() : [self::campoDescripcion()]),
+                ...(self::formularioSimple() ? self::isvDelProducto() : [self::campoDescripcion()]),
 
                 // Lo pone el tipo (6-dic-2026). No es columna de productos.
                 Hidden::make('es_surtido')
@@ -2454,36 +2504,14 @@ class ProductoForm
     }
 
     /**
-     * EL costo del producto y su ISV (14-dic-2026): uno solo. El de la caja
-     * o el fardo sale de este por lo que traen; se escribe como viene en la
-     * factura (con ISV si es gravado, solo el costo si es exento).
+     * El ISV del producto, al lado de la categoría (14-dic-2026). El costo
+     * va en la tabla, en la presentación que se compra.
      *
      * @return list<Component>
      */
-    private static function costoEIsv(): array
+    private static function isvDelProducto(): array
     {
         return [
-            TextInput::make('costo_unidad')
-                ->label(fn (Get $get): string => 'Costo de la '.self::nombreDeLaUnidad($get))
-                ->hint(fn (Get $get): ?string => ! Negocio::actual()->costoConIsv() ? null : (Dinero::comparar(is_numeric($get('tasa_isv_general')) ? (string) $get('tasa_isv_general') : self::tasaGeneral(), '0') > 0 ? 'con ISV' : 'exento: solo el costo'))
-                ->prefix('L')
-                ->numeric()
-                ->minValue(0)
-                ->step('0.0001')
-                ->placeholder('0.00')
-                ->dehydrated(false)
-                ->live(onBlur: true)
-                ->afterStateUpdated(function (Get $get, Set $set): void {
-                    self::aplicarCostoUnidad($get, $set);
-                    self::recalcularTodo($get, $set);
-                })
-                // Con mercadería manda el promedio del inventario.
-                ->disabled(fn (Get $get): bool => self::costoDeLaUnidadFijo($get))
-                ->helperText(fn (Get $get): string => self::costoDeLaUnidadFijo($get)
-                    ? 'Es el promedio del inventario: cambia con cada entrada.'
-                    : 'El de cada caja o fardo sale solo: este × lo que trae.')
-                ->visible(fn (Get $get): bool => filled($get('tipo_producto_id')) && ! (bool) $get('es_surtido')),
-
             ToggleButtons::make('tasa_isv_general')
                 ->label('ISV')
                 ->options(self::OPCIONES_ISV)
@@ -2496,7 +2524,6 @@ class ProductoForm
                         $set("matriz.{$clave}.tasa_isv", $state);
                     }
 
-                    self::aplicarCostoUnidad($get, $set);
                     self::recalcularTodo($get, $set);
                 })
                 ->helperText('Uno para todo el producto. La canasta básica va exenta.')
@@ -4548,10 +4575,6 @@ class ProductoForm
         $data['marcas'] = self::marcasDesde($data['matriz'], $producto->tipo_producto_id);
         $data['mas_presentaciones'] = false;
         $data['sabores_on'] = $data['con_sabores'] === 'varios';
-        $unidad = self::claveDeLaUnidad($data['matriz']);
-        $filaDeLaUnidad = $unidad !== null && is_array($data['matriz'][$unidad] ?? null) ? $data['matriz'][$unidad] : [];
-        $costoDeLaUnidad = Negocio::actual()->costoConIsv() ? ($filaDeLaUnidad['costo_isv'] ?? null) : ($filaDeLaUnidad['costo'] ?? null);
-        $data['costo_unidad'] = is_numeric($costoDeLaUnidad) && Dinero::comparar((string) $costoDeLaUnidad, '0') > 0 ? (string) $costoDeLaUnidad : null;
 
         $data['fotos'] = app(GuardarImagenesService::class)->rutasDe($producto);
 

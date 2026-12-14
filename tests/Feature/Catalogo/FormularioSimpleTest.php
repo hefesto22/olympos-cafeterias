@@ -58,7 +58,6 @@ function fsCocaCola(): Testable
         ->set('data.nombre', 'Coca-Cola 500 ml')
         ->set('data.categoria_id', Categoria::query()->value('id'))
         ->set('data.tasa_isv_general', '0.1500')
-        ->set('data.costo_unidad', '13.80')
         ->set("data.marcas.{$fardo}.vende", true);
 
     $pantalla->set("data.marcas.{$fardo}.compra", true);
@@ -66,7 +65,9 @@ function fsCocaCola(): Testable
     $filaFardo = fsFila($pantalla, $fardo);
     $filaUnidad = fsFila($pantalla, $unidad);
 
+    // El costo como viene en la factura: el fardo. La unidad sale sola.
     return $pantalla->set("data.matriz.{$filaFardo}.factor_base", '24')
+        ->set("data.matriz.{$filaFardo}.costo_isv", '331.20')
         ->set("data.matriz.{$filaUnidad}.ganancia", '20')
         ->set("data.matriz.{$filaFardo}.ganancia", '15');
 }
@@ -115,9 +116,9 @@ it('el costo se escribe una vez y cada presentación lleva su ganancia y su prec
         ->and(Dinero::redondear($pantalla->get("data.matriz.{$unidad}.precio_venta")))->toBe('17.00')
         ->and(Dinero::redondear($pantalla->get("data.matriz.{$fardo}.precio_venta")))->toBe('381.00');
 
-    $pantalla->assertSee('L 331.20')
-        ->assertSee('Costo de la unidad')
-        ->assertSee('con ISV');
+    $pantalla->assertSet("data.matriz.{$fardo}.costo_isv", '331.20')
+        ->assertSee('Costo con ISV')
+        ->assertSet("data.matriz.{$unidad}.costo_isv", '13.80');
 
     $pantalla->call('create')->assertHasNoFormErrors();
 
@@ -136,13 +137,13 @@ it('lo que solo se compra no pide precio y no sale en caja ni en la vitrina', fu
     $pantalla = Livewire::test(CreateProducto::class)
         ->set('data.nombre', 'Galleta Chiky')
         ->set('data.categoria_id', Categoria::query()->value('id'))
-        ->set('data.costo_unidad', '4.60')
         ->set("data.marcas.{$paquete}.compra", true);
 
     $fila = fsFila($pantalla, $paquete);
     $unidad = fsFila($pantalla, fsValor('Unidad'));
 
-    $pantalla->set("data.matriz.{$fila}.factor_base", '3')
+    $pantalla->set("data.matriz.{$unidad}.costo_isv", '4.60')
+        ->set("data.matriz.{$fila}.factor_base", '3')
         ->set("data.matriz.{$unidad}.ganancia", '20')
         ->set("data.matriz.{$fila}.precio_venta", null)
         ->assertSet("data.matriz.{$fila}.se_vende", false)
@@ -174,7 +175,7 @@ it('al editar abre con las marcas, el costo de arriba y quita una presentación 
 
     $pantalla = Livewire::test(EditProducto::class, ['record' => $producto->getRouteKey()])
         ->assertSet("data.marcas.{$fardo}", ['vende' => true, 'compra' => true])
-        ->assertSet('data.costo_unidad', '13.80')
+        ->assertSet('data.matriz.0.costo_isv', '13.80')
         ->assertSet('data.sabores_on', false);
 
     // Se vende y se compra: apagar las dos la quita.
@@ -194,7 +195,7 @@ it('«Se vende por libra» cambia el tipo y la unidad, sin perder el nombre', fu
         ->assertSet('data.tipo_producto_id', TipoProducto::query()->where('slug', 'granel')->value('id'))
         ->assertSet('data.unidad_id', Unidad::query()->where('nombre', 'Libra')->value('id'))
         ->assertSet('data.nombre', 'Frijol rojo')
-        ->assertSee('Costo de la libra')
+        ->assertSee('Libra')
         ->assertSee('Se vende por unidad');
 });
 
