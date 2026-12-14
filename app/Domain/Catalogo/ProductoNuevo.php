@@ -18,6 +18,9 @@ namespace App\Domain\Catalogo;
  * costo y los precios van en cada sabor, y los de arriba no se usan. Con
  * `combo` es un combo de productos distintos: no lleva existencia propia ni
  * presentaciones, descuenta de lo que trae.
+ *
+ * Sin precio (14-dic-2026): con ganancia se puede crear en L 0.00 y el precio
+ * lo pone la primera entrada; la caja no lo vende mientras tanto.
  */
 final readonly class ProductoNuevo
 {
@@ -30,8 +33,10 @@ final readonly class ProductoNuevo
      * @param ?string $empaque el nombre de la presentación grande: «Caja», «Fardo», «Quintal»
      * @param ?string $trae cuántas unidades (o libras) trae el empaque
      * @param list<SaborNuevo> $sabores
-     * @param list<array{variante_id: int, cantidad: string}> $combo lo que trae el combo
+     * @param list<array{variante_id: int, cantidad: string, medida?: ?string}> $combo lo que trae el combo; con la medida (ml o g) de todos, su costo se reparte por tamaño
      * @param ?string $gananciaEmpaque la del empaque, si es otra (14-dic-2026: "la unidad al 15, el paquete de 3 al 12"); null = la del producto
+     * @param bool $vendeEmpaque false = el empaque solo se compra: la caja de chicles que se vende suelta
+     * @param ?string $compraPor en qué llega: 'base', 'empaque' o 'las_dos'; null = las dos
      */
     public function __construct(
         public string $nombre,
@@ -49,5 +54,7 @@ final readonly class ProductoNuevo
         public array $sabores = [],
         public array $combo = [],
         public ?string $gananciaEmpaque = null,
+        public bool $vendeEmpaque = true,
+        public ?string $compraPor = null,
     ) {}
 }

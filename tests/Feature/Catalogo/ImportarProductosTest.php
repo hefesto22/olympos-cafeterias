@@ -173,7 +173,9 @@ it('la plantilla trae las columnas, los códigos como texto y las listas de esta
     }
 
     expect($encabezados)->toBe(array_values(ImportarProductosService::columnas()))
-        ->and($encabezados[9])->toBe('Costo con ISV')
+        ->and($encabezados[11])->toBe('Costo con ISV')
+        ->and($encabezados[12])->toBe('Costo con ISV de la presentación')
+        ->and($encabezados[2])->toBe('Sabor u olor')
         ->and($hoja?->getStyle('A2')->getNumberFormat()->getFormatCode())->toBe('@')
         ->and($hoja?->getStyle('H500')->getNumberFormat()->getFormatCode())->toBe('@')
         ->and($hoja?->getCell('E2')->getDataValidation()->getFormula1())->toStartWith('Listas!$B')
@@ -374,9 +376,9 @@ it('el Excel con los errores trae la columna Errores y las casillas en rojo', fu
     $servicio = app(ImportarProductosService::class);
     $hoja = $servicio->conErrores($ruta, $servicio->revisar($ruta)['filas'])->getSheetByName('Productos');
 
-    expect($hoja?->getCell('Q1')->getValue())->toBe('Errores')
-        ->and($hoja?->getCell('Q6')->getValue())->toContain('11 dígitos')
-        ->and($hoja?->getCell('Q2')->getValue())->toBeNull()
+    expect($hoja?->getCell('T1')->getValue())->toBe('Errores')
+        ->and($hoja?->getCell('T6')->getValue())->toContain('11 dígitos')
+        ->and($hoja?->getCell('T2')->getValue())->toBeNull()
         ->and($hoja?->getStyle('A6')->getFill()->getStartColor()->getRGB())->toBe('FEE2E2');
 });
 
@@ -635,4 +637,178 @@ it('un nombre del catálogo con otra tilde o en minúscula es el mismo: dice cu�
     $vista = ipFila(ipRevisar([['nombre' => 'chicharo', 'categoria' => 'Galletas', 'precio' => 46]]), 2);
 
     expect($vista['errores'])->toContain('Ya hay un producto que se llama «CHÍCHARO» en el catálogo.');
+});
+
+// ── Lo del producto nuevo en la plantilla (14-dic-2026) ─────────────────
+//
+// "La plantilla debe llevar para que maneje esos casos": el costo del fardo
+// como en la factura, la caja que solo se compra, en qué llega, el huevo con
+// tres presentaciones, el producto sin precio y el combo por tamaño.
+// GOLDEN a mano (costo con ISV, ISV 15 %, cierre al lempira):
+//   fardo 331.20 ÷ 24 = 13.80 con ISV → 12.00 sin ISV
+//   unidad 12.00 × 1.15 × 1.15 = 15.87 → L 16.00
+//   fardo  288.00 × 1.15 × 1.15 = 380.88 → L 381.00
+//   huevo (exento) cartón 95 ÷ 30 = 3.1667 · medio cartón 3.1667 × 15 = 47.5005
+
+/**
+ * @param array<string, string|int|float> $extra
+ *
+ * @return array<string, string|int|float>
+ */
+function ipCoca(array $extra = []): array
+{
+    return ['codigo' => '7421000660011', 'nombre' => 'Coca Cola 600 ml', 'categoria' => 'Gaseosas', 'presentacion' => 'Fardo', 'trae' => 24, 'costo_presentacion' => 331.20, 'ganancia' => 15, ...$extra];
+}
+
+/**
+ * @return list<array<string, string|int|float>>
+ */
+function ipHuevo(): array
+{
+    return [
+        ['nombre' => 'Huevo', 'categoria' => 'Huevos', 'isv' => 'Exento', 'precio' => 4, 'presentacion' => 'Cartón', 'trae' => 30, 'costo_presentacion' => 95, 'precio_presentacion' => 115],
+        ['nombre' => 'Huevo', 'presentacion' => 'Medio cartón', 'trae' => 15, 'precio_presentacion' => 58],
+    ];
+}
+
+function ipPresentacion(Producto $producto, string $nombre): Variante
+{
+    return $producto->variantes()->where('nombre_variante', $nombre)->firstOrFail();
+}
+
+it('GOLDEN · el costo del fardo como en la factura: el de la unidad sale solo y se compra el fardo', function (): void {
+    $revision = ipRevisar([ipCoca()]);
+    $vista = ipFila($revision, 2);
+
+    expect($revision['con_error'])->toBe(0)
+        ->and($vista['ver']['costo'])->toBe('13.80')
+        ->and($vista['calculado'])->toContain('costo', 'precio', 'precio_presentacion')
+        ->and($vista['notas'])->toContain('Costo de la unidad: 331.20 ÷ 24.')
+        ->and($vista['ver']['precio'])->toBe('16.00')
+        ->and($vista['ver']['precio_presentacion'])->toBe('381.00')
+        ->and($vista['ver']['se_compra_por'])->toBe('Llega en fardo');
+
+    app(ImportarProductosService::class)->importar(ipExcel([ipCoca()]), laTienda(), elCajero(), 'coca.xlsx');
+
+    $coca = Producto::where('nombre', 'COCA COLA 600 ML')->firstOrFail();
+    $unidad = $coca->variantes()->whereNull('variante_base_id')->sole();
+    $fardo = $coca->variantes()->whereNotNull('variante_base_id')->sole();
+
+    expect($unidad->costo)->toBe('12.0000')
+        ->and($unidad->se_vende)->toBeTrue()
+        ->and($unidad->se_compra)->toBeFalse()
+        ->and($fardo->precio_venta)->toBe('381.00')
+        ->and($fardo->se_vende)->toBeTrue()
+        ->and($fardo->se_compra)->toBeTrue();
+});
+
+it('se compra por la unidad o las dos, y con los dos costos que no dan lo mismo avisa', function (): void {
+    $revision = ipRevisar([
+        ipCoca(['se_compra_por' => 'Unidad']),
+        ipCoca(['codigo' => '7421000660028', 'nombre' => 'Fanta 600 ml', 'se_compra_por' => 'Las dos', 'costo' => 14]),
+        ['nombre' => 'Pan molido', 'categoria' => 'Leche', 'precio' => 20, 'se_compra_por' => 'Fardo'],
+        ['nombre' => 'Pan dulce', 'categoria' => 'Leche', 'precio' => 20, 'presentacion' => 'Bolsa', 'trae' => 6, 'precio_presentacion' => 110, 'se_compra_por' => 'Camión'],
+    ]);
+
+    expect(ipFila($revision, 2)['ver']['se_compra_por'])->toBe('Llega por unidad')
+        ->and(ipFila($revision, 3)['ver']['se_compra_por'])->toBe('Llega de las dos formas')
+        ->and(ipFila($revision, 3)['ver']['costo'])->toBe('14.00')
+        ->and(ipFila($revision, 3)['avisos'])->toContain('El costo de la unidad por 24 no da el de la presentación: se usa el de la unidad.')
+        ->and(ipFila($revision, 4)['errores'])->toBe(['Se compra por Unidad, Presentación o Las dos.'])
+        ->and(ipFila($revision, 5)['mal'])->toBe(['se_compra_por']);
+
+    $sinPresentacion = ipRevisar([['nombre' => 'Pan molido', 'categoria' => 'Leche', 'precio' => 20, 'se_compra_por' => 'Presentación']]);
+
+    expect(ipFila($sinPresentacion, 2)['errores'])->toBe(['Sin presentación se compra por la unidad.']);
+
+    app(ImportarProductosService::class)->importar(ipExcel([ipCoca(['se_compra_por' => 'Las dos'])]), laTienda(), elCajero(), 'coca.xlsx');
+
+    expect(Producto::where('nombre', 'COCA COLA 600 ML')->firstOrFail()->variantes()->pluck('se_compra')->all())->toBe([true, true]);
+});
+
+it('la caja que solo se compra: no lleva precio, no sale en caja, y con precio es error', function (): void {
+    $chicles = ['codigo' => '7421000770017', 'nombre' => 'Chicle menta', 'categoria' => 'Leche', 'precio' => 2.5, 'presentacion' => 'Caja', 'trae' => 50, 'costo_presentacion' => 90, 'se_vende_presentacion' => 'No'];
+    $revision = ipRevisar([$chicles, [...$chicles, 'codigo' => '7421000770024', 'nombre' => 'Chicle fresa', 'precio_presentacion' => 100], [...$chicles, 'codigo' => '7421000770031', 'nombre' => 'Chicle uva', 'se_vende_presentacion' => 'Talvez']]);
+
+    expect(ipFila($revision, 2)['errores'])->toBe([])
+        ->and(ipFila($revision, 2)['ver']['se_vende_presentacion'])->toBe('solo se compra')
+        ->and(ipFila($revision, 2)['ver']['costo'])->toBe('1.80')
+        ->and(ipFila($revision, 3)['errores'])->toBe(['Dice que Caja no se vende: dejá vacío su precio.'])
+        ->and(ipFila($revision, 4)['errores'])->toContain('Escribí Sí o No.');
+
+    app(ImportarProductosService::class)->importar(ipExcel([$chicles]), laTienda(), elCajero(), 'chicles.xlsx');
+
+    $caja = Producto::where('nombre', 'CHICLE MENTA')->firstOrFail()->variantes()->whereNotNull('variante_base_id')->sole();
+
+    expect($caja->se_vende)->toBeFalse()
+        ->and($caja->se_compra)->toBeTrue()
+        ->and($caja->precio_venta)->toBe('0.00')
+        ->and($caja->factor_base)->toBe('50.000');
+});
+
+it('GOLDEN · el huevo con tres presentaciones: otra fila con el mismo nombre', function (): void {
+    $revision = ipRevisar(ipHuevo());
+
+    expect($revision['con_error'])->toBe(0)
+        ->and($revision['productos_total'])->toBe(1)
+        ->and(ipFila($revision, 2)['ver']['costo'])->toBe('3.1667')
+        ->and(ipFila($revision, 3)['notas'])->toContain('Otra presentación del producto de la fila 2.')
+        ->and(ipFila($revision, 3)['ver']['presentacion'])->toBe('Medio cartón de 15');
+
+    app(ImportarProductosService::class)->importar(ipExcel(ipHuevo()), laTienda(), elCajero(), 'huevo.xlsx');
+
+    $huevo = Producto::where('nombre', 'HUEVO')->firstOrFail();
+    $medio = ipPresentacion($huevo, 'Medio cartón');
+    $carton = ipPresentacion($huevo, 'Cartón');
+
+    expect($huevo->variantes()->count())->toBe(3)
+        ->and($medio->precio_venta)->toBe('58.00')
+        ->and($medio->costo)->toBe('47.5005')
+        ->and($medio->factor_base)->toBe('15.000')
+        ->and($medio->se_compra)->toBeFalse()
+        ->and($carton->precio_venta)->toBe('115.00')
+        ->and($carton->se_compra)->toBeTrue();
+});
+
+it('el costo de la unidad puede venir de la fila de otra presentación, y una presentación repetida se marca', function (): void {
+    $revision = ipRevisar([
+        ['nombre' => 'Huevo', 'categoria' => 'Huevos', 'isv' => 'Exento', 'precio' => 4],
+        ['nombre' => 'Huevo', 'presentacion' => 'Cartón', 'trae' => 30, 'costo_presentacion' => 95, 'precio_presentacion' => 115, 'se_compra_por' => 'Presentación'],
+        ['nombre' => 'Huevo', 'presentacion' => 'Cartón', 'trae' => 30, 'precio_presentacion' => 110],
+        ['nombre' => 'Huevo', 'presentacion' => 'Medio cartón', 'trae' => 15, 'categoria' => 'Leche', 'precio_presentacion' => 58],
+    ]);
+
+    expect(ipFila($revision, 2)['ver']['costo'])->toBe('3.1667')
+        ->and(ipFila($revision, 2)['notas'])->toContain('Costo de la unidad: 95.00 ÷ 30 (fila 3).')
+        ->and(ipFila($revision, 3)['ver']['se_compra_por'])->toBe('También llega así')
+        ->and(ipFila($revision, 4)['errores'])->toBe(['La presentación se repite en la fila 3.'])
+        ->and(ipFila($revision, 5)['errores'])->toBe(['«Categoría» va en la fila 2: acá dejalo vacío.']);
+});
+
+it('sin costo pero con ganancia se importa sin precio: la caja no lo vende hasta la primera entrada', function (): void {
+    $fila = ['codigo' => '7421000880013', 'nombre' => 'Galleta María', 'categoria' => 'Leche', 'ganancia' => 20, 'presentacion' => 'Paquete', 'trae' => 6];
+    $revision = ipRevisar([$fila]);
+
+    expect(ipFila($revision, 2)['errores'])->toBe([])
+        ->and(ipFila($revision, 2)['notas'])->toContain('Sin precio: se lo pone la primera entrada con la ganancia.', 'Paquete sin precio: se lo pone la primera entrada.');
+
+    app(ImportarProductosService::class)->importar(ipExcel([$fila]), laTienda(), elCajero(), 'galleta.xlsx');
+
+    expect(Producto::where('nombre', 'GALLETA MARÍA')->firstOrFail()->variantes()->pluck('precio_venta')->all())->toBe(['0.00', '0.00']);
+});
+
+it('el combo con los ml de cada uno: el costo se reparte por tamaño', function (): void {
+    $revision = ipRevisar(ipPromo());
+
+    expect(ipFila($revision, 4)['notas'])->toContain('Al recibirlo, el costo se reparte por tamaño: 700 y 300.');
+
+    app(ImportarProductosService::class)->importar(ipExcel(ipPromo()), laTienda(), elCajero(), 'promo.xlsx');
+
+    $combo = Producto::where('nombre', 'PROMO CHAMPU + ACONDICIONADOR')->firstOrFail()->variantes()->sole();
+
+    expect($combo->componentes()->orderBy('medida', 'desc')->pluck('medida')->all())->toBe(['700.000', '300.000']);
+
+    $mezclado = ipRevisar(ipPromo('1 Champu 700 ml + 1 Acondicionador (2 kg)'));
+
+    expect(implode(' ', ipFila($mezclado, 4)['notas']))->not->toContain('por tamaño');
 });

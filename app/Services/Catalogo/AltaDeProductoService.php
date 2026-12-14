@@ -186,7 +186,21 @@ final class AltaDeProductoService
             return $this->problemaDeSabores($datos, $forma);
         }
 
-        return $this->problemaDePrecioYCodigos($datos->precio, $datos->costo, $datos->codigo, $datos->empaque, $datos->precioEmpaque, $datos->codigoEmpaque);
+        return $this->problemaDePrecioYCodigos($datos->precio, $datos->costo, $datos->codigo, $datos->empaque, $datos->precioEmpaque, $datos->codigoEmpaque, ...self::sinPrecio($datos));
+    }
+
+    /**
+     * Qué puede quedar en L 0.00 (14-dic-2026): con ganancia, el precio lo pone
+     * la primera entrada; el empaque que solo se compra no lleva precio.
+     *
+     * @return array{sinPrecio: bool, empaqueSinPrecio: bool}
+     */
+    private static function sinPrecio(ProductoNuevo $datos): array
+    {
+        return [
+            'sinPrecio'        => $datos->ganancia !== null,
+            'empaqueSinPrecio' => ! $datos->vendeEmpaque || $datos->ganancia !== null || $datos->gananciaEmpaque !== null,
+        ];
     }
 
     /**
@@ -223,7 +237,7 @@ final class AltaDeProductoService
             if ($combo) {
                 $this->matriz->guardar($producto, [self::fila([], $datos->codigo, $datos->precio, '0', $tasa, existencia: false)]);
                 $this->surtido->guardarDeProducto($producto, array_map(
-                    static fn (array $parte): array => ['componente_id' => $parte['variante_id'], 'cantidad' => $parte['cantidad']],
+                    static fn (array $parte): array => ['componente_id' => $parte['variante_id'], 'cantidad' => $parte['cantidad'], 'medida' => $parte['medida'] ?? null],
                     $datos->combo,
                 ));
 
@@ -240,15 +254,21 @@ final class AltaDeProductoService
                 $costo = $sabor->costo !== null ? Dinero::redondear($sabor->costo, 4) : '0';
                 $claveBase = Variante::construirClaveAtributos([$forma['base'], ...$valores]);
 
-                $filas[] = self::fila([$forma['base'], ...$valores], $sabor->codigo, $sabor->precio, $costo, $tasa);
+                // En qué llega (14-dic-2026): Entradas ofrece solo eso.
+                $filas[] = [
+                    ...self::fila([$forma['base'], ...$valores], $sabor->codigo, self::precioOCero($sabor->precio), $costo, $tasa),
+                    'se_compra' => $datos->empaque === null || in_array($datos->compraPor, [null, 'base', 'las_dos'], true),
+                ];
 
                 if ($datos->empaque !== null) {
                     $trae = (string) Cantidad::leer((string) $datos->trae);
 
                     $filas[] = [
-                        ...self::fila([(int) $this->empaqueDe($forma, $datos->empaque), ...$valores], $sabor->codigoEmpaque, (string) $sabor->precioEmpaque, Dinero::redondear(Dinero::multiplicar($costo, $trae), 4), $tasa),
+                        ...self::fila([(int) $this->empaqueDe($forma, $datos->empaque), ...$valores], $sabor->codigoEmpaque, $datos->vendeEmpaque ? self::precioOCero($sabor->precioEmpaque) : '0', Dinero::redondear(Dinero::multiplicar($costo, $trae), 4), $tasa),
                         'base'        => $claveBase,
                         'factor_base' => $trae,
+                        'se_vende'    => $datos->vendeEmpaque,
+                        'se_compra'   => in_array($datos->compraPor, [null, 'empaque', 'las_dos'], true),
                         // Su propia ganancia (14-dic-2026): la entrada le
                         // recalcula el precio con esa, no con la del producto.
                         ...($datos->gananciaEmpaque !== null ? ['ganancia' => Dinero::redondear($datos->gananciaEmpaque)] : []),
@@ -287,8 +307,10 @@ final class AltaDeProductoService
      * @param string $empaque «Fardo», «Caja»… de los de esa forma de vender
      * @param string $precio El del empaque, con ISV
      * @param ?string $ganancia La propia del empaque; null = la del producto
+     * @param bool $seVende false = solo se compra: va sin precio
+     * @param bool $seCompra Si Entradas lo ofrece (14-dic-2026)
      */
-    public function agregarEmpaque(Variante $base, string $empaque, string $trae, ?string $codigo, string $precio, ?string $ganancia = null): Variante
+    public function agregarEmpaque(Variante $base, string $empaque, string $trae, ?string $codigo, string $precio, ?string $ganancia = null, bool $seVende = true, bool $seCompra = true): Variante
     {
         $producto = $base->producto;
         $forma = null;
@@ -308,7 +330,7 @@ final class AltaDeProductoService
             $forma === null                                                                                                                     => "«{$producto->nombre}» no lleva empaques: agregáselo en Catálogo → Productos.",
             $empaqueId === null                                                                                                                 => 'Los empaques son '.implode(', ', array_keys($forma['empaques'])).'.',
             $trae === null || Dinero::comparar($trae, '1', Cantidad::ESCALA) <= 0 || (! $forma['decimales'] && Cantidad::tieneDecimales($trae)) => "Decí cuántas trae {$empaque}: un número entero mayor que 1.",
-            ! is_numeric($precio) || Dinero::comparar($precio, '0') <= 0                                                                        => "Falta el precio de {$empaque}.",
+            $seVende && ! self::precioValido($precio, $ganancia !== null || $producto->ganancia !== null)                                       => "Falta el precio de {$empaque}.",
             $ganancia !== null && (! is_numeric($ganancia) || Dinero::esNegativo($ganancia))                                                    => 'La ganancia va en porcentaje, sin signo menos.',
             $codigo !== null && ($conflicto = $this->codigos->conflicto($codigo, null)) !== null                                                => $conflicto,
             default                                                                                                                             => null,
@@ -326,9 +348,11 @@ final class AltaDeProductoService
             throw CatalogoException::altaInvalida("«{$producto->nombre}» ya tiene {$empaque}: elegilo para ponerle el código.");
         }
 
-        return DB::transaction(function () use ($producto, $base, $empaqueId, $sabores, $trae, $codigo, $precio, $ganancia): Variante {
+        return DB::transaction(function () use ($producto, $base, $empaqueId, $sabores, $trae, $codigo, $precio, $ganancia, $seVende, $seCompra): Variante {
             $datos = [
-                'precio_venta'        => Dinero::redondear($precio),
+                'precio_venta'        => $seVende ? Dinero::redondear(self::precioOCero($precio)) : '0.00',
+                'se_vende'            => $seVende,
+                'se_compra'           => $seCompra,
                 'costo'               => Dinero::redondear(Dinero::multiplicar($base->costo, $trae), 4),
                 'tasa_isv'            => $base->tasa_isv,
                 'controla_existencia' => true,
@@ -486,7 +510,7 @@ final class AltaDeProductoService
                 $codigos[$codigo] = true;
             }
 
-            $problema = $this->problemaDePrecioYCodigos($sabor->precio, $sabor->costo, $sabor->codigo, $datos->empaque, $sabor->precioEmpaque, $sabor->codigoEmpaque);
+            $problema = $this->problemaDePrecioYCodigos($sabor->precio, $sabor->costo, $sabor->codigo, $datos->empaque, $sabor->precioEmpaque, $sabor->codigoEmpaque, ...self::sinPrecio($datos));
 
             if ($problema !== null) {
                 return "{$sabor->nombre}: {$problema}";
@@ -496,9 +520,9 @@ final class AltaDeProductoService
         return null;
     }
 
-    private function problemaDePrecioYCodigos(string $precio, ?string $costo, ?string $codigo, ?string $empaque, ?string $precioEmpaque, ?string $codigoEmpaque): ?string
+    private function problemaDePrecioYCodigos(string $precio, ?string $costo, ?string $codigo, ?string $empaque, ?string $precioEmpaque, ?string $codigoEmpaque, bool $sinPrecio = false, bool $empaqueSinPrecio = false): ?string
     {
-        if (! is_numeric($precio) || Dinero::comparar($precio, '0') <= 0) {
+        if (! self::precioValido($precio, $sinPrecio)) {
             return 'Falta el precio de venta.';
         }
 
@@ -516,7 +540,7 @@ final class AltaDeProductoService
             return null;
         }
 
-        if (! is_numeric($precioEmpaque) || Dinero::comparar($precioEmpaque, '0') <= 0) {
+        if (! self::precioValido($precioEmpaque, $empaqueSinPrecio)) {
             return "Falta el precio de {$empaque}.";
         }
 
@@ -560,6 +584,16 @@ final class AltaDeProductoService
 
     // ── Piezas ───────────────────────────────────────────────────────────
 
+    /** Mayor que cero; o vacío/cero si puede quedar sin precio. */
+    private static function precioValido(?string $precio, bool $puedeFaltar): bool
+    {
+        if ($puedeFaltar && ($precio === null || $precio === '' || (is_numeric($precio) && Dinero::esCero($precio)))) {
+            return true;
+        }
+
+        return is_numeric($precio) && Dinero::comparar($precio, '0') > 0;
+    }
+
     /**
      * Una fila de la matriz para GuardarMatrizVariantesService.
      *
@@ -581,6 +615,11 @@ final class AltaDeProductoService
             'controla_existencia' => $existencia,
             'activo'              => true,
         ];
+    }
+
+    private static function precioOCero(?string $precio): string
+    {
+        return is_numeric($precio) ? $precio : '0';
     }
 
     private static function codigo(?string $codigo): ?string

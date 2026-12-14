@@ -29,7 +29,7 @@
                 </div>
                 <p class="mt-3 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
                     Bajala con «Bajar plantilla», arriba. Los códigos ya vienen como texto: no se pierden los ceros de adelante.
-                    Una fila por producto; la caja o el fardo van en la misma fila.
+                    Una fila por producto; la caja o el fardo van en la misma fila. Otra presentación más (el medio cartón): otra fila con el mismo nombre.
                 </p>
             </section>
 
@@ -157,11 +157,11 @@
                                 <td class="{{ $base }} {{ $celda($fila, 'nombre') }} {{ $celda($fila, 'sabor') }}">
                                     <span class="block font-semibold text-gray-950 dark:text-white">{{ $ver['nombre'] }}</span>
                                     @if (($ver['sabor'] ?? '') !== '')
-                                        <span class="block text-xs text-gray-600 dark:text-gray-400">Sabor: {{ $ver['sabor'] }}</span>
+                                        <span class="block text-xs text-gray-600 dark:text-gray-400">Sabor u olor: {{ $ver['sabor'] }}</span>
                                     @endif
                                 </td>
                                 <td class="{{ $base }} {{ $celda($fila, 'categoria') }}">{{ $ver['categoria'] }}</td>
-                                <td class="{{ $base }} {{ $celda($fila, 'se_vende_por') }} {{ $celda($fila, 'combo') }} {{ $celda($fila, 'presentacion') }} {{ $celda($fila, 'trae') }} {{ $celda($fila, 'codigo_presentacion') }} {{ $celda($fila, 'precio_presentacion') }} {{ $celda($fila, 'ganancia_presentacion') }}">
+                                <td class="{{ $base }} {{ $celda($fila, 'se_vende_por') }} {{ $celda($fila, 'combo') }} {{ $celda($fila, 'presentacion') }} {{ $celda($fila, 'trae') }} {{ $celda($fila, 'codigo_presentacion') }} {{ $celda($fila, 'precio_presentacion') }} {{ $celda($fila, 'ganancia_presentacion') }} {{ $celda($fila, 'se_vende_presentacion') }} {{ $celda($fila, 'se_compra_por') }}">
                                     <span class="block">{{ $ver['se_vende_por'] !== '' ? $ver['se_vende_por'] : '—' }}</span>
                                     @if (($ver['combo'] ?? '') !== '')
                                         <span @class(['block text-xs', 'text-gray-600 dark:text-gray-400' => ! in_array('combo', $fila['mal'], true)])>{{ $ver['combo'] }}</span>
@@ -174,10 +174,16 @@
                                         @if ($ver['codigo_presentacion'] !== '')
                                             <span class="block font-mono text-xs text-gray-500">{{ $ver['codigo_presentacion'] }}</span>
                                         @endif
+                                        @if (($ver['se_vende_presentacion'] ?? '') === 'solo se compra')
+                                            <span class="block text-xs font-semibold text-gray-600 dark:text-gray-300">Solo se compra</span>
+                                        @endif
+                                        @if (($ver['se_compra_por'] ?? '') !== '')
+                                            <span class="block text-xs text-gray-500">{{ $ver['se_compra_por'] }}</span>
+                                        @endif
                                     @endif
                                 </td>
                                 <td class="{{ $base }} {{ $celda($fila, 'isv') }}">{{ $ver['isv'] !== '' ? $ver['isv'] : '15 %' }}</td>
-                                <td class="{{ $base }} {{ $celda($fila, 'costo') }} text-end tabular-nums">{{ $ver['costo'] !== '' ? $ver['costo'] : ($conError && in_array('costo', $fila['mal'], true) ? 'vacío' : '—') }}</td>
+                                <td @class([$base, $celda($fila, 'costo'), $celda($fila, 'costo_presentacion'), 'text-end tabular-nums', 'font-bold text-primary-700 dark:text-primary-400' => in_array('costo', $fila['calculado'], true)])>{{ $ver['costo'] !== '' ? $ver['costo'] : ($conError && in_array('costo', $fila['mal'], true) ? 'vacío' : '—') }}</td>
                                 <td class="{{ $base }} {{ $celda($fila, 'ganancia') }} text-end tabular-nums">{{ $ver['ganancia'] !== '' ? $ver['ganancia'] : '—' }}</td>
                                 <td @class([$base, $celda($fila, 'precio'), 'text-end tabular-nums', 'font-bold text-primary-700 dark:text-primary-400' => in_array('precio', $fila['calculado'], true)])>{{ $ver['precio'] !== '' ? $ver['precio'] : '—' }}</td>
                                 <td class="{{ $base }} {{ $celda($fila, 'existencia') }} text-end tabular-nums">{{ $ver['existencia'] !== '' ? $ver['existencia'] : '—' }}</td>
