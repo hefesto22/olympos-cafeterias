@@ -193,24 +193,20 @@ class ProductoForm
         // La tabla va a lo ancho (14-dic-2026, "eso de que tenga que hacer
         // scroll lateral no me gusta"): en la columna de 2/3 no cabía.
         return [
+            // "Aprovechá mejor el espacio": «Más datos» llena el hueco bajo
+            // el producto, y «Así queda» va a lo ancho, en columnas.
             Grid::make(['default' => 1, 'lg' => 3])
                 ->columnSpanFull()
                 ->schema([
-                    Group::make([self::seccionProducto(), self::seccionSurtido()])->columnSpan(['lg' => 2]),
+                    Group::make([self::seccionProducto(), self::seccionSurtido(), self::seccionMasDatos()])->columnSpan(['lg' => 2]),
                     Group::make([self::seccionVenta()])->columnSpan(['lg' => 1]),
                 ]),
             self::seccionPresentacionesSimple()->columnSpanFull(),
-            Grid::make(['default' => 1, 'lg' => 3])
-                ->columnSpanFull()
-                ->schema([
-                    Group::make([
-                        self::seccionCodigos()
-                            ->heading('Códigos de barras de cada sabor')
-                            ->visible(fn (Get $get): bool => self::conSabores((array) ($get('matriz') ?? []))),
-                        self::seccionMasDatos(),
-                    ])->columnSpan(['lg' => 2]),
-                    Group::make([self::seccionAsiQueda()])->columnSpan(['lg' => 1]),
-                ]),
+            self::seccionCodigos()
+                ->heading('Códigos de barras de cada sabor')
+                ->visible(fn (Get $get): bool => self::conSabores((array) ($get('matriz') ?? [])))
+                ->columnSpanFull(),
+            self::seccionAsiQueda()->columnSpanFull(),
         ];
     }
 
@@ -1889,7 +1885,8 @@ class ProductoForm
                 ->label('Código')
                 ->hiddenLabel()
                 ->maxLength(64)
-                ->placeholder(fn (Get $get): string => blank($get("matriz.{$clave}.base")) ? 'Escaneá el código' : 'Sin código propio')
+                // Sin código propio se escanea el de la unidad y se elige el fardo.
+                ->placeholder(fn (Get $get): string => blank($get("matriz.{$clave}.base")) ? 'Escaneá el código' : 'Sin código: usa el de la unidad')
                 ->extraInputAttributes(self::atributosDeEscaneo())
                 ->dehydrated(false)
                 ->rule(fn (Get $get): Closure => self::reglaDeCodigoDeCelda($get, (string) $clave)),
@@ -2174,13 +2171,13 @@ class ProductoForm
         return new HtmlString(
             '<div class="space-y-5">'
             .$alertas
-            .'<div class="grid gap-2 text-center '.($conSabores ? 'grid-cols-3' : 'grid-cols-2').'">'.$cifras.'</div>'
-            .'<div class="space-y-2.5">'.$html.'</div>'
-            .'<div class="space-y-3.5 border-t border-gray-100 pt-4 dark:border-white/10">'
+            .'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:1.25rem;align-items:start">'
+            .'<div class="space-y-2.5"><div class="grid gap-2 text-center '.($conSabores ? 'grid-cols-3' : 'grid-cols-2').'">'.$cifras.'</div>'.$html.'</div>'
+            .'<div class="space-y-3.5">'
             .$paso('heroicon-o-shopping-cart', 'Al vender', $alVender)
             .$paso('heroicon-o-truck', 'Al comprar', $alComprar)
             .$paso('heroicon-o-archive-box', 'En existencias', $existencias)
-            .'</div></div>'
+            .'</div></div></div>'
         );
     }
 
