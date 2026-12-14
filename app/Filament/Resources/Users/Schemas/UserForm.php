@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Filament\Resources\Users\Schemas;
 
 use App\Enums\Rol;
+use App\Models\User;
+use BezhanSalleh\FilamentShield\Support\Utils;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
@@ -12,6 +14,8 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Spatie\Permission\Models\Role;
@@ -92,7 +96,7 @@ class UserForm
                     ->schema([
                         Select::make('roles')
                             ->label('Roles')
-                            ->relationship('roles', 'name')
+                            ->relationship('roles', 'name', modifyQueryUsing: fn (Builder $query): Builder => self::rolesQuePuedeDar($query))
                             ->getOptionLabelFromRecordUsing(fn (Role $record): string => Rol::etiquetaDe($record->name))
                             ->multiple()
                             ->preload()
@@ -113,5 +117,23 @@ class UserForm
                             ->helperText('Si se desactiva, el usuario no podrá iniciar sesión en el panel.'),
                     ]),
             ]);
+    }
+
+    /**
+     * Los roles que se pueden dar (14-dic-2026): solo Soporte Olympo da
+     * Soporte Olympo. Si no, la dueña se lo pondría a sí misma y quedaría
+     * con todo, también con el usuario de soporte.
+     *
+     * @param Builder<Role> $query
+     *
+     * @return Builder<Role>
+     */
+    public static function rolesQuePuedeDar(Builder $query): Builder
+    {
+        $usuario = Auth::user();
+
+        return $usuario instanceof User && $usuario->hasRole(Utils::getSuperAdminName())
+            ? $query
+            : $query->where('name', '!=', Utils::getSuperAdminName());
     }
 }

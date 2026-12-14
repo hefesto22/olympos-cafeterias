@@ -26,6 +26,7 @@ use App\Filament\Resources\Proveedores\ProveedorResource;
 use App\Filament\Resources\Tiendas\TiendaResource;
 use App\Filament\Resources\TiposProducto\TipoProductoResource;
 use App\Filament\Resources\Unidades\UnidadResource;
+use App\Filament\Resources\Users\Schemas\UserForm;
 use App\Filament\Resources\Users\UserResource;
 use App\Filament\Resources\Ventas\Pages\ListVentas;
 use App\Filament\Resources\Ventas\Pages\ViewVenta;
@@ -501,4 +502,42 @@ it('no revienta si Shield todavía no generó un permiso', function (): void {
     $this->seed(RolesDeCafeteriaSeeder::class);
 
     expect(unUsuarioCon(Rol::Duena)->can(Permisos::dePagina(DeclaracionIsvPage::class)))->toBeTrue();
+});
+
+// ── La dueña y los usuarios (14-dic-2026) ─────────────────────────────────
+// "Sindy es la dueña, debería poder ver todos excepto el mío": ve y edita a
+// todos, también a los que creó Olympo, pero nunca a Soporte Olympo, ni
+// puede darse ese rol.
+
+it('la dueña ve y edita a todos los usuarios menos al de Soporte Olympo', function (): void {
+    $soporte = User::factory()->create();
+    $soporte->assignRole(rolDeSuperAdmin());
+    $cajera = unUsuarioCon(Rol::Cajera);
+    $duena = unUsuarioCon(Rol::Duena);
+
+    $this->actingAs($duena);
+
+    $visibles = UserResource::getEloquentQuery()->pluck('id')->all();
+
+    expect($visibles)->toContain($cajera->id, $duena->id)
+        ->and($visibles)->not->toContain($soporte->id)
+        ->and(UserResource::canEdit($cajera))->toBeTrue()
+        ->and(UserResource::canEdit($soporte))->toBeFalse()
+        ->and(UserResource::canView($soporte))->toBeFalse()
+        ->and(UserResource::canDelete($soporte))->toBeFalse();
+});
+
+it('la dueña no puede dar el rol de Soporte Olympo; Soporte sí', function (): void {
+    $soporte = User::factory()->create();
+    $soporte->assignRole(rolDeSuperAdmin());
+
+    $this->actingAs(unUsuarioCon(Rol::Duena));
+    $deLaDuena = UserForm::rolesQuePuedeDar(Role::query())->pluck('name')->all();
+
+    $this->actingAs($soporte);
+    $deSoporte = UserForm::rolesQuePuedeDar(Role::query())->pluck('name')->all();
+
+    expect($deLaDuena)->toContain(Rol::Duena->value, Rol::Cajera->value)
+        ->and($deLaDuena)->not->toContain(rolDeSuperAdmin()->name)
+        ->and($deSoporte)->toContain(rolDeSuperAdmin()->name);
 });

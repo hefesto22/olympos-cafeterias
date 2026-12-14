@@ -223,7 +223,9 @@ class User extends Authenticatable implements FilamentUser
 
     /**
      * Filtra usuarios visibles según jerarquía.
-     * Super admin ve todos; el resto solo su rama descendente.
+     * Super admin ve todos; la dueña (14-dic-2026: "debería poder ver todos
+     * excepto el mío") ve a todos menos a Soporte Olympo; el resto, solo su
+     * rama descendente.
      *
      * @param Builder<User> $query
      *
@@ -235,6 +237,27 @@ class User extends Authenticatable implements FilamentUser
             return $query;
         }
 
+        if ($user->hasRole(Rol::Duena->value)) {
+            return $query->whereDoesntHave('roles', static fn (Builder $q): Builder => $q->where('name', ShieldUtils::getSuperAdminName()));
+        }
+
         return $query->whereIn('id', $user->getVisibleUserIds());
+    }
+
+    /**
+     * ¿Puede ver y editar a ese usuario? La misma regla que la lista: nadie
+     * más que Soporte Olympo toca a Soporte Olympo.
+     */
+    public function puedeVerUsuario(self $otro): bool
+    {
+        if ($this->hasRole(ShieldUtils::getSuperAdminName())) {
+            return true;
+        }
+
+        if ($otro->hasRole(ShieldUtils::getSuperAdminName())) {
+            return false;
+        }
+
+        return $this->hasRole(Rol::Duena->value) || in_array($otro->id, $this->getVisibleUserIds(), true);
     }
 }

@@ -76,11 +76,7 @@ class UserResource extends Resource
         /** @var User $user */
         $user = Auth::user();
 
-        if ($user->hasRole(Utils::getSuperAdminName())) {
-            return true;
-        }
-
-        return in_array($record->id, $user->getVisibleUserIds());
+        return $record instanceof User && $user->puedeVerUsuario($record);
     }
 
     /**
@@ -91,11 +87,7 @@ class UserResource extends Resource
         /** @var User $user */
         $user = Auth::user();
 
-        if ($user->hasRole(Utils::getSuperAdminName())) {
-            return true;
-        }
-
-        return in_array($record->id, $user->getVisibleUserIds());
+        return $record instanceof User && $user->puedeVerUsuario($record);
     }
 
     /**
@@ -117,11 +109,7 @@ class UserResource extends Resource
             return false;
         }
 
-        if ($user->hasRole(Utils::getSuperAdminName())) {
-            return true;
-        }
-
-        return in_array($record->id, $user->getVisibleUserIds());
+        return $record instanceof User && $user->puedeVerUsuario($record);
     }
 
     public static function getRelations(): array
