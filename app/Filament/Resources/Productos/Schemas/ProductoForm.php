@@ -4361,7 +4361,7 @@ class ProductoForm
             $total = Dinero::sumar($total, $parte['cantidad']);
         }
 
-        $ganancia = $get('ganancia');
+        $ganancia = self::gananciaDeLaCaja($get, $total);
         $tasa = is_numeric($get('tasa_isv_general')) ? (string) $get('tasa_isv_general') : self::tasaGeneral();
         $sugerido = is_numeric($ganancia) && Dinero::comparar($costo, '0') > 0
             ? ' · sugerido <strong class="tabular-nums">'.e(Dinero::formatear(PrecioSugeridoService::precioPara($costo, (string) $ganancia, $tasa))).'</strong>'
@@ -4371,6 +4371,28 @@ class ProductoForm
             '<span class="block text-sm text-gray-700 dark:text-gray-300">Trae <strong class="tabular-nums">'.e(Cantidad::formatear($total)).'</strong>'
             .' · costo <strong class="tabular-nums">'.e(Dinero::formatear($costo)).'</strong>'.$sugerido.$alRecibir.'</span>'
         );
+    }
+
+    /**
+     * La ganancia de la caja surtida (14-dic-2026: la caja de 24 al 11 % y la
+     * surtida sugería con el 15 % de la unidad): la de la caja de un sabor
+     * que trae lo mismo; si no hay, la del producto.
+     */
+    private static function gananciaDeLaCaja(Get $get, string $trae): mixed
+    {
+        /** @var array<int|string, mixed> $matriz */
+        $matriz = (array) ($get('matriz') ?? []);
+
+        foreach (self::filasDePrecios($matriz) as $clave) {
+            $fila = is_array($matriz[$clave] ?? null) ? $matriz[$clave] : [];
+
+            if (filled($fila['base'] ?? null) && is_numeric($fila['factor_base'] ?? null) && is_numeric($fila['ganancia'] ?? null)
+                && Dinero::comparar((string) $fila['factor_base'], $trae, Cantidad::ESCALA) === 0) {
+                return $fila['ganancia'];
+            }
+        }
+
+        return $get('ganancia');
     }
 
     /**

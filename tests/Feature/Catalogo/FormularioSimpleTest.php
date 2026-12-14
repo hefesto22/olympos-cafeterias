@@ -292,3 +292,27 @@ it('«se compra» nace apagado; sin ninguna marcada, Entradas recibe la unidad',
     expect($unidad->se_compra)->toBeFalse()
         ->and(array_keys(EntradaForm::buscar('zote')))->toBe([$unidad->id]);
 });
+
+it('la caja surtida sugiere con la ganancia de la caja que trae lo mismo', function (): void {
+    $caja = fsValor('Caja');
+
+    $pantalla = Livewire::test(CreateProducto::class)
+        ->set('data.nombre', 'Malteada de prueba')
+        ->set('data.categoria_id', Categoria::query()->value('id'))
+        ->set('data.tasa_isv_general', '0.0000')
+        ->set("data.marcas.{$caja}.vende", true);
+
+    $unidad = fsFila($pantalla, fsValor('Unidad'));
+    $fila = fsFila($pantalla, $caja);
+
+    // 10 × 24 = 240 · al 11 %: 266.40 → 266.00 (al 15 % de la unidad serían 276.00).
+    $pantalla->set("data.matriz.{$unidad}.costo_isv", '10.00')
+        ->set("data.matriz.{$unidad}.ganancia", '15')
+        ->set("data.matriz.{$fila}.factor_base", '24')
+        ->set("data.matriz.{$fila}.ganancia", '11')
+        ->set('data.sabores_on', true)
+        ->set('data.libres.'.Atributo::query()->whereHas('tipoProducto', fn ($q) => $q->where('slug', 'abarrote'))->where('valores_libres', true)->value('id'), ['VAINILLA', 'FRESA'])
+        ->set('data.surtida_activa', true)
+        ->set('data.surtida_total', '24')
+        ->assertSee('sugerido <strong class="tabular-nums">L 266.00</strong>', false);
+});
