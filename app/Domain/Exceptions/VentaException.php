@@ -85,4 +85,39 @@ final class VentaException extends GrupoOlympoException
     {
         return new self("De «{$producto}» solo se pueden devolver {$disponible}.");
     }
+
+    public static function correccionSinMotivo(): self
+    {
+        return new self('Para cambiar cómo se cobró hay que escribir el motivo.');
+    }
+
+    public static function pagoNoCorregible(string $numero, string $razon): self
+    {
+        return new self("No se puede cambiar cómo se cobró la venta {$numero}: {$razon}");
+    }
+
+    public static function pagoNoCuadra(string $total, string $pagado): self
+    {
+        return new self("Los pagos suman {$pagado} y la venta es de {$total}: tienen que dar lo mismo.");
+    }
+
+    public static function mismoPago(): self
+    {
+        return new self('Ya estaba cobrada así: no hay nada que cambiar.');
+    }
+
+    public static function cuentaSinNombre(): self
+    {
+        return new self('Escribí a nombre de quién queda la cuenta. Ejemplo: DOÑA MARÍA.');
+    }
+
+    public static function cuentaVacia(): self
+    {
+        return new self('No hay nada en pantalla para poner en espera.');
+    }
+
+    public static function pantallaOcupada(): self
+    {
+        return new self('Primero cobrá o poné en espera lo que está en pantalla.');
+    }
 }

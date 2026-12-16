@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Ventas\Pages;
 
 use App\Enums\EstadoVenta;
 use App\Filament\Resources\Ventas\Actions\AnularVentaAction;
+use App\Filament\Resources\Ventas\Actions\CorregirPagoAction;
 use App\Filament\Resources\Ventas\Actions\DevolverVentaAction;
 use App\Filament\Resources\Ventas\VentaResource;
 use App\Models\Venta;
@@ -42,6 +43,8 @@ class ViewVenta extends ViewRecord
             // cómo pagó) antes de anularla: el botón tiene que estar acá.
             // Devolver parte (4-dic-2026). Anular es para la venta entera.
             DevolverVentaAction::make(),
+
+            CorregirPagoAction::make(),
 
             AnularVentaAction::make()->label('Anular venta'),
         ];

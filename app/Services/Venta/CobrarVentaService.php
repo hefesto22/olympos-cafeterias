@@ -105,7 +105,8 @@ final class CobrarVentaService
 
         /*
          * FIADO (5-dic-2026): lo que va al crédito necesita a alguien con
-         * identidad o RTN y nombre. Se valida antes de tocar ningún número, y
+         * nombre (16-dic-2026: la identidad pasó a ser opcional). Se valida
+         * antes de tocar ningún número, y
          * antes que el vuelto: "fiaste de más" se entiende mejor que "no hay
          * efectivo para el vuelto".
          */
@@ -174,11 +175,11 @@ final class CobrarVentaService
 
                 /*
                  * Quien se lleva el fiado queda registrado como cliente: su
-                 * cuenta vive ahí. Con identidad, se busca por identidad y se
-                 * crea si es la primera vez — igual que con el RTN.
+                 * cuenta vive ahí. Con identidad se busca por identidad; con
+                 * solo el nombre, por el nombre. Si es la primera vez, se crea.
                  */
                 if (! Dinero::esCero($alCredito) && ! $cliente instanceof Cliente) {
-                    $cliente = self::clientePorIdentidad((string) $dniCliente, (string) $nombreCliente);
+                    $cliente = self::clienteParaFiar($dniCliente, (string) $nombreCliente);
                 }
 
                 $venta = Venta::create([
@@ -459,17 +460,19 @@ final class CobrarVentaService
     }
 
     /**
-     * Para fiar (5-dic-2026): identidad o RTN, y el nombre. Y lo fiado no
-     * puede pasarse de lo que falta por pagar: el vuelto solo sale del
-     * efectivo, y fiar de más sería regalar el vuelto.
+     * Para fiar: el nombre (16-dic-2026; la identidad es opcional, pero si
+     * viene tiene que ser válida). Y lo fiado no puede pasarse de lo que
+     * falta por pagar: el vuelto solo sale del efectivo, y fiar de más sería
+     * regalar el vuelto.
      *
      * @param array<int, PagoDeVenta> $pagos
      */
     private function validarCredito(string $total, array $pagos, string $alCredito, ?Cliente $cliente, ?string $nombre, ?string $dni): void
     {
+        $sinDni = trim((string) $dni) === '';
         $identificado = $cliente instanceof Cliente
             ? $cliente->puedeComprarAlCredito()
-            : Cliente::dniEsValido($dni) && trim((string) $nombre) !== '';
+            : ($sinDni || Cliente::dniEsValido($dni)) && trim((string) $nombre) !== '';
 
         if (! $identificado) {
             throw CreditoException::sinIdentificacion();
@@ -487,21 +490,28 @@ final class CobrarVentaService
     }
 
     /**
-     * El cliente de esa identidad, o uno nuevo con ese nombre. Con la fila
-     * bloqueada: dos cajas fiándole a la misma persona por primera vez no
-     * crean dos clientes (y si lo intentaran, el único de la base lo frena).
+     * El cliente de esa identidad o, sin identidad, el de ese nombre; si no
+     * está, uno nuevo. Con la fila bloqueada: dos cajas fiándole a la misma
+     * persona por primera vez no crean dos clientes (con identidad, el único
+     * de la base lo frena).
+     *
+     * Con solo el nombre, el mismo nombre es la misma cuenta (16-dic-2026):
+     * para dos personas que se llaman igual, se usa la identidad.
      */
-    private static function clientePorIdentidad(string $dni, string $nombre): Cliente
+    private static function clienteParaFiar(?string $dni, string $nombre): Cliente
     {
-        $dni = (string) Cliente::normalizarDni($dni);
+        $dni = Cliente::dniEsValido($dni) ? Cliente::normalizarDni($dni) : null;
+        $nombre = trim((string) Mayusculas::aplicar(trim($nombre)));
 
-        $existente = Cliente::query()->where('dni', $dni)->lockForUpdate()->first();
+        $existente = $dni !== null
+            ? Cliente::query()->where('dni', $dni)->lockForUpdate()->first()
+            : Cliente::query()->conNombre($nombre)->lockForUpdate()->first();
 
         if ($existente instanceof Cliente) {
             return $existente;
         }
 
-        return Cliente::create(['dni' => $dni, 'nombre' => trim($nombre), 'activo' => true]);
+        return Cliente::create(['dni' => $dni, 'nombre' => $nombre, 'activo' => true]);
     }
 
     /**

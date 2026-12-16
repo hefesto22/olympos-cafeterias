@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Ventas\Schemas;
 
 use App\Enums\EstadoVenta;
 use App\Enums\FormaPago;
+use App\Models\CorreccionPago;
 use App\Models\PagoVenta;
 use App\Models\Venta;
 use App\Models\VentaLinea;
@@ -76,6 +77,24 @@ class VentaInfolist
                     TextEntry::make('anulada_en')->label('Cuándo')->dateTime('d/m/Y H:i'),
                     TextEntry::make('anuladaPor.name')->label('Quién')->placeholder('—'),
                     TextEntry::make('motivo_anulacion')->label('Motivo')->columnSpanFull(),
+                ]),
+
+            // 15-dic-2026: si se cambió cómo se cobró, quién, cuándo y de qué a qué.
+            Section::make('Pago cambiado')
+                ->icon('heroicon-o-arrows-right-left')
+                ->visible(fn (Venta $record): bool => $record->correccionesPago()->exists())
+                ->schema([
+                    RepeatableEntry::make('correccionesPago')
+                        ->label('')
+                        ->columns(3)
+                        ->schema([
+                            TextEntry::make('created_at')->label('Cuándo')->dateTime('d/m/Y H:i'),
+                            TextEntry::make('usuario.name')->label('Quién')->placeholder('—'),
+                            TextEntry::make('antes')
+                                ->label('Cambio')
+                                ->state(fn (CorreccionPago $record): string => self::pagosEnTexto($record->antes).' → '.self::pagosEnTexto($record->despues)),
+                            TextEntry::make('motivo')->label('Motivo')->columnSpanFull(),
+                        ]),
                 ]),
 
             Section::make('Documento fiscal')
@@ -192,5 +211,18 @@ class VentaInfolist
                     ]),
             ]),
         ]);
+    }
+
+    /**
+     * «Efectivo L 286.00 + Crédito L 100.00».
+     *
+     * @param array<int, array<string, mixed>> $pagos
+     */
+    private static function pagosEnTexto(array $pagos): string
+    {
+        return implode(' + ', array_map(
+            static fn (array $p): string => (FormaPago::tryFrom((string) ($p['forma_pago'] ?? ''))?->etiqueta() ?? (string) ($p['forma_pago'] ?? '')).' '.Dinero::formatear($p['monto'] ?? '0'),
+            $pagos,
+        ));
     }
 }

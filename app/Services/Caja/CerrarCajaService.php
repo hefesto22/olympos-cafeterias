@@ -13,6 +13,7 @@ use App\Models\CajaSesion;
 use App\Models\Devolucion;
 use App\Models\PagoVenta;
 use App\Models\User;
+use App\Services\Venta\CuentasEnEsperaService;
 use App\Support\Dinero;
 use App\Support\Permisos;
 use Illuminate\Support\Carbon;
@@ -37,6 +38,10 @@ use Illuminate\Support\Facades\DB;
  */
 final class CerrarCajaService
 {
+    public function __construct(
+        private readonly CuentasEnEsperaService $cuentas,
+    ) {}
+
     public function cerrar(
         CajaSesion $sesion,
         User $usuario,
@@ -62,6 +67,9 @@ final class CerrarCajaService
             if (! $sesion->estaAbierta()) {
                 throw CajaException::yaEstaCerrada();
             }
+
+            // 15-dic-2026: la cuenta en espera que quedó en pantalla vuelve a la lista.
+            $this->cuentas->devolverAlCerrar($sesion);
 
             $totales = $this->totalesPorFormaDePago($sesion);
             $devuelto = $this->devueltoDe($sesion);
@@ -112,6 +120,8 @@ final class CerrarCajaService
             if (! $sesion->estaAbierta()) {
                 return $sesion;
             }
+
+            $this->cuentas->devolverAlCerrar($sesion);
 
             $totales = $this->totalesPorFormaDePago($sesion);
             $abonos = $this->abonosDe($sesion);

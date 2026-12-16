@@ -17,6 +17,8 @@ enum TipoMovimientoCredito: string
     case AnulacionVenta = 'anulacion_venta';
     case Devolucion = 'devolucion';
     case AnulacionAbono = 'anulacion_abono';
+    // 15-dic-2026: se corrigió cómo se cobró una venta. Sube o baja.
+    case CorreccionPago = 'correccion_pago';
 
     public function etiqueta(): string
     {
@@ -26,6 +28,7 @@ enum TipoMovimientoCredito: string
             self::AnulacionVenta => 'Venta anulada',
             self::Devolucion     => 'Devolución',
             self::AnulacionAbono => 'Abono anulado',
+            self::CorreccionPago => 'Pago corregido',
         };
     }
 
@@ -34,6 +37,7 @@ enum TipoMovimientoCredito: string
         return match ($this) {
             self::Cargo, self::AnulacionAbono                   => 'danger',
             self::Abono, self::AnulacionVenta, self::Devolucion => 'success',
+            self::CorreccionPago                                => 'warning',
         };
     }
 }

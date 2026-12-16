@@ -85,6 +85,8 @@ class VentaResource extends Resource
             ->with([
                 'cajero:id,name',
                 'pagos:id,venta_id,forma_pago,monto',
+                // «Cambiar pago» mira el turno de cada fila (15-dic-2026).
+                'cajaSesion:id,estado,usuario_id',
             ])
             ->when(
                 $usuario !== null && ! $usuario->can(Permisos::revisarCaja()),

@@ -16,6 +16,7 @@ use App\Models\CajaSesion;
 use App\Models\Categoria;
 use App\Models\Cliente;
 use App\Models\CodigoBarra;
+use App\Models\CuentaEnEspera;
 use App\Models\Existencia;
 use App\Models\GrupoModificador;
 use App\Models\Producto;
@@ -30,10 +31,12 @@ use App\Services\Caja\CerrarCajaService;
 use App\Services\Venta\CalculadoraDeVenta;
 use App\Services\Venta\CarritoService;
 use App\Services\Venta\CobrarVentaService;
+use App\Services\Venta\CuentasEnEsperaService;
 use App\Support\BuscarPorPalabras;
 use App\Support\Cantidad;
 use App\Support\DiaDeCaja;
 use App\Support\Dinero;
+use App\Support\LineasDeCarrito;
 use App\Support\Mayusculas;
 use App\Support\Negocio;
 use App\Support\Permisos;
@@ -45,6 +48,7 @@ use Filament\Pages\Page;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
@@ -172,19 +176,33 @@ class PuntoDeVentaPage extends Page
     public bool $cobrando = false;
 
     /**
+     * La cuenta en espera que se retomó y está en pantalla (15-dic-2026).
+     * Null = una venta como cualquier otra.
+     */
+    public ?string $cuentaNombre = null;
+
+    /** Desde cuándo junta cosas esa cuenta (ISO 8601). */
+    public ?string $cuentaDesde = null;
+
+    /** El cuadro «¿A nombre de quién?» abierto. */
+    public bool $poniendoEnEspera = false;
+
+    public string $nombreDeCuenta = '';
+
+    /**
      * Las formas que la cajera puede elegir en el cobro.
      *
      * `mixto` NO es una forma de pago: es la señal de que hay más de una. Lo
      * que se guarda en la venta son los pagos concretos, uno por línea (§8.4).
      */
-    public const TEXTO_CREDITO = 'Al crédito: identidad o RTN y el nombre completo de quien se lleva el fiado.';
+    public const TEXTO_CREDITO = 'Al crédito: el nombre completo de quien se lleva el fiado. La identidad es opcional.';
 
     public const FORMAS = [
         'efectivo'      => 'Efectivo',
         'tarjeta'       => 'Tarjeta',
         'sin_contacto'  => 'Sin contacto',
         'transferencia' => 'Transferencia',
-        // 5-dic-2026: fiado, con identidad o RTN y nombre.
+        // 5-dic-2026: fiado. 16-dic-2026: basta el nombre, la identidad es opcional.
         'credito' => 'Crédito',
         'mixto'   => 'Mixto',
     ];
@@ -362,6 +380,14 @@ class PuntoDeVentaPage extends Page
          * y un cartel cada vez que vuelve del menú es ruido.
          */
         $this->lineas = app(CarritoService::class)->recuperar($sesion);
+
+        // La cuenta en espera que se había retomado vuelve con su nombre.
+        $cuenta = app(CarritoService::class)->cuentaEnPantalla($sesion);
+
+        if ($cuenta !== null && $this->lineas !== []) {
+            $this->cuentaNombre = $cuenta['nombre'];
+            $this->cuentaDesde = $cuenta['desde']->toIso8601String();
+        }
     }
 
     // ── Caja ──────────────────────────────────────────────────────────────
@@ -1209,6 +1235,12 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
+        if ($this->poniendoEnEspera) {
+            $this->cancelarEspera();
+
+            return;
+        }
+
         if ($this->modificando !== null) {
             $this->cerrarModificadores();
 
@@ -1478,6 +1510,166 @@ class PuntoDeVentaPage extends Page
         $this->cerrarModificadores();
         $this->limpiarBusqueda();
         $this->persistirCarrito();
+    }
+
+    // ── Cuentas en espera (15-dic-2026) ──────────────────────────────────
+
+    /**
+     * Las de la tienda, para la lista de la derecha. La más vieja primero:
+     * es la que más tiempo lleva esperando.
+     *
+     * @return array<int, array{id: int, nombre: string, total: string, productos: int, desde: string}>
+     */
+    public function cuentasEnEspera(): array
+    {
+        if (! $this->sesion() instanceof CajaSesion) {
+            return [];
+        }
+
+        return app(CuentasEnEsperaService::class)->de($this->tienda())
+            ->map(fn (CuentaEnEspera $cuenta): array => [
+                'id'        => $cuenta->id,
+                'nombre'    => $cuenta->nombre,
+                'total'     => Dinero::redondear($cuenta->total),
+                'productos' => count($cuenta->lineas),
+                'desde'     => self::desdeEnTexto($cuenta->desde),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /** «desde las 10:25 a. m.» hoy; «desde el 13/12» otro día. */
+    public static function desdeEnTexto(Carbon $desde): string
+    {
+        return $desde->isToday()
+            ? 'desde las '.$desde->format('g:i').' '.($desde->format('A') === 'AM' ? 'a. m.' : 'p. m.')
+            : 'desde el '.$desde->format('d/m');
+    }
+
+    /**
+     * F8. La cuenta retomada vuelve con su nombre sin preguntar; una venta
+     * nueva pregunta a nombre de quién.
+     */
+    public function abrirEspera(): void
+    {
+        if ($this->cobrando || $this->lineas === []) {
+            if ($this->lineas === []) {
+                $this->avisar('No hay nada en pantalla para poner en espera.');
+            }
+
+            return;
+        }
+
+        if ($this->cuentaNombre !== null) {
+            $this->ponerEnEspera($this->cuentaNombre);
+
+            return;
+        }
+
+        $this->nombreDeCuenta = '';
+        $this->poniendoEnEspera = true;
+    }
+
+    public function cancelarEspera(): void
+    {
+        $this->poniendoEnEspera = false;
+        $this->nombreDeCuenta = '';
+    }
+
+    /**
+     * Lo de la pantalla queda a nombre de alguien y la caja queda libre. Con
+     * un nombre que ya está en la lista, se le agrega a esa cuenta.
+     */
+    public function ponerEnEspera(?string $nombre = null): void
+    {
+        $sesion = $this->sesion();
+
+        if (! $sesion instanceof CajaSesion) {
+            return;
+        }
+
+        try {
+            $cuenta = app(CuentasEnEsperaService::class)->poner(
+                $sesion,
+                $this->usuario(),
+                $this->lineas,
+                $nombre ?? $this->nombreDeCuenta,
+                $this->cuentaDesde !== null ? Carbon::parse($this->cuentaDesde) : null,
+            );
+        } catch (GrupoOlympoException $e) {
+            $this->avisar($e->getMessage());
+
+            return;
+        }
+
+        $this->lineas = [];
+        $this->resaltada = null;
+        $this->cantidadPendiente = null;
+        $this->cuentaNombre = null;
+        $this->cuentaDesde = null;
+        $this->cancelarEspera();
+        $this->cerrarModificadores();
+        $this->limpiarBusqueda();
+
+        Notification::make()
+            ->title("Cuenta de {$cuenta->nombre} en espera")
+            ->body(Dinero::formatear($cuenta->total).'. Para seguirla, tocá su nombre en «Cuentas en espera».')
+            ->success()
+            ->send();
+    }
+
+    /** La cuenta pasa a la pantalla: se le agrega lo que traiga y se cobra con F2. */
+    public function retomarCuenta(int $cuentaId): void
+    {
+        $sesion = $this->sesion();
+
+        if (! $sesion instanceof CajaSesion) {
+            return;
+        }
+
+        if ($this->lineas !== []) {
+            $this->avisar('Primero cobrá o poné en espera (F8) lo que está en pantalla.');
+
+            return;
+        }
+
+        try {
+            $cuenta = app(CuentasEnEsperaService::class)->retomar($sesion, $this->usuario(), $cuentaId);
+        } catch (GrupoOlympoException $e) {
+            $this->avisar($e->getMessage());
+
+            return;
+        }
+
+        if ($cuenta === null) {
+            $this->avisar('Esa cuenta ya no está: la tomó otra caja o ya se cobró.');
+
+            return;
+        }
+
+        if ($cuenta['lineas'] === []) {
+            $this->avisar("Los productos de la cuenta de {$cuenta['nombre']} ya no se venden.");
+
+            return;
+        }
+
+        $this->lineas = $cuenta['lineas'];
+        $this->cuentaNombre = $cuenta['nombre'];
+        $this->cuentaDesde = $cuenta['desde']->toIso8601String();
+        $this->resaltada = null;
+        $this->limpiarBusqueda();
+    }
+
+    /** La clienta no volvió: se borra de la lista (queda en la bitácora). */
+    public function descartarCuenta(int $cuentaId): void
+    {
+        if (! app(CuentasEnEsperaService::class)->descartar($this->tienda(), $this->usuario(), $cuentaId)) {
+            $this->avisar('Esa cuenta ya no está: la tomó otra caja o ya se cobró.');
+
+            return;
+        }
+
+        Notification::make()->title('Cuenta borrada')->success()->send();
     }
 
     // ── Modificadores (D5) ────────────────────────────────────────────────
@@ -1786,7 +1978,7 @@ class PuntoDeVentaPage extends Page
             return;
         }
 
-        // 5-dic-2026: lo fiado tampoco: se le fía a alguien con nombre y documento.
+        // 5-dic-2026: lo fiado tampoco: se le fía a alguien con nombre.
         if ($tipo === 'final' && $this->usaCredito()) {
             $this->errorCliente = self::TEXTO_CREDITO;
 
@@ -1920,6 +2112,23 @@ class PuntoDeVentaPage extends Page
     }
 
     /**
+     * Fiado con solo el nombre (16-dic-2026): al salir del campo, si ya tiene
+     * cuenta se le reconoce por el nombre y se ve cuánto debe. Con identidad
+     * escrita manda buscarPorDni.
+     */
+    public function buscarPorNombre(?string $texto = null): void
+    {
+        if (! $this->usaCredito() || self::soloDigitos($this->clienteDni) !== '') {
+            return;
+        }
+
+        $nombre = trim((string) $texto);
+        $cliente = $nombre === '' ? null : Cliente::query()->activos()->conNombre($nombre)->first();
+
+        $this->clienteId = $cliente instanceof Cliente ? $cliente->id : null;
+    }
+
+    /**
      * ¿Algo de esta venta va al crédito?
      */
     public function usaCredito(): bool
@@ -1968,14 +2177,21 @@ class PuntoDeVentaPage extends Page
         $this->errorCliente = '';
 
         if ($this->tipoCliente === 'dni') {
-            if (strlen(self::soloDigitos($this->clienteDni)) !== 13) {
+            $digitos = self::soloDigitos($this->clienteDni);
+
+            // 16-dic-2026: para fiar la identidad es opcional; si se escribe, completa.
+            $opcional = $this->usaCredito() && ! $this->exigeIdentificacion();
+
+            if (! ($opcional && $digitos === '') && strlen($digitos) !== 13) {
                 $this->errorCliente = 'La identidad son 13 dígitos. Ejemplo: 0801-1990-12345';
 
                 return false;
             }
 
             if (trim($this->clienteNombre) === '') {
-                $this->errorCliente = 'Falta el nombre completo: va impreso en la factura.';
+                $this->errorCliente = $this->usaCredito()
+                    ? 'Falta el nombre completo de quien se lleva el fiado.'
+                    : 'Falta el nombre completo: va impreso en la factura.';
 
                 return false;
             }
@@ -2165,7 +2381,7 @@ class PuntoDeVentaPage extends Page
     {
         // Con el selector de presentación abierto, F2 no cobra: falta decidir
         // qué se lleva la clienta.
-        if ($this->lineas === [] || $this->sesion() === null || $this->cerrando || $this->presentaciones !== null) {
+        if ($this->lineas === [] || $this->sesion() === null || $this->cerrando || $this->presentaciones !== null || $this->poniendoEnEspera) {
             return;
         }
 
@@ -2400,7 +2616,8 @@ class PuntoDeVentaPage extends Page
                 cliente: $cliente,
                 emitirFactura: $this->emitirFactura(),
                 nombreCliente: $this->tipoCliente === 'final' || $cliente instanceof Cliente ? null : trim($this->clienteNombre),
-                dniCliente: $this->tipoCliente === 'dni' ? self::soloDigitos($this->clienteDni) : null,
+                // Sin identidad (fiado con solo el nombre) va null, no "".
+                dniCliente: $this->tipoCliente === 'dni' && self::soloDigitos($this->clienteDni) !== '' ? self::soloDigitos($this->clienteDni) : null,
             );
 
             $this->despuesDeCobrar($venta);
@@ -2432,6 +2649,9 @@ class PuntoDeVentaPage extends Page
         $this->cantidadPendiente = null;
         $this->quitarCliente();
         $this->cerrarModificadores();
+        // Si era una cuenta en espera, se cobró: ya no es de nadie.
+        $this->cuentaNombre = null;
+        $this->cuentaDesde = null;
         // El carrito guardado muere con la venta: ya se cobró.
         $this->persistirCarrito();
         // Clave nueva: la siguiente venta es otra operación.
@@ -2474,40 +2694,7 @@ class PuntoDeVentaPage extends Page
      */
     private function lineasDeDominio(): array
     {
-        $dominio = [];
-
-        foreach ($this->lineas as $linea) {
-            /** @var array<int, array<string, mixed>> $extras */
-            $extras = $linea['modificadores'] ?? [];
-
-            /*
-             * `grupo_id` se queda afuera: es estado de la pantalla, no del
-             * dominio. LineaDeVenta declara exactamente estas tres claves y la
-             * forma la verifica PHPStan, así que mandar de más no compila.
-             */
-            $modificadores = [];
-
-            foreach ($extras as $extra) {
-                $modificadores[] = [
-                    'modificador_id' => (int) $extra['modificador_id'],
-                    'nombre'         => (string) $extra['nombre'],
-                    'precio_extra'   => (string) $extra['precio_extra'],
-                ];
-            }
-
-            $dominio[] = new LineaDeVenta(
-                varianteId: (int) $linea['variante_id'],
-                descripcion: (string) $linea['descripcion'],
-                cantidad: (string) $linea['cantidad'],
-                precioUnitario: (string) $linea['precio'],
-                tasaIsv: (string) $linea['tasa'],
-                costoUnitario: (string) $linea['costo'],
-                modificadores: $modificadores,
-                codigoBarraUsado: isset($linea['codigo']) && is_string($linea['codigo']) ? $linea['codigo'] : null,
-            );
-        }
-
-        return $dominio;
+        return LineasDeCarrito::aDominio($this->lineas);
     }
 
     /**
@@ -2601,6 +2788,12 @@ class PuntoDeVentaPage extends Page
 
         if (! $sesion instanceof CajaSesion) {
             return;
+        }
+
+        // Sin líneas no hay cuenta: se vació o se cobró.
+        if ($this->lineas === []) {
+            $this->cuentaNombre = null;
+            $this->cuentaDesde = null;
         }
 
         app(CarritoService::class)->guardar($sesion, $this->usuario(), $this->lineas);

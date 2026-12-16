@@ -75,6 +75,11 @@ final class InventarioException extends GrupoOlympoException
         return new self("«{$valor}» no es un {$que} válido: va en lempiras, sin signo menos.");
     }
 
+    public static function costoInvalido(string $costo): self
+    {
+        return new self("«{$costo}» no es un costo válido: va en lempiras y mayor que cero.");
+    }
+
     public static function fleteSinValor(): self
     {
         return new self('El flete se reparte según lo que vale cada línea, y todas están a L 0.00. Escribí los costos o quitá el flete.');

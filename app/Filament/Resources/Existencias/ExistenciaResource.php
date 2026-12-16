@@ -20,6 +20,7 @@ use App\Support\EnPresentaciones;
 use App\Support\Negocio;
 use App\Support\Permisos;
 use BackedEnum;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Select;
@@ -30,6 +31,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
@@ -42,6 +44,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
+use WeakMap;
 
 /**
  * Lo que hay en el estante, por producto (13-oct-2026).
@@ -65,6 +68,9 @@ class ExistenciaResource extends Resource
     protected static ?string $pluralModelLabel = 'Existencias';
 
     protected static ?int $navigationSort = 2;
+
+    /** @var WeakMap<Existencia, Collection<int, Existencia>>|null */
+    private static ?WeakMap $sabores = null;
 
     /** Motivos de ajuste: lo que la dueña va a querer filtrar el día que algo no cuadre. */
     public const MOTIVOS = [
@@ -213,13 +219,24 @@ class ExistenciaResource extends Resource
                     ->color('warning')
                     ->visible(fn (): bool => Auth::user()?->can(Permisos::ajustarExistencia()) === true)
                     ->modalHeading(fn (Existencia $record): string => 'Ajustar «'.$record->variante->producto->nombre.'»')
-                    ->modalDescription('Escribí lo que contaste en el estante, por presentación. El total sale solo; la diferencia queda en el kardex con tu usuario y el motivo.')
-                    ->modalWidth('2xl')
-                    ->fillForm(fn (Existencia $record): array => self::conteoActual($record))
+                    ->modalDescription(fn (Existencia $record): string => self::sabores($record)->count() > 1
+                        ? 'Escribí lo que contaste de cada uno. Si todos tienen lo mismo, escribilo una vez en «Igual para todos». La diferencia queda en el kardex con tu usuario y el motivo.'
+                        : 'Escribí lo que contaste en el estante, por presentación. El total sale solo; la diferencia queda en el kardex con tu usuario y el motivo.')
+                    ->modalWidth(fn (Existencia $record): string => self::sabores($record)->count() > 1 ? '3xl' : '2xl')
+                    ->fillForm(fn (Existencia $record): array => self::sabores($record)->count() > 1
+                        ? self::conteoDeSabores($record)
+                        : self::conteoActual($record))
                     ->schema(fn (Existencia $record): array => [
-                        Grid::make(['default' => 2, 'md' => min(4, count(self::presentacionesDe($record)) + 1)])
-                            ->schema(self::camposDeConteo($record)),
-                        Text::make(fn (Get $get): HtmlString => self::resumenDeConteo($record, $get))->extraAttributes(['class' => 'block w-full']),
+                        ...(self::sabores($record)->count() > 1
+                            ? [
+                                ...self::filasDeSabores($record),
+                                Text::make(fn (Get $get): HtmlString => self::resumenDeSabores($record, $get))->extraAttributes(['class' => 'block w-full']),
+                            ]
+                            : [
+                                Grid::make(['default' => 2, 'md' => min(4, count(self::presentacionesDe($record)) + 1)])
+                                    ->schema(self::camposDeConteo($record)),
+                                Text::make(fn (Get $get): HtmlString => self::resumenDeConteo($record, $get))->extraAttributes(['class' => 'block w-full']),
+                            ]),
                         Select::make('motivo')
                             ->label('Motivo')
                             ->options(self::MOTIVOS)
@@ -236,29 +253,47 @@ class ExistenciaResource extends Resource
                         $usuario = Auth::user();
                         $detalle = trim((string) ($data['detalle'] ?? ''));
                         $motivo = (string) $data['motivo'].($detalle === '' ? '' : ': '.$detalle);
-                        $contada = EnPresentaciones::total(self::presentacionesDe($record), (array) ($data['cuantas'] ?? []), $data['sueltas'] ?? null);
+                        $contadas = self::contadas($record, $data);
 
-                        if ($contada === null) {
+                        if ($contadas === null) {
                             Notification::make()->title('Revisá los números: van sin letras ni signo menos.')->danger()->send();
 
                             return;
                         }
 
                         try {
-                            app(AjustarExistenciaService::class)->ajustar(
-                                $record->tienda,
-                                $record->variante,
-                                $contada,
-                                $usuario,
-                                $motivo,
-                            );
+                            $ajustadas = DB::transaction(function () use ($contadas, $usuario, $motivo): int {
+                                $ajustadas = 0;
+
+                                foreach ($contadas as [$existencia, $contada]) {
+                                    $movimiento = app(AjustarExistenciaService::class)->ajustar(
+                                        $existencia->tienda,
+                                        $existencia->variante,
+                                        $contada,
+                                        $usuario,
+                                        $motivo,
+                                    );
+
+                                    $ajustadas += $movimiento === null ? 0 : 1;
+                                }
+
+                                return $ajustadas;
+                            });
                         } catch (GrupoOlympoException $e) {
                             Notification::make()->title($e->getMessage())->danger()->send();
 
                             return;
                         }
 
-                        Notification::make()->title('Existencia ajustada')->success()->send();
+                        Notification::make()
+                            ->title(match (true) {
+                                count($contadas) === 1 => 'Existencia ajustada',
+                                $ajustadas === 0       => 'Todo cuadraba: no hubo que ajustar nada',
+                                $ajustadas === 1       => '1 ajustado',
+                                default                => "{$ajustadas} ajustados",
+                            })
+                            ->success()
+                            ->send();
                     }),
 
                 // 14-dic-2026: la misma tabla de precios que Productos.
@@ -544,6 +579,250 @@ class ExistenciaResource extends Resource
             .'<b class="text-lg tabular-nums text-gray-950 dark:text-white">'.e(EnPresentaciones::deLaUnidad($total, $unidad)).'</b></div>'
             .'<div class="mt-1 text-sm '.$color.'">El sistema dice '.e(EnPresentaciones::deLaUnidad($record->cantidad, $unidad)).'. '.e($texto).'</div>'
             .'</div>');
+    }
+
+    /**
+     * Los sabores del mismo producto, en la misma tienda (15-dic-2026: "solo
+     * hay una caja, o sea 8 unidades para cada una; ahora hay que ir
+     * presentación por presentación"). Con uno solo, es el mismo renglón.
+     *
+     * @return Collection<int, Existencia>
+     */
+    private static function sabores(Existencia $record): Collection
+    {
+        self::$sabores ??= new WeakMap;
+
+        if (isset(self::$sabores[$record])) {
+            return self::$sabores[$record];
+        }
+
+        $base = $record->variante;
+        $sabores = new Collection([$record]);
+
+        if ($base->variante_base_id === null) {
+            $delProducto = Existencia::query()
+                ->with([
+                    'variante:id,producto_id,variante_base_id,nombre_variante,activo',
+                    'variante.producto:id,nombre,unidad_id',
+                    'variante.producto.unidad:id,nombre,abreviatura,permite_fraccion',
+                    'variante.presentaciones:id,producto_id,variante_base_id,nombre_variante,factor_base,activo',
+                ])
+                ->where('tienda_id', $record->tienda_id)
+                ->whereHas('variante', fn (Builder $q): Builder => $q
+                    ->where('producto_id', $base->producto_id)
+                    ->whereNull('variante_base_id')
+                    ->where('activo', true))
+                ->get()
+                ->sortBy(fn (Existencia $e): string => (string) $e->variante->nombre_variante)
+                ->values();
+
+            if ($delProducto->count() > 1 && $delProducto->contains('id', $record->id)) {
+                $sabores = $delProducto;
+            }
+        }
+
+        return self::$sabores[$record] = $sabores;
+    }
+
+    /**
+     * Lo que dice el sistema de cada sabor, repartido en sus casillas.
+     *
+     * @return array<string, mixed>
+     */
+    private static function conteoDeSabores(Existencia $record): array
+    {
+        $datos = ['s' => []];
+
+        foreach (self::sabores($record) as $sabor) {
+            $datos['s'][$sabor->id] = self::conteoActual($sabor);
+        }
+
+        return $datos;
+    }
+
+    /**
+     * Un renglón por sabor y, arriba, «Igual para todos»: lo que se escribe
+     * ahí se copia a todos los renglones, casillas vacías como cero.
+     *
+     * @return list<Grid>
+     */
+    private static function filasDeSabores(Existencia $record): array
+    {
+        $sabores = self::sabores($record);
+        $molde = self::presentacionesDe($sabores->first() ?? $record);
+        $unidad = $record->variante->producto->unidad;
+        $columnas = ['default' => 2, 'md' => min(4, count($molde) + 2)];
+        $copiar = static function (Set $set, Get $get) use ($sabores, $molde): void {
+            $todos = $get('todos');
+            $todos = is_array($todos) ? $todos : [];
+
+            foreach ($sabores as $sabor) {
+                foreach (self::presentacionesDe($sabor) as $i => $presentacion) {
+                    $igual = isset($molde[$i]) && Dinero::comparar($molde[$i]['factor'], $presentacion['factor'], 3) === 0;
+                    $valor = $igual ? trim((string) ($todos['cuantas'][$i] ?? '')) : '';
+                    $set("s.{$sabor->id}.cuantas.{$presentacion['id']}", $valor === '' ? '0' : $valor);
+                }
+
+                $sueltas = trim((string) ($todos['sueltas'] ?? ''));
+                $set("s.{$sabor->id}.sueltas", $sueltas === '' ? '0' : $sueltas);
+            }
+        };
+
+        $filas = [
+            Grid::make($columnas)
+                ->schema([
+                    Text::make(new HtmlString('<span class="block text-sm font-semibold text-primary-600 dark:text-primary-400">Igual para todos</span>'
+                        .'<span class="block text-xs text-gray-500 dark:text-gray-400">Se copia a cada uno</span>'))
+                        ->columnSpan(['default' => 2, 'md' => 1]),
+                    ...self::casillas('todos', $molde, $unidad, [], $copiar),
+                ])
+                ->extraAttributes(['class' => 'rounded-lg bg-primary-50 p-3 ring-1 ring-primary-600/10 dark:bg-primary-400/10 dark:ring-primary-400/20']),
+        ];
+
+        foreach ($sabores as $sabor) {
+            $presentaciones = self::presentacionesDe($sabor);
+            $hay = EnPresentaciones::enTexto($sabor->cantidad, $presentaciones, $unidad);
+
+            $filas[] = Grid::make($columnas)
+                ->schema([
+                    Text::make(new HtmlString('<span class="block text-sm font-semibold text-gray-950 dark:text-white">'.e((string) ($sabor->variante->nombre_variante ?? $sabor->variante->producto->nombre)).'</span>'
+                        .'<span class="block text-xs text-gray-500 dark:text-gray-400">Hay '.e($hay).'</span>'))
+                        ->columnSpan(['default' => 2, 'md' => 1]),
+                    ...self::casillas("s.{$sabor->id}", $presentaciones, $unidad, array_column($presentaciones, 'id')),
+                ]);
+        }
+
+        return $filas;
+    }
+
+    /**
+     * Las casillas de un renglón: una por presentación y las sueltas, con el
+     * nombre adentro («cajas», «unidades») para que se entienda en el celular.
+     *
+     * @param list<array{id: int, nombre: string, factor: numeric-string}> $presentaciones
+     * @param list<int> $ids por presentación; vacío = por posición («Igual para todos»)
+     *
+     * @return list<TextInput>
+     */
+    private static function casillas(string $prefijo, array $presentaciones, ?Unidad $unidad, array $ids, ?Closure $alCambiar = null): array
+    {
+        $campos = [];
+
+        foreach ($presentaciones as $i => $presentacion) {
+            $nombre = EnPresentaciones::nombre($presentacion['nombre'], '2').' de '.Cantidad::formatear($presentacion['factor']);
+            $campos[] = TextInput::make("{$prefijo}.cuantas.".($ids[$i] ?? $i))
+                ->hiddenLabel()
+                ->validationAttribute($nombre)
+                ->suffix($nombre)
+                ->integer()
+                ->minValue(0)
+                ->placeholder('0')
+                ->live(debounce: 400)
+                ->afterStateUpdated($alCambiar);
+        }
+
+        $deLaUnidad = EnPresentaciones::nombre($unidad instanceof Unidad ? $unidad->nombre : 'Unidad', '2');
+        $sueltas = TextInput::make("{$prefijo}.sueltas")
+            ->hiddenLabel()
+            ->validationAttribute($deLaUnidad)
+            ->suffix($deLaUnidad)
+            ->numeric()
+            ->minValue(0)
+            ->placeholder('0')
+            ->live(debounce: 400)
+            ->afterStateUpdated($alCambiar);
+
+        $campos[] = $unidad instanceof Unidad && $unidad->permite_fraccion ? $sueltas : $sueltas->integer();
+
+        return $campos;
+    }
+
+    /** Un renglón por sabor con su diferencia, y el total. */
+    private static function resumenDeSabores(Existencia $record, Get $get): HtmlString
+    {
+        $unidad = $record->variante->producto->unidad;
+        $escrito = $get('s');
+        $escrito = is_array($escrito) ? $escrito : [];
+        $contado = '0';
+        $sistema = '0';
+        $valor = '0';
+        $renglones = '';
+
+        foreach (self::sabores($record) as $sabor) {
+            $suyo = is_array($escrito[$sabor->id] ?? null) ? $escrito[$sabor->id] : [];
+            $total = EnPresentaciones::total(self::presentacionesDe($sabor), is_array($suyo['cuantas'] ?? null) ? $suyo['cuantas'] : [], $suyo['sueltas'] ?? null);
+
+            if ($total === null) {
+                return new HtmlString('<span class="text-sm text-danger-600 dark:text-danger-400">Revisá los números de '.e((string) $sabor->variante->nombre_variante).': van sin letras ni signo menos.</span>');
+            }
+
+            $diferencia = Dinero::restar($total, $sabor->cantidad);
+            $contado = Dinero::sumar($contado, $total);
+            $sistema = Dinero::sumar($sistema, $sabor->cantidad);
+            $valor = Dinero::sumar($valor, Dinero::multiplicar($diferencia, $sabor->costo_promedio));
+            [$texto, $color] = self::textoDeDiferencia($diferencia, $unidad);
+            $renglones .= '<div class="flex items-baseline justify-between gap-2 text-sm">'
+                .'<span class="text-gray-600 dark:text-gray-300">'.e((string) $sabor->variante->nombre_variante).'</span>'
+                .'<span class="'.$color.'">'.e($texto).'</span></div>';
+        }
+
+        [$texto, $color] = self::textoDeDiferencia(Dinero::restar($contado, $sistema), $unidad);
+        $alCosto = Dinero::esCero(Dinero::redondear($valor)) ? '' : ' ('.Dinero::formatear(ltrim(Dinero::redondear($valor), '-')).' al costo)';
+
+        return new HtmlString('<div class="rounded-lg bg-gray-50 p-3 ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10">'
+            .$renglones
+            .'<div class="mt-2 flex items-baseline justify-between gap-2 border-t border-gray-200 pt-2 dark:border-white/10">'
+            .'<span class="text-sm text-gray-600 dark:text-gray-300">Contaste <b class="text-lg tabular-nums text-gray-950 dark:text-white">'.e(EnPresentaciones::deLaUnidad($contado, $unidad)).'</b>'
+            .' · el sistema dice '.e(EnPresentaciones::deLaUnidad($sistema, $unidad)).'</span>'
+            .'<span class="text-sm font-semibold '.$color.'">'.e($texto.$alCosto).'</span></div>'
+            .'</div>');
+    }
+
+    /**
+     * @return array{0: string, 1: string} el texto y su color
+     */
+    private static function textoDeDiferencia(string $diferencia, ?Unidad $unidad): array
+    {
+        return match (Dinero::comparar($diferencia, '0', 3)) {
+            0       => ['Cuadra', 'text-success-600 dark:text-success-400'],
+            1       => ['Sobran '.EnPresentaciones::deLaUnidad(ltrim($diferencia, '-'), $unidad), 'text-warning-600 dark:text-warning-400'],
+            default => ['Faltan '.EnPresentaciones::deLaUnidad(ltrim($diferencia, '-'), $unidad), 'text-danger-600 dark:text-danger-400'],
+        };
+    }
+
+    /**
+     * Lo contado de cada renglón, en la unidad. Null si algún número no se
+     * puede leer: no se ajusta ninguno a medias.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @return list<array{0: Existencia, 1: string}>|null
+     */
+    private static function contadas(Existencia $record, array $data): ?array
+    {
+        $sabores = self::sabores($record);
+
+        if ($sabores->count() === 1) {
+            $contada = EnPresentaciones::total(self::presentacionesDe($record), (array) ($data['cuantas'] ?? []), $data['sueltas'] ?? null);
+
+            return $contada === null ? null : [[$record, $contada]];
+        }
+
+        $escrito = is_array($data['s'] ?? null) ? $data['s'] : [];
+        $contadas = [];
+
+        foreach ($sabores as $sabor) {
+            $suyo = is_array($escrito[$sabor->id] ?? null) ? $escrito[$sabor->id] : [];
+            $contada = EnPresentaciones::total(self::presentacionesDe($sabor), is_array($suyo['cuantas'] ?? null) ? $suyo['cuantas'] : [], $suyo['sueltas'] ?? null);
+
+            if ($contada === null) {
+                return null;
+            }
+
+            $contadas[] = [$sabor, $contada];
+        }
+
+        return $contadas;
     }
 
     /**

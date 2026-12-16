@@ -6,6 +6,7 @@ namespace App\Filament\Resources\Ventas\Tables;
 
 use App\Enums\EstadoVenta;
 use App\Filament\Resources\Ventas\Actions\AnularVentaAction;
+use App\Filament\Resources\Ventas\Actions\CorregirPagoAction;
 use App\Filament\Resources\Ventas\VentaResource;
 use App\Models\PagoVenta;
 use App\Models\Venta;
@@ -210,6 +211,9 @@ class VentasTable
                 ->dispatch('imprimir-documento', fn (Venta $record): array => [
                     'url' => route('venta.ticket', $record),
                 ]),
+
+            // 15-dic-2026: "puso efectivo pero era a crédito".
+            CorregirPagoAction::make(),
 
             AnularVentaAction::make(),
         ];

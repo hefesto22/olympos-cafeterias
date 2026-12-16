@@ -18,6 +18,8 @@ use Illuminate\Support\Carbon;
  * @property int $caja_sesion_id
  * @property int|null $actualizado_por
  * @property array<int, array<string, mixed>> $lineas
+ * @property string|null $cuenta_nombre La cuenta en espera que se retomó (15-dic-2026)
+ * @property Carbon|null $cuenta_desde
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -26,14 +28,14 @@ class Carrito extends Model
     protected $table = 'carritos';
 
     /** @var list<string> */
-    protected $fillable = ['caja_sesion_id', 'actualizado_por', 'lineas'];
+    protected $fillable = ['caja_sesion_id', 'actualizado_por', 'lineas', 'cuenta_nombre', 'cuenta_desde'];
 
     /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
-        return ['lineas' => 'array'];
+        return ['lineas' => 'array', 'cuenta_desde' => 'datetime'];
     }
 
     /**

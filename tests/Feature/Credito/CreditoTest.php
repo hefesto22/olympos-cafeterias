@@ -32,7 +32,7 @@ use Livewire\Livewire;
 | VENTA AL CRÉDITO (FIADO) Y ABONOS (5-dic-2026)
 |--------------------------------------------------------------------------
 | "Que en clientes esté crédito; cuando se le da fiado al cliente, que tenga
-| para abonos." Para fiar: identidad o RTN, y el nombre. La cajera fía sin
+| para abonos." Para fiar: el nombre (16-dic-2026: la identidad es opcional). La cajera fía sin
 | límite. Lo fiado no entra a la caja; el abono en efectivo sí, por
 | transferencia o depósito solo se registra.
 */
@@ -111,17 +111,40 @@ it('parte en efectivo y el resto fiado', function (): void {
     expect(app(CerrarCajaService::class)->resumen($turno)['esperado'])->toBe('520.00');
 });
 
-it('sin identidad o RTN no se fía, y no queda venta ni número quemado', function (): void {
+it('sin nombre no se fía, y no queda venta ni número quemado', function (): void {
     $turno = turnoAbierto();
 
-    expect(fn () => fiar($turno, '55.00', [new PagoDeVenta(FormaPago::Credito, '55.00')], dni: null))
-        ->toThrow(CreditoException::class, 'identidad o el RTN');
-
     expect(fn () => fiar($turno, '55.00', [new PagoDeVenta(FormaPago::Credito, '55.00')], nombre: '  '))
+        ->toThrow(CreditoException::class, 'el nombre completo');
+
+    expect(fn () => fiar($turno, '55.00', [new PagoDeVenta(FormaPago::Credito, '55.00')], dni: null, nombre: null))
         ->toThrow(CreditoException::class);
 
     expect(Venta::query()->count())->toBe(0)
         ->and(Cliente::query()->count())->toBe(0);
+});
+
+it('con la identidad mal escrita no se fía: si se escribe, van los 13 dígitos', function (): void {
+    $turno = turnoAbierto();
+
+    expect(fn () => fiar($turno, '55.00', [new PagoDeVenta(FormaPago::Credito, '55.00')], dni: '0801199'))
+        ->toThrow(CreditoException::class, '13 dígitos');
+
+    expect(Cliente::query()->count())->toBe(0);
+});
+
+it('16-dic-2026: con solo el nombre se fía, y la segunda vez se le reconoce por el nombre', function (): void {
+    $turno = turnoAbierto();
+
+    fiar($turno, '55.00', [new PagoDeVenta(FormaPago::Credito, '55.00')], dni: null, nombre: 'Juan Pérez');
+    fiar($turno, '45.00', [new PagoDeVenta(FormaPago::Credito, '45.00')], dni: null, nombre: 'JUAN PÉREZ ');
+
+    $juan = Cliente::query()->sole();
+
+    expect($juan->dni)->toBeNull()
+        ->and($juan->nombre)->toBe('Juan Pérez')
+        ->and($juan->saldo_credito)->toBe('100.00')
+        ->and(Venta::query()->pluck('cliente_id')->unique()->all())->toBe([$juan->id]);
 });
 
 it('lo fiado no puede pasarse de lo que falta por pagar', function (): void {
@@ -367,6 +390,56 @@ it('en la caja: mixto con efectivo y crédito', function (): void {
         ->assertCount('lineas', 0);
 
     expect(maria()->saldo_credito)->toBe('35.00');
+});
+
+it('en la caja: crédito con solo el nombre, y al volver se le reconoce y se ve cuánto debe', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    Livewire::test(PuntoDeVentaPage::class)
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirFormaPago', 'credito')
+        ->assertSet('tipoCliente', 'dni')
+        ->assertSee('Identidad (DNI) · opcional')
+        ->set('clienteNombre', 'Juan Pérez')
+        ->call('cobrar')
+        ->assertSet('errorCliente', '')
+        ->assertCount('lineas', 0);
+
+    $juan = Cliente::query()->sole();
+
+    expect($juan->dni)->toBeNull()
+        ->and($juan->saldo_credito)->toBe('55.00');
+
+    Livewire::test(PuntoDeVentaPage::class)
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirFormaPago', 'credito')
+        ->set('clienteNombre', 'JUAN PÉREZ')
+        ->call('buscarPorNombre', 'JUAN PÉREZ')
+        ->assertSet('clienteId', $juan->id)
+        ->assertSee('Ya debe')
+        ->call('cobrar')
+        ->assertCount('lineas', 0);
+
+    expect($juan->refresh()->saldo_credito)->toBe('110.00')
+        ->and(Cliente::query()->count())->toBe(1);
+});
+
+it('en la caja: sin nombre no se fía, aunque la identidad sea opcional', function (): void {
+    turnoAbierto();
+    $variante = unaVariante('55.00');
+
+    Livewire::test(PuntoDeVentaPage::class)
+        ->call('agregar', $variante->id)
+        ->call('abrirCobro')
+        ->call('elegirFormaPago', 'credito')
+        ->call('cobrar')
+        ->assertSet('errorCliente', 'Falta el nombre completo de quien se lleva el fiado.')
+        ->assertCount('lineas', 1);
+
+    expect(Venta::query()->count())->toBe(0);
 });
 
 it('Créditos lista a quien debe y abona desde ahí', function (): void {

@@ -123,11 +123,26 @@ class Cliente extends Model
     }
 
     /**
-     * Para fiar hace falta identidad o RTN (5-dic-2026).
+     * Para fiar basta el nombre (16-dic-2026: "que pueda ser solo el nombre,
+     * la identidad opcional"; antes, 5-dic-2026, pedía identidad o RTN).
      */
     public function puedeComprarAlCredito(): bool
     {
-        return ($this->rtn !== null || $this->dni !== null) && trim($this->nombre) !== '';
+        return trim($this->nombre) !== '';
+    }
+
+    /**
+     * El cliente de ese nombre, sin importar mayúsculas: con solo el nombre,
+     * así se reconoce a quien ya tiene cuenta (16-dic-2026). El más viejo
+     * primero: si hubiera dos iguales, siempre cae en la misma cuenta.
+     *
+     * @param Builder<self> $query
+     *
+     * @return Builder<self>
+     */
+    public function scopeConNombre(Builder $query, string $nombre): Builder
+    {
+        return $query->whereRaw('lower(nombre) = lower(?)', [trim($nombre)])->orderBy('id');
     }
 
     /**

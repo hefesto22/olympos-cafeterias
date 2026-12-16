@@ -30,7 +30,8 @@ use LogicException;
  * un saldo de fiado (§11).
  *
  * Mauricio: "cuando se le da fiado al cliente, que tenga para abonos". La
- * cajera fía sin límite a quien da su identidad o RTN y su nombre.
+ * cajera fía sin límite a quien da su nombre (16-dic-2026: la identidad pasó
+ * a ser opcional).
  *
  * ── Cómo se guarda ───────────────────────────────────────────────────────
  * Como el kardex: cada cargo y cada abono deja un movimiento append-only
@@ -87,6 +88,44 @@ final class CreditoService
             descripcion: 'Venta '.$venta->numero.' anulada: '.trim($motivo),
             ventaId: $venta->id,
         );
+    }
+
+    /**
+     * Se corrigió cómo se cobró una venta (15-dic-2026): lo fiado pasa de lo
+     * que era a lo que es. Con el mismo cliente, un solo renglón por la
+     * diferencia; si cambió el cliente, al de antes se le quita y al de ahora
+     * se le carga. Corre dentro de la transacción de la corrección.
+     */
+    public function corregirVenta(
+        Venta $venta,
+        ?int $clienteAntes,
+        string $creditoAntes,
+        ?int $clienteAhora,
+        string $creditoAhora,
+        User $usuario,
+        string $motivo,
+    ): void {
+        $descripcion = 'Venta '.$venta->numero.': pago corregido: '.trim($motivo);
+        $antes = Dinero::redondear($creditoAntes);
+        $ahora = Dinero::redondear($creditoAhora);
+
+        if ($clienteAntes !== null && $clienteAntes === $clienteAhora) {
+            $diferencia = Dinero::restar($ahora, $antes);
+
+            if (! Dinero::esCero($diferencia)) {
+                $this->mover($clienteAntes, $venta->tienda_id, TipoMovimientoCredito::CorreccionPago, $diferencia, $usuario, $descripcion, ventaId: $venta->id);
+            }
+
+            return;
+        }
+
+        if ($clienteAntes !== null && ! Dinero::esCero($antes)) {
+            $this->mover($clienteAntes, $venta->tienda_id, TipoMovimientoCredito::CorreccionPago, Dinero::multiplicar($antes, '-1'), $usuario, $descripcion, ventaId: $venta->id);
+        }
+
+        if ($clienteAhora !== null && ! Dinero::esCero($ahora)) {
+            $this->mover($clienteAhora, $venta->tienda_id, TipoMovimientoCredito::CorreccionPago, $ahora, $usuario, $descripcion, ventaId: $venta->id);
+        }
     }
 
     /**

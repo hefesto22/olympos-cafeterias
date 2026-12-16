@@ -84,7 +84,7 @@ class ClienteResource extends Resource
                 ->unique(ignoreRecord: true)
                 ->helperText('14 dígitos. Es la llave por la que la pantalla de venta lo reconoce.'),
 
-            // 5-dic-2026: para fiar hace falta identidad o RTN.
+            // 16-dic-2026: para fiar basta el nombre; la identidad es opcional.
             TextInput::make('dni')
                 ->label('Identidad (DNI)')
                 ->placeholder('0801-1990-12345')
@@ -96,7 +96,7 @@ class ClienteResource extends Resource
                     }
                 })
                 ->unique(ignoreRecord: true)
-                ->helperText('13 dígitos. Para venderle al crédito hace falta la identidad o el RTN.'),
+                ->helperText('13 dígitos. Opcional: para fiar basta el nombre, pero con la identidad no se confunde con otro del mismo nombre.'),
 
             TelefonoHondurasField::make('telefono', 'Teléfono'),
 

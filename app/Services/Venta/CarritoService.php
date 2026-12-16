@@ -8,6 +8,7 @@ use App\Models\CajaSesion;
 use App\Models\Carrito;
 use App\Models\User;
 use App\Models\Variante;
+use Illuminate\Support\Carbon;
 
 /**
  * Guarda y recupera el carrito en curso (§8.4).
@@ -55,8 +56,20 @@ final class CarritoService
             return [];
         }
 
-        $lineas = $carrito->lineas;
+        return $this->vendibles($carrito->lineas);
+    }
 
+    /**
+     * Las líneas que todavía se pueden cobrar, normalizadas. Lo usa también
+     * la cuenta en espera al retomarse: entre que se guardó y que se retoma
+     * pudieron pasar días (15-dic-2026).
+     *
+     * @param array<int, array<string, mixed>> $lineas
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function vendibles(array $lineas): array
+    {
         if ($lineas === []) {
             return [];
         }
@@ -88,6 +101,48 @@ final class CarritoService
         }
 
         return $recuperadas;
+    }
+
+    /**
+     * La cuenta en espera que se retomó y está en pantalla (15-dic-2026).
+     *
+     * @return array{nombre: string, desde: Carbon}|null
+     */
+    public function cuentaEnPantalla(CajaSesion $sesion): ?array
+    {
+        $carrito = Carrito::query()
+            ->where('caja_sesion_id', $sesion->id)
+            ->first(['id', 'cuenta_nombre', 'cuenta_desde']);
+
+        if (! $carrito instanceof Carrito || $carrito->cuenta_nombre === null) {
+            return null;
+        }
+
+        return ['nombre' => $carrito->cuenta_nombre, 'desde' => $carrito->cuenta_desde ?? Carbon::now()];
+    }
+
+    /**
+     * Una cuenta retomada: sus líneas pasan a la pantalla, con su nombre.
+     *
+     * @param array<int, array<string, mixed>> $lineas
+     */
+    public function ponerCuenta(CajaSesion $sesion, User $usuario, array $lineas, string $nombre, Carbon $desde): void
+    {
+        if ($lineas === []) {
+            $this->descartar($sesion);
+
+            return;
+        }
+
+        Carrito::updateOrCreate(
+            ['caja_sesion_id' => $sesion->id],
+            [
+                'lineas'          => array_values($lineas),
+                'actualizado_por' => $usuario->id,
+                'cuenta_nombre'   => $nombre,
+                'cuenta_desde'    => $desde,
+            ],
+        );
     }
 
     public function descartar(CajaSesion $sesion): void

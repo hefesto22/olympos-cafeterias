@@ -278,6 +278,7 @@
         $menu = $modoEscaner ? [] : $this->catalogo();
         $resultados = $modoEscaner ? $this->resultados() : [];
         $totales = $this->totales();
+        $cuentas = $this->cuentasEnEspera();
 
         $elegido = null;
 
@@ -421,6 +422,7 @@
              campo tenga el foco. --}}
         x-on:keydown.window.prevent.f2="$wire.abrirCobro()"
         x-on:keydown.window.prevent.f4="foco()"
+        x-on:keydown.window.prevent.f8="$wire.abrirEspera()"
         x-on:keydown.window.escape="$wire.escapar()"
         {{-- En CAPTURA: corre antes que el Enter del campo de cantidad, que si
              no confirmaría el código de barras como cantidad (4-dic-2026). --}}
@@ -556,6 +558,19 @@
                 @endphp
 
                 <div class="flex min-h-[22rem] flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-gray-200 lg:h-[calc(100dvh-16.5rem)] dark:bg-gray-900 dark:ring-white/[0.07]">
+                    {{-- 15-dic-2026: la cuenta en espera que se retomó. --}}
+                    @if ($cuentaNombre !== null)
+                        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-gray-200 bg-warning-50 px-5 py-2.5 text-warning-700 dark:border-white/10 dark:bg-warning-500/10 dark:text-warning-300">
+                            <span class="flex items-center gap-2 text-sm">
+                                <x-filament::icon icon="heroicon-m-pause-circle" class="size-5" />
+                                Cuenta de <strong>{{ $cuentaNombre }}</strong>
+                                @if ($cuentaDesde !== null)
+                                    · {{ \App\Filament\Pages\PuntoDeVentaPage::desdeEnTexto(\Illuminate\Support\Carbon::parse($cuentaDesde)) }}
+                                @endif
+                            </span>
+                            <span class="text-xs">Agregá lo que traiga · F8 la vuelve a poner en espera · F2 la cobra</span>
+                        </div>
+                    @endif
                     <div class="{{ $columnas }} border-b border-gray-200 bg-gray-50 px-5 py-2.5 text-xs font-semibold text-gray-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-gray-400">
                         <span>Producto</span>
                         <span class="hidden text-right sm:block lg:hidden 2xl:block">Precio</span>
@@ -677,6 +692,7 @@
                                 {{ count($lineas) }} {{ count($lineas) === 1 ? 'producto' : 'productos' }} en la venta
                             </span>
                             <button type="button" wire:click="vaciar"
+                                    @if ($cuentaNombre !== null) wire:confirm="Esto borra la cuenta de {{ $cuentaNombre }}. Para guardarla, usá «Poner en espera» (F8). ¿Vaciar igual?" @endif
                                     class="rounded-lg px-2.5 py-1 text-sm font-medium text-gray-500 hover:bg-danger-50 hover:text-danger-600 dark:hover:bg-danger-500/10 dark:hover:text-danger-400">
                                 Vaciar la venta
                             </button>
@@ -811,11 +827,14 @@
                     </div>
                 </div>
 
+                @include('filament.pages.punto-de-venta.cuentas-en-espera')
+
                 <div class="hidden rounded-2xl border border-dashed border-gray-300 px-5 py-4 text-xs text-gray-500 lg:block dark:border-white/10 dark:text-gray-400">
                     <p class="mb-2 font-semibold text-gray-600 dark:text-gray-300">Atajos</p>
                     <ul class="space-y-1.5">
                         <li class="flex justify-between"><span>Buscar o escanear</span><kbd class="font-sans font-semibold">F4</kbd></li>
                         <li class="flex justify-between"><span>Cobrar</span><kbd class="font-sans font-semibold">F2</kbd></li>
+                        <li class="flex justify-between"><span>Poner en espera</span><kbd class="font-sans font-semibold">F8</kbd></li>
                         <li class="flex justify-between"><span>Fijar la cantidad</span><kbd class="font-sans font-semibold">3*</kbd></li>
                         <li class="flex justify-between"><span>Cancelar o cerrar</span><kbd class="font-sans font-semibold">Esc</kbd></li>
                     </ul>
@@ -935,6 +954,15 @@
                         Cobrar · F2
                     </x-filament::button>
                 </div>
+            </div>
+
+            <div class="mt-4 space-y-4">
+                @if ($cuentaNombre !== null)
+                    <p class="rounded-xl bg-warning-50 px-4 py-2.5 text-sm text-warning-700 dark:bg-warning-500/10 dark:text-warning-300">
+                        Cuenta de <strong>{{ $cuentaNombre }}</strong>
+                    </p>
+                @endif
+                @include('filament.pages.punto-de-venta.cuentas-en-espera')
             </div>
         </div>
         @endif
@@ -1059,6 +1087,78 @@
                         <strong>Enter</strong> agrega la marcada · <strong>1–{{ count($opcionesPresentacion) }}</strong> o <strong>↑ ↓</strong> eligen · <strong>Esc</strong> cancela
                     </p>
                 </div>
+            </div>
+        @endif
+
+        {{-- ── ¿A nombre de quién? (cuentas en espera, 15-dic-2026) ─────
+             Enter guarda; tocar una cuenta de la lista le agrega lo de la
+             pantalla a esa. data-sin-lector: lo que se teclea va al nombre,
+             no al buscador. --}}
+        @if ($poniendoEnEspera)
+            <div
+                data-sin-lector
+                class="fixed inset-0 z-50 flex items-end justify-center bg-gray-950/60 p-4 backdrop-blur-sm sm:items-center"
+                x-on:click.self="$wire.cancelarEspera()"
+            >
+                <form wire:submit.prevent="ponerEnEspera"
+                      class="flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10">
+                    <div class="flex items-start justify-between gap-3 bg-gray-50 px-6 py-5 dark:bg-white/5">
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Poner en espera</p>
+                            <p class="mt-1 text-4xl font-extrabold tracking-tight tabular-nums text-gray-950 dark:text-white">
+                                {{ \App\Support\Dinero::formatear($totales['total']) }}
+                            </p>
+                            <p class="mt-1 text-xs text-gray-500">
+                                {{ count($lineas) === 1 ? '1 producto' : count($lineas).' productos' }} · la caja queda libre para la siguiente
+                            </p>
+                        </div>
+                        <x-filament::icon-button icon="heroicon-o-x-mark" color="gray" size="lg"
+                            wire:click="cancelarEspera" label="Cancelar" />
+                    </div>
+
+                    <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                        <label class="block">
+                            <span class="mb-2 block text-sm font-semibold text-gray-950 dark:text-white">¿A nombre de quién?</span>
+                            <input type="text"
+                                   wire:model="nombreDeCuenta"
+                                   x-init="$nextTick(() => $el.focus())"
+                                   maxlength="80"
+                                   autocomplete="off"
+                                   placeholder="Ejemplo: DOÑA MARÍA"
+                                   class="block w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base text-gray-950 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-primary-500 focus:ring-4 focus:ring-primary-500/15 dark:border-white/15 dark:bg-white/5 dark:text-white"
+                                   @style(['text-transform: uppercase' => $this->enMayusculas()])>
+                        </label>
+
+                        @if ($cuentas !== [])
+                            <div>
+                                <p class="mb-2 text-sm text-gray-500 dark:text-gray-400">O agregalo a una que ya está:</p>
+                                <div class="flex flex-wrap gap-2">
+                                    @foreach ($cuentas as $cuenta)
+                                        <button type="button"
+                                                wire:key="agregar-a-{{ $cuenta['id'] }}"
+                                                wire:click="ponerEnEspera(@js($cuenta['nombre']))"
+                                                class="rounded-xl border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-white/15 dark:text-gray-200 dark:hover:bg-white/5">
+                                            {{ $cuenta['nombre'] }}
+                                            <span class="font-normal tabular-nums text-gray-500">· {{ \App\Support\Dinero::formatear($cuenta['total']) }}</span>
+                                        </button>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endif
+                    </div>
+
+                    <div class="flex items-center gap-3 border-t border-gray-100 px-6 py-4 dark:border-white/10">
+                        <button type="submit"
+                                class="flex flex-1 items-center justify-center gap-2.5 rounded-xl bg-primary-600 px-5 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-primary-500 dark:bg-primary-500 dark:text-gray-950 dark:hover:bg-primary-400">
+                            <x-filament::icon icon="heroicon-o-pause-circle" class="size-6" />
+                            Poner en espera
+                        </button>
+                        <button type="button" wire:click="cancelarEspera"
+                                class="rounded-xl px-4 py-3.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5">
+                            Cancelar
+                        </button>
+                    </div>
+                </form>
             </div>
         @endif
 
@@ -1208,7 +1308,7 @@
                                         <p class="text-sm text-gray-600 dark:text-gray-300">
                                             Se <strong class="text-gray-950 dark:text-white">fía</strong> a la cuenta del cliente
                                         </p>
-                                        <p class="text-xs text-gray-500">Pedile la identidad o el RTN y el nombre completo. Si paga una parte, usá Mixto.</p>
+                                        <p class="text-xs text-gray-500">Pedile el nombre completo; la identidad es opcional. Si paga una parte, usá Mixto.</p>
                                     @else
                                         <p class="text-sm text-gray-600 dark:text-gray-300">
                                             Se cobra con <strong class="text-gray-950 dark:text-white">{{ \App\Filament\Pages\PuntoDeVentaPage::COMBINABLES[$formaPago] ?? '' }}</strong>
@@ -1320,14 +1420,15 @@
                                 @elseif ($tipoCliente === 'dni')
                                     <div class="mt-3 grid gap-3 sm:grid-cols-5">
                                         <div class="sm:col-span-2">
-                                            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Identidad (DNI)</label>
+                                            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Identidad (DNI){{ $fiado && ! $exige ? ' · opcional' : '' }}</label>
                                             <input type="text" wire:model="clienteDni" inputmode="numeric" autocomplete="off" maxlength="15"
                                                    x-on:input.debounce.400ms="$wire.buscarPorDni($event.target.value)"
                                                    placeholder="0801-1990-12345" class="{{ $campo }} tabular-nums">
                                         </div>
                                         <div class="sm:col-span-3">
                                             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">Nombre completo</label>
-                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}" @style(['text-transform: uppercase' => $this->enMayusculas()])>
+                                            <input type="text" wire:model="clienteNombre" autocomplete="off" class="{{ $campo }}" @style(['text-transform: uppercase' => $this->enMayusculas()])
+                                                   @if ($fiado) x-on:change="$wire.buscarPorNombre($event.target.value)" @endif>
                                         </div>
                                     </div>
                                 @endif

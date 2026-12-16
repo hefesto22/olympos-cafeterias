@@ -14,7 +14,7 @@ final class CreditoException extends GrupoOlympoException
 {
     public static function sinIdentificacion(): self
     {
-        return new self('Para vender al crédito hace falta la identidad o el RTN y el nombre completo de quien se lleva el fiado.');
+        return new self('Para vender al crédito hace falta el nombre completo de quien se lleva el fiado. La identidad es opcional, pero si se escribe van los 13 dígitos.');
     }
 
     public static function creditoDeMas(string $credito, string $pendiente): self

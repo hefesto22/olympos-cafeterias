@@ -19,6 +19,8 @@ enum TipoMovimiento: string
     case AnulacionEntrada = 'anulacion_entrada';
     case Ajuste = 'ajuste';
     case Devolucion = 'devolucion';
+    // 15-dic-2026: cambia lo que vale lo que hay, sin mover unidades.
+    case Costo = 'costo';
 
     public function etiqueta(): string
     {
@@ -29,6 +31,7 @@ enum TipoMovimiento: string
             self::AnulacionEntrada => 'Entrada anulada',
             self::Ajuste           => 'Ajuste',
             self::Devolucion       => 'Devolución',
+            self::Costo            => 'Cambio de costo',
         };
     }
 
@@ -39,6 +42,7 @@ enum TipoMovimiento: string
             self::Venta                                           => 'gray',
             self::AnulacionEntrada                                => 'danger',
             self::Ajuste                                          => 'warning',
+            self::Costo                                           => 'info',
         };
     }
 

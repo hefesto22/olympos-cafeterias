@@ -187,6 +187,16 @@ class Venta extends Model
     }
 
     /**
+     * Las veces que se corrigió cómo se cobró (15-dic-2026).
+     *
+     * @return HasMany<CorreccionPago, $this>
+     */
+    public function correccionesPago(): HasMany
+    {
+        return $this->hasMany(CorreccionPago::class)->orderBy('id');
+    }
+
+    /**
      * El vuelto que se dio al cobrar: lo entregado menos lo que quedó en la
      * caja, sumado por pago (14-oct-2026). Sale de los pagos y no de una
      * columna aparte para que no haya dos números que puedan contradecirse.

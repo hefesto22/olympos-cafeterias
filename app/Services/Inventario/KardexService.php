@@ -240,6 +240,65 @@ final class KardexService
     }
 
     /**
+     * Cambia el costo de lo que hay (15-dic-2026, "en existencias que pueda
+     * cambiar el costo"). No se mueve ni una unidad: el valor pasa a
+     * existencia × costo nuevo, y lo que subió o bajó queda en el kardex como
+     * un movimiento `costo` de cantidad cero. El promedio queda en el costo
+     * nuevo hasta la próxima entrada, que promedia desde ahí.
+     *
+     * Devuelve null si el costo es el mismo.
+     */
+    public function cambiarCosto(
+        Tienda $tienda,
+        Variante $base,
+        string $costo,
+        Carbon $fecha,
+        User $usuario,
+        string $motivo,
+    ): ?MovimientoInventario {
+        $this->exigirTransaccion();
+
+        if (trim($motivo) === '') {
+            throw InventarioException::sinMotivo();
+        }
+
+        if (! is_numeric($costo) || Dinero::comparar($costo, '0', 4) <= 0) {
+            throw InventarioException::costoInvalido($costo);
+        }
+
+        $costo = Dinero::redondear($costo, 4);
+        $base = $base->varianteDeExistencia();
+        $existencia = $this->existenciaBloqueada($tienda->id, $base->id);
+
+        if (Dinero::comparar($costo, $this->costoVigente($existencia, $base), 4) === 0) {
+            return null;
+        }
+
+        // Sin existencia no hay nada que revalorizar: el valor queda como está.
+        $nuevoValor = Dinero::comparar($existencia->cantidad, '0', Cantidad::ESCALA) > 0
+            ? Dinero::redondear(Dinero::multiplicar($existencia->cantidad, $costo))
+            : Dinero::redondear($existencia->valor);
+
+        return $this->escribir(
+            $tienda,
+            $base,
+            $existencia,
+            TipoMovimiento::Costo,
+            '0',
+            $costo,
+            Dinero::restar($nuevoValor, Dinero::redondear($existencia->valor)),
+            Dinero::redondear($existencia->cantidad, Cantidad::ESCALA),
+            $nuevoValor,
+            $costo,
+            false,
+            $fecha,
+            $usuario,
+            null,
+            trim($motivo),
+        );
+    }
+
+    /**
      * Deshace TODO lo que una venta o una entrada movió, con movimientos de
      * signo contrario (§8.4). Nada se borra.
      *
